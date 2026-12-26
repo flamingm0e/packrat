@@ -96,7 +96,7 @@ func TestAddDockerApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := res.App
-	if a.ID != "jellyfin" || a.Name != "Jellyfin" || a.Group != "media" || a.Port != 8096 || a.Scheme != "http" || a.Icon != "di:jellyfin" || a.Kind != "docker" {
+	if a.ID != "jellyfin" || a.Name != "Jellyfin" || a.Group != "Uncategorized" || a.Port != 8096 || a.Scheme != "http" || a.Icon != "di:jellyfin" || a.Kind != "docker" {
 		t.Fatalf("added %+v", a)
 	}
 	if _, err := os.Stat(filepath.Join(m.IconDir, "jellyfin.png")); err != nil {
@@ -325,8 +325,18 @@ func TestProbePort(t *testing.T) {
 	}
 }
 
-// #275: a container made without Compose can be added; it has no stack,
-// so its tile goes in "Containers".
+// #405: a group given for the import goes before the homepage.group label.
+func TestAddInGroup(t *testing.T) {
+	m, _ := fixture(t)
+	for _, c := range []string{"jellyfin", "immich_server"} {
+		res, err := m.Add(context.Background(), AddRequest{Container: c, Group: " Media "})
+		if err != nil || res.App.Group != "Media" {
+			t.Errorf("%s: %+v %v", c, res, err)
+		}
+	}
+}
+
+// #275: a container made without Compose can be added.
 func TestLooseContainer(t *testing.T) {
 	m, _ := fixture(t)
 	orig := m.Docker
@@ -342,7 +352,7 @@ func TestLooseContainer(t *testing.T) {
 		t.Fatalf("candidates %+v %v", c, err)
 	}
 	res, err := m.Add(context.Background(), AddRequest{Container: "homarr"})
-	if err != nil || res.App.Group != "Containers" || res.App.Name != "Homarr" || res.App.Port != 7575 {
+	if err != nil || res.App.Group != "Uncategorized" || res.App.Name != "Homarr" || res.App.Port != 7575 {
 		t.Fatalf("added %+v %v", res, err)
 	}
 }

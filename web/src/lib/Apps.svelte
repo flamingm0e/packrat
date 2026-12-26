@@ -63,9 +63,9 @@
 	}
 
 	// Add from Docker
-	let pickOpen = $state(false), cands = $state(null), candErr = $state(''), picked = $state({}), showAll = $state(false), pickNotes = $state([]);
+	let pickOpen = $state(false), cands = $state(null), candErr = $state(''), picked = $state({}), pickGroup = $state(''), showAll = $state(false), pickNotes = $state([]);
 	async function openPick() {
-		pickOpen = true; cands = null; candErr = ''; picked = {}; pickNotes = [];
+		pickOpen = true; cands = null; candErr = ''; picked = {}; pickGroup = ''; pickNotes = [];
 		try { cands = ((await api.appCandidates()).containers ?? []).map((c) => ({ ...c, ports: c.ports ?? [] })); } catch (e) { candErr = e.message; }
 	}
 	const tcp = (c) => c.ports.filter((p) => p.proto === 'tcp');
@@ -77,7 +77,7 @@
 		picked = { ...picked, [c.container]: p?.port ?? 0 };
 	}
 	const nPicked = $derived(Object.keys(picked).length);
-	const pickPkr = $derived.by(() => { const [c, p] = Object.entries(picked)[0] ?? []; return c ? `pkr apps add --container ${c} --port ${p}${nPicked > 1 ? `  (and ${nPicked - 1} more)` : ''}` : 'pkr apps add --container NAME --port PORT'; });
+	const pickPkr = $derived.by(() => { const [c, p] = Object.entries(picked)[0] ?? []; return c ? `pkr apps add --container ${c} --port ${p}${pickGroup.trim() ? ` --group ${sq(pickGroup.trim())}` : ''}${nPicked > 1 ? `  (and ${nPicked - 1} more)` : ''}` : 'pkr apps add --container NAME --port PORT'; });
 	async function addPicked() {
 		busy = true; pickNotes = [];
 		const notes = [];
@@ -85,7 +85,7 @@
 			const c = cands.find((x) => x.container === container);
 			const web = tcp(c).find((p) => p.port === port)?.web;
 			try {
-				const r = await api.addApp({ container, port, scheme: web || undefined });
+				const r = await api.addApp({ container, port, scheme: web || undefined, group: pickGroup.trim() || undefined });
 				notes.push({ ok: true, text: `${r.app.name}: ${r.icon_note}` });
 			} catch (e) { notes.push({ ok: false, text: `${container}: ${e.message}` }); }
 		}
@@ -295,10 +295,14 @@
 				{/each}
 			</div>
 		{/if}
+		{#if cands}
+			<label class="pickgroup">Group<input bind:value={pickGroup} list="app-groups" maxlength="40" placeholder="Uncategorized" /></label>
+			<p class="small muted">For every app you ticked: pick a group or type a new one. Left empty, they go in Uncategorized, or where a container's homepage.group label says.</p>
+		{/if}
 		{#each pickNotes as n, i (i)}<p class="note {n.ok ? 'info' : 'err'}">{n.text}</p>{/each}
 		<div class="mono small muted">Same thing from a terminal: <span style="color: var(--tx)">{pickPkr}</span></div>
 		<div class="row">
-			<span class="small muted" style="flex: 1 1 260px">Tiles start in a group named after the stack. Icons: <a href="https://github.com/homarr-labs/dashboard-icons" target="_blank" rel="noopener">dashboard-icons</a> (CC BY 4.0).</span>
+			<span class="small muted" style="flex: 1 1 260px">Icons: <a href="https://github.com/homarr-labs/dashboard-icons" target="_blank" rel="noopener">dashboard-icons</a> (CC BY 4.0).</span>
 			<button class="btn" onclick={() => (pickOpen = false)}>Cancel</button>
 			<button class="primary" disabled={busy || !nPicked} onclick={addPicked}>{busy ? 'Adding…' : nPicked ? `Add ${nPicked} app${nPicked > 1 ? 's' : ''}` : 'Add apps'}</button>
 		</div>
@@ -470,6 +474,7 @@
 	.dialog label:not(.opt):not(.check):not(.who) { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; }
 	.dialog input:not([type='checkbox']):not([type='radio']):not([type='file']), .dialog select { min-height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--bd); background: var(--sf); color: var(--tx); font: inherit; font-weight: 400; }
 	.dialog .opens select { min-height: 36px; }
+	.pickgroup { flex: none; max-width: 320px; }
 	.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
 	fieldset { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 	legend { font-size: 13px; font-weight: 500; margin-bottom: 8px; }

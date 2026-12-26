@@ -1400,7 +1400,7 @@ pkr apps                                Overview's apps, in page order: group, I
 pkr apps candidates                     running containers you can add, every published port, and which answer as web pages (http/https)
 pkr apps add --container NAME [--port N] [--scheme http|https] [--name TEXT] [--group TEXT] [--description TEXT] [--icon auto|letters|ICON]
                                         add a Docker app (default port: the first the LAN can reach; name, group and description
-                                        from homepage.* labels, else the service and the stack)
+                                        from homepage.* labels, else the service and Uncategorized)
 pkr apps add NAME --url URL [--group TEXT] [--description TEXT] [--icon auto|letters|ICON]
                                         add a shortcut (group Shortcuts unless given)
 pkr apps set ID [--name TEXT] [--group TEXT] [--description TEXT] [--url URL] [--port N] [--scheme http|https]

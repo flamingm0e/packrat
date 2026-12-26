@@ -1749,7 +1749,7 @@ paths:
         "400": { description: "invalid: Docker isn't installed or running" }
   /api/v1/apps/add:
     post:
-      summary: "Add a tile: a Docker app with { container, port (default: its first published port the LAN can reach), scheme (default: probed), name, description, group, url, icon }, or a shortcut with { name, url, group, description, icon }. Defaults: the homepage.name, homepage.description and homepage.group labels, else the service in title case and the stack (shortcuts: Shortcuts). icon: auto (default: an icon from dashboard-icons matched by the image, a homepage.icon label or the name, downloaded now), letters (the initials), or a dashboard-icons name. Returns { app, icon_note }. Packrat's own apps.toml: works in read-only mode."
+      summary: "Add a tile: a Docker app with { container, port (default: its first published port the LAN can reach), scheme (default: probed), name, description, group, url, icon }, or a shortcut with { name, url, group, description, icon }. Defaults: the homepage.name, homepage.description and homepage.group labels, else the service in title case and the group Uncategorized (shortcuts: Shortcuts). icon: auto (default: an icon from dashboard-icons matched by the image, a homepage.icon label or the name, downloaded now), letters (the initials), or a dashboard-icons name. Returns { app, icon_note }. Packrat's own apps.toml: works in read-only mode."
       operationId: addApp
       responses:
         "200": { description: "{ app, icon_note }" }

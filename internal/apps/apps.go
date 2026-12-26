@@ -596,10 +596,9 @@ func (m *Manager) Add(ctx context.Context, q AddRequest) (*Result, error) {
 		}
 		if a.Group == "" {
 			if a.Group, _ = checkText("group", f.c.Homepage["group"], 40); a.Group == "" {
-				// a container outside Compose has no stack (#275)
-				if a.Group = f.stack; a.Group == "" {
-					a.Group = "Containers"
-				}
+				// not the stack: most hold one app, so each app got a
+				// group of its own (#405)
+				a.Group = "Uncategorized"
 			}
 		}
 		image, service, hpIcon = f.c.Image, f.c.Service, f.c.Homepage["icon"]

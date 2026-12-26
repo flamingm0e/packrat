@@ -9,7 +9,7 @@ There are two kinds of tile:
 - **Docker apps:** containers you pick from the ones running on the NAS. The tile opens the port you chose, at the name or address you reached Packrat by (`http://vault-dev.local:8082`), or at an address you give it, such as a reverse-proxy name. A dot shows whether the container is running; a stopped one is dimmed ("start it from Docker"), and one whose container is gone says so.
 - **Shortcuts:** links to anything else, such as your router, another server or a website.
 
-Tiles sit in groups. A Docker app starts in a group named after its stack (a container made without Compose, with `docker run` or Portainer, in **Containers**), a shortcut in **Shortcuts**; rename groups or move tiles between them as you like. **Search apps** filters the tiles as you type.
+Tiles sit in groups. Docker apps start in the group you give when you add them, or in **Uncategorized**; a shortcut starts in **Shortcuts**; rename groups or move tiles between them as you like. **Search apps** filters the tiles as you type.
 
 Nothing is added on its own. A container that publishes a port isn't always a web page (an MQTT broker on 1883, a database), so you choose which ones get a tile.
 
@@ -25,11 +25,13 @@ With no matching icon, or no internet connection when you add the app, the tile 
 
 **Add from Docker** (shown when Docker is installed and running) lists the running containers, Compose or not, with every port they publish. Packrat knocks on each TCP port the LAN can reach: a port that answered an HTTP request is marked **web** (or **https**, when it answered over TLS; a TLS port that isn't a web page, such as IMAPS, isn't marked). Tick the containers you want, pick the port each one opens at under **Opens at**, and **Add**.
 
+**Group** is where all the ticked apps go: pick a group you have, or type a new name to make one. Left empty, they go in **Uncategorized**.
+
 ![Add apps from Docker: whoami ticked, opening at port 8081](images/apps-add.png)
 
 Containers already on Apps show **On Apps**. A container on the NAS's own network (`network_mode: host`) publishes no port, so Packrat lists the TCP ports its processes listen on instead (a port it opens only on 127.0.0.1 isn't offered as a web page). Containers that publish no port, and listen on none, are hidden; **Also show containers without a published port** lists them, greyed out.
 
-If a container has [Homepage](https://gethomepage.dev) labels, Packrat starts from them: `homepage.name` names the tile, `homepage.description` and `homepage.group` fill those in, and `homepage.icon` picks the icon. Otherwise the tile is named after the compose service (`immich-server` → Immich Server).
+If a container has [Homepage](https://gethomepage.dev) labels, Packrat starts from them: `homepage.name` names the tile, `homepage.description` and `homepage.group` fill those in, and `homepage.icon` picks the icon. A group you give goes before `homepage.group`. Otherwise the tile is named after the compose service (`immich-server` → Immich Server).
 
 From a terminal:
 
@@ -42,7 +44,7 @@ toolbox-toolbox-1  toolbox  none
 
 http/https: the port answered as a web page. Add one: pkr apps add --container NAME [--port N]
 $ sudo pkr apps add --container dozzle-dozzle-1
-Added Dozzle (dozzle, group dozzle).
+Added Dozzle (dozzle, group Uncategorized).
 Icon: dozzle (dashboard-icons).
 $ sudo pkr apps add --container whoami-whoami-1 --description "Echoes the request" --group Tools
 Added Whoami (whoami, group Tools).
@@ -89,8 +91,8 @@ Changed Whoami (whoami, group Tools).
 Icon: the uploaded picture.
 $ sudo pkr apps set dozzle --url https://logs.home.lan
 Changed Dozzle (dozzle, group Tools).
-$ sudo pkr apps rename-group dozzle Tools
-Renamed the group dozzle to Tools.
+$ sudo pkr apps rename-group Uncategorized Tools
+Renamed the group Uncategorized to Tools.
 $ sudo pkr apps order dozzle whoami home-assistant router printer
 Reordered the apps.
 $ sudo pkr apps remove printer
