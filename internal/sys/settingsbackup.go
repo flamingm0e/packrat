@@ -30,7 +30,7 @@ const SettingsStage = "/var/lib/packrat/settings-backup"
 // SettingsSamba is the copy of Samba's user database in the stage.
 const SettingsSamba = SettingsStage + "/smbpasswd"
 
-// settingsSambaNew is where pdbedit writes it, before it takes its place.
+// settingsSambaNew is where it's written, before it takes its place.
 const settingsSambaNew = SettingsStage + "/smbpasswd.new"
 
 // Remote access keeps files outside /etc/packrat (owner, 2026-12-26):
@@ -73,10 +73,11 @@ func settingsBackup(rest []string) bool {
 	return len(src) > 0 && !slices.ContainsFunc(src, func(s string) bool { return !slices.Contains(SettingsSources, s) })
 }
 
-// SambaExport is pdbedit writing Samba's users to the stage, as an
-// smbpasswd file: Samba opens only one tdbsam database at a time, so a copy
-// from one to another says it worked and holds nobody.
-func SambaExport() []string { return []string{"pdbedit", "-e", "smbpasswd:" + settingsSambaNew} }
+// SambaExport is pdbedit printing one of Samba's users as a line of an
+// smbpasswd file. Not pdbedit -e: from one tdbsam database to another it
+// says it worked and copies nobody, and to an smbpasswd file it leaves out
+// every user whose Samba number (RID) is odd, about half of them.
+func SambaExport(user string) []string { return []string{"pdbedit", "-L", "-w", user} }
 
 // SambaImport is pdbedit adding one user of an unpacked backup to Samba's
 // own database, password and all. One, so nobody else's here changes.
@@ -94,8 +95,6 @@ func SambaUsers(out []byte) []string {
 	}
 	return names
 }
-
-func sambaExport(args []string) bool { return slices.Equal(args, SambaExport()[1:]) }
 
 // SettingsStager fills the settings backup's stage (Host; Fake records it).
 type SettingsStager interface {
@@ -125,20 +124,26 @@ func (h Host) StageSettings(ctx context.Context, files map[string][]byte, samba 
 	if err := removeIfThere(settingsSambaNew); err != nil {
 		return err
 	}
-	c := SambaExport()
-	if _, err := h.Run(ctx, c[0], c[1:]...); err != nil {
-		return fmt.Errorf("copying Samba's users: %w", err)
-	}
-	// a copy without someone in it would only be noticed when it's needed
 	have, err := h.Run(ctx, "pdbedit", "-L")
 	if err != nil {
 		return fmt.Errorf("listing Samba's users: %w", err)
 	}
-	got, err := os.ReadFile(settingsSambaNew)
-	if err != nil {
-		return fmt.Errorf("copying Samba's users: %w", err)
+	var users []byte
+	var lost []string
+	for _, n := range SambaUsers(have) {
+		c := SambaExport(n)
+		out, err := h.Run(ctx, c[0], c[1:]...)
+		if err != nil {
+			return fmt.Errorf("copying Samba's user %s: %w", n, err)
+		}
+		// a copy without someone in it would only be noticed when it's needed
+		l := sambaLine(out, n)
+		if l == "" {
+			lost = append(lost, n)
+			continue
+		}
+		users = append(users, l+"\n"...)
 	}
-	users, lost := sambaNumbers(have, got)
 	if len(lost) > 0 {
 		return fmt.Errorf("copying Samba's users: %s isn't in the copy", strings.Join(lost, ", "))
 	}
@@ -148,29 +153,14 @@ func (h Host) StageSettings(ctx context.Context, files map[string][]byte, samba 
 	return takePlace(settingsSambaNew, SettingsSamba)
 }
 
-// sambaNumbers puts the users' numbers in the copy: pdbedit writes 0 for all
-// of them, and then doesn't find them again. have is pdbedit -L's output;
-// missing are its users that the copy doesn't have.
-func sambaNumbers(have, copied []byte) (users []byte, missing []string) {
-	in := map[string]string{}
-	for _, l := range strings.Split(string(copied), "\n") {
-		if n, _, ok := strings.Cut(l, ":"); ok && AccountName(n) {
-			in[n] = l
+// sambaLine is the user's line in pdbedit -L -w's output, or "".
+func sambaLine(out []byte, user string) string {
+	for _, l := range strings.Split(string(out), "\n") {
+		if f := strings.Split(l, ":"); len(f) >= 6 && f[0] == user {
+			return l
 		}
 	}
-	for _, l := range strings.Split(string(have), "\n") {
-		f := strings.SplitN(l, ":", 3)
-		if len(f) < 3 || !AccountName(f[0]) {
-			continue
-		}
-		rest := strings.SplitN(in[f[0]], ":", 3)
-		if len(rest) < 3 {
-			missing = append(missing, f[0])
-			continue
-		}
-		users = append(users, f[0]+":"+f[1]+":"+rest[2]+"\n"...)
-	}
-	return users, missing
+	return ""
 }
 
 // StageFile reports whether the stage may hold a file of this name.

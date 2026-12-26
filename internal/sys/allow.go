@@ -1066,15 +1066,12 @@ func Allowed(name string, args []string) error {
 	case "pdbedit":
 		// pdbedit -L: Samba account names only. -w prints hashes: only for
 		// one named account, to check that user's password at web login
-		// (Files, owner 2026-12-06); never for every account at once.
+		// (Files, owner 2026-12-06) and to copy that user into the settings
+		// backup, root only (Phase 18); never for every account at once.
 		if len(args) == 1 && args[0] == "-L" {
 			return nil
 		}
 		if len(args) == 3 && args[0] == "-L" && args[1] == "-w" && AccountName(args[2]) {
-			return nil
-		}
-		// the settings backup's copy of Samba's users, root only (Phase 18)
-		if sambaExport(args) {
 			return nil
 		}
 		return deny

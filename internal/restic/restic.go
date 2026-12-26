@@ -1346,7 +1346,7 @@ func (m *Manager) Prepare(name string, check bool) (string, []string, error) {
 	if isSettings(p) {
 		title = "Backup · this NAS's settings to " + p.Repository
 		cmds = append([]string{"write machine.json and the compose files on the system disk to " + sys.SettingsStage + " (root only)",
-			strings.Join(sys.SambaExport(), " ") + "   (Samba's users, if Samba is installed)"}, cmds...)
+			strings.Join(sys.SambaExport("<user>"), " ") + "   (each of Samba's users, if Samba is installed)"}, cmds...)
 	}
 	if p.Repo.AppendOnly {
 		return title, cmds, nil

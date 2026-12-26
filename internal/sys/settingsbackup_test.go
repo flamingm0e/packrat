@@ -36,8 +36,13 @@ func TestSettingsBackupAllowed(t *testing.T) {
 			t.Errorf("allowed: %q", no)
 		}
 	}
-	if !sambaExport(SambaExport()[1:]) || sambaExport([]string{"-e", "tdbsam:/tank/x"}) || sambaExport([]string{"-L", "-w"}) {
-		t.Error("pdbedit: only the export to the stage")
+	for _, no := range [][]string{{"-e", "smbpasswd:" + settingsSambaNew}, {"-e", "tdbsam:/tank/x"}, {"-L", "-w"}} {
+		if Allowed("pdbedit", no) == nil {
+			t.Errorf("allowed: pdbedit %q", no)
+		}
+	}
+	if err := Allowed("pdbedit", SambaExport("robin")[1:]); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -108,16 +113,17 @@ func TestStageFiles(t *testing.T) {
 	}
 }
 
-// Samba once said a copy worked that held nobody, and in the format that
-// does work it writes 0 for every number and then can't read it back (Phase
-// 18 part 2).
-func TestSambaNumbers(t *testing.T) {
-	have := []byte("robin:1001:Robin Test\nash:1002:\n")
-	users, lost := sambaNumbers(have, []byte("robin:0:XXXX:0000:[U          ]:LCT-00000000:\n"))
-	if string(users) != "robin:1001:XXXX:0000:[U          ]:LCT-00000000:\n" || len(lost) != 1 || lost[0] != "ash" {
-		t.Errorf("%q, missing %v", users, lost)
+// pdbedit -e left out users with an odd Samba number, so each is read with
+// pdbedit -L -w: the line must be that user's, and whole.
+func TestSambaLine(t *testing.T) {
+	ash := "ash:1002:XXXX:0000:[DU         ]:LCT-00000000:"
+	out := []byte("ashley:1003:XXXX:1111:[U          ]:LCT-00000000:\n" + ash + "\n")
+	if l := sambaLine(out, "ash"); l != ash {
+		t.Errorf("%q", l)
 	}
-	if _, lost := sambaNumbers(have, nil); len(lost) != 2 {
-		t.Errorf("missing %v", lost)
+	for _, none := range []string{"", "ash:1002:Ash Test\n", "Username not found!\n"} {
+		if l := sambaLine([]byte(none), "ash"); l != "" {
+			t.Errorf("%q from %q", l, none)
+		}
 	}
 }

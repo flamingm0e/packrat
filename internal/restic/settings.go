@@ -220,7 +220,7 @@ func (m *Manager) Stage(ctx context.Context, name string) ([]string, error) {
 	}
 	log := []string{"~ " + sys.SettingsStage + "/machine.json   (" + count(len(mc.Pools), "pool", "pools") + ", " + count(len(mc.Network), "network port", "network ports") + ")"}
 	if samba {
-		log = append(log, "$ "+strings.Join(sys.SambaExport(), " ")+"   ("+count(len(users), "SMB password", "SMB passwords")+")")
+		log = append(log, "$ "+strings.Join(sys.SambaExport("<user>"), " ")+"   ("+count(len(users), "SMB password", "SMB passwords")+")")
 	}
 	for _, s := range mc.Stacks {
 		log = append(log, "~ "+sys.SettingsStage+"/stacks/"+s.Name+"   ("+count(len(s.Files), "file", "files")+" from "+s.Dir+")")
