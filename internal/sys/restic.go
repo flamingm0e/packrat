@@ -178,8 +178,8 @@ func bindProp(p string) bool {
 
 // ResticJob checks the restic commands a job runs in its unit:
 //
-//	backup --json --tag packrat-<plan> [--exclude-caches] [--exclude=…]… <source>…
-//	forget --tag packrat-<plan> --keep-<kind> <n>…
+//	backup --json --tag packrat-<plan> --host <name> [--exclude-caches] [--exclude=…]… <source>…
+//	forget --tag packrat-<plan> --host <name> --keep-<kind> <n>…
 //	(both also for the settings backup: settingsbackup.go)
 //	prune
 //	check [--read-data-subset=N% | --read-data]
@@ -197,10 +197,10 @@ func ResticJob(args []string) bool {
 		if settingsBackup(rest[1:]) {
 			return true
 		}
-		if len(rest) < 5 || rest[1] != "--json" || rest[2] != "--tag" || !resticTg.MatchString(rest[3]) {
+		if len(rest) < 7 || rest[1] != "--json" || rest[2] != "--tag" || !resticTg.MatchString(rest[3]) || rest[4] != "--host" || !HostTag(rest[5]) {
 			return false
 		}
-		i := 4
+		i := 6
 		if rest[i] == "--exclude-caches" {
 			i++
 		}
@@ -225,8 +225,10 @@ func ResticJob(args []string) bool {
 		// the same repository (Phase 18)
 		case len(rest) > 7 && rest[1] == "--tag" && rest[2] == SettingsTag && rest[3] == "--host" && HostTag(rest[4]) && rest[5] == "--group-by" && rest[6] == "host":
 			kv = rest[7:]
-		case len(rest) > 3 && rest[1] == "--tag" && resticTg.MatchString(rest[2]):
-			kv = rest[3:]
+		// never without the host: another NAS may have a plan of the same
+		// name in the repository (#406)
+		case len(rest) > 5 && rest[1] == "--tag" && resticTg.MatchString(rest[2]) && rest[3] == "--host" && HostTag(rest[4]):
+			kv = rest[5:]
 		default:
 			return false
 		}

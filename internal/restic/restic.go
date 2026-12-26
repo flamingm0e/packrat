@@ -206,17 +206,20 @@ func common(p config.ResticPlan) []string {
 	return repoCommon(config.ResticRepo{Name: p.Repository, Repo: p.Repo})
 }
 
-func backupCmd(p config.ResticPlan) []string {
-	a := append(common(p), "backup", "--json", "--tag", "packrat-"+p.Name, "--exclude-caches")
+// backupCmd backs up a plan. host is given, so forgetCmd finds its snapshots.
+func backupCmd(p config.ResticPlan, host string) []string {
+	a := append(common(p), "backup", "--json", "--tag", "packrat-"+p.Name, "--host", host, "--exclude-caches")
 	for _, e := range p.Excludes {
 		a = append(a, "--exclude="+e)
 	}
 	return append(a, appdata.Outermost(p.Reads())...)
 }
 
-func forgetCmd(p config.ResticPlan) []string {
+// forgetCmd removes the snapshots a plan no longer keeps. Only this host's:
+// another NAS may have a plan of the same name in the repository (#406).
+func forgetCmd(p config.ResticPlan, host string) []string {
 	// never --prune: a shared repository is pruned once, on its own (Phase 13)
-	return append(append(common(p), "forget", "--tag", "packrat-"+p.Name), keepFlags(p.Keep)...)
+	return append(append(common(p), "forget", "--tag", "packrat-"+p.Name, "--host", host), keepFlags(p.Keep)...)
 }
 
 // keepFlags is a retention as restic forget takes it.

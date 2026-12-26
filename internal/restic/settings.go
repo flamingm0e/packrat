@@ -78,7 +78,7 @@ func (m *Manager) backupOf(p config.ResticPlan) []string {
 	if isSettings(p) {
 		return m.settingsCmd(p)
 	}
-	return backupCmd(p)
+	return backupCmd(p, m.host())
 }
 
 func (m *Manager) forgetOf(p config.ResticPlan) []string {
@@ -87,10 +87,10 @@ func (m *Manager) forgetOf(p config.ResticPlan) []string {
 		// this one's are counted. Together, whatever folders each had.
 		return append(append(common(p), "forget", "--tag", sys.SettingsTag, "--host", m.host(), "--group-by", "host"), keepFlags(p.Keep)...)
 	}
-	return forgetCmd(p)
+	return forgetCmd(p, m.host())
 }
 
-// host is the NAS's name, for the settings backup's snapshots.
+// host is the NAS's name, for the snapshots it makes and removes.
 func (m *Manager) host() string {
 	f := m.Hostname
 	if f == nil {

@@ -24,10 +24,10 @@ func TestResticShapes(t *testing.T) {
 	}
 	r := "b2:packrat-vault01:nas"
 	ok := [][]string{
-		unit(with(r, "backup", "--json", "--tag", "packrat-offsite", "--exclude-caches", "--exclude=*.tmp", "/NASPool/photos", "/mnt/media/music")...),
-		unit(with(r, "forget", "--tag", "packrat-offsite", "--keep-daily", "7", "--keep-weekly", "4")...),
+		unit(with(r, "backup", "--json", "--tag", "packrat-offsite", "--host", "vault-01", "--exclude-caches", "--exclude=*.tmp", "/NASPool/photos", "/mnt/media/music")...),
+		unit(with(r, "forget", "--tag", "packrat-offsite", "--host", "vault-01", "--keep-daily", "7", "--keep-weekly", "4")...),
 		// Phase 13: the repository's secret, another plan's tag (they share it)
-		unit(with(r, "backup", "--json", "--tag", "packrat-other", "/NASPool/photos")...),
+		unit(with(r, "backup", "--json", "--tag", "packrat-other", "--host", "vault-01", "/NASPool/photos")...),
 		unit(with(r, "prune")...),
 		unit(with(r, "check", "--read-data-subset=5%")...),
 		// Phase 14: a full check, and unlock (stale locks only)
@@ -40,13 +40,16 @@ func TestResticShapes(t *testing.T) {
 		}
 	}
 	bad := [][]string{
-		with(r, "backup", "--json", "--tag", "nobody", "/NASPool/photos"),             // not a plan's tag
-		with(r, "backup", "--json", "--tag", "packrat-offsite", "/etc"),               // system folder
-		with(r, "forget", "--tag", "packrat-offsite", "--keep-daily", "7", "--prune"), // forget never prunes (Phase 13)
-		with(r, "forget", "--keep-daily", "7"),                                        // every snapshot, not the plan's
-		with(r, "prune", "--max-unused", "0"),                                         // other flags
-		with(r, "forget", "--tag", "packrat-offsite", "--keep-within", "1d"),          // other flags
-		with(r, "restore", "latest", "--target", "/"),                                 // restore isn't a job yet
+		with(r, "backup", "--json", "--tag", "nobody", "--host", "vault-01", "/NASPool/photos"),             // not a plan's tag
+		with(r, "backup", "--json", "--tag", "packrat-offsite", "--host", "vault-01", "/etc"),               // system folder
+		with(r, "forget", "--tag", "packrat-offsite", "--host", "vault-01", "--keep-daily", "7", "--prune"), // forget never prunes (Phase 13)
+		with(r, "forget", "--tag", "packrat-offsite", "--keep-daily", "7"),                                  // another NAS's too (#406)
+		with(r, "forget", "--tag", "packrat-offsite", "--host", "--keep-daily", "7", "--keep-weekly"),
+		with(r, "backup", "--json", "--tag", "packrat-offsite", "/NASPool/photos"),                 // without its host
+		with(r, "forget", "--keep-daily", "7"),                                                     // every snapshot, not the plan's
+		with(r, "prune", "--max-unused", "0"),                                                      // other flags
+		with(r, "forget", "--tag", "packrat-offsite", "--host", "vault-01", "--keep-within", "1d"), // other flags
+		with(r, "restore", "latest", "--target", "/"),                                              // restore isn't a job yet
 		with(r, "key", "add"),
 		with(r, "unlock", "--remove-all"), // live locks too (Phase 14, Q32)
 		with(r, "check", "--read-data", "--read-data-subset=5%"),

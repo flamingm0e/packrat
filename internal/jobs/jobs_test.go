@@ -768,7 +768,7 @@ func (f fakeRestic) Apps(context.Context, string, int64) (*appdata.Run, error) {
 	return f.apps()
 }
 func (fakeRestic) AppsStep(name string, paths []string) ([]string, string, error) {
-	return append([]string{"restic", "-r", "/NASPool/backups/restic", "--password-file", "/etc/packrat/secrets/restic-r.password", "--cache-dir", sys.ResticCache, "backup", "--json", "--tag", "packrat-" + name}, paths...), "", nil
+	return append([]string{"restic", "-r", "/NASPool/backups/restic", "--password-file", "/etc/packrat/secrets/restic-r.password", "--cache-dir", sys.ResticCache, "backup", "--json", "--tag", "packrat-" + name, "--host", "vault-01"}, paths...), "", nil
 }
 
 func (f fakeRestic) AppendOnly(name string) bool { return f.appendOnly[name] }

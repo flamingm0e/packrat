@@ -90,7 +90,7 @@ func TestStacksBackup(t *testing.T) {
 	if held["web"] != nil || held["db"] == nil || !hurried(j) {
 		t.Errorf("held = %v", held)
 	}
-	if !ran(j, stopWeb, stopDB, takeSnap, startWeb, "web runs again", "/tank/web is read from /tank/.zfs/snapshot/", "--tag packrat-apps /tank/web /var/lib") || ran(j, startDB) {
+	if !ran(j, stopWeb, stopDB, takeSnap, startWeb, "web runs again", "/tank/web is read from /tank/.zfs/snapshot/", "--tag packrat-apps --host vault-01 /tank/web /var/lib") || ran(j, startDB) {
 		t.Errorf("log = %q", j.Log)
 	}
 	if j = a.to("unlock"); !ran(j, "$ restic", startDB, "db runs again", dropSnap) || appsHurry(j) {

@@ -13,7 +13,7 @@ func TestBackupSource(t *testing.T) {
 
 func TestBackupUnits(t *testing.T) {
 	const snap = "/tank/.zfs/snapshot/packrat-restic-job7-20261226-0400"
-	restic := []string{"restic", "-r", "/tank/backups/r", "--password-file", ResticPasswordFile("r"), "--cache-dir", ResticCache, "backup", "--json", "--tag", "packrat-apps", "--exclude-caches", "/tank/web"}
+	restic := []string{"restic", "-r", "/tank/backups/r", "--password-file", ResticPasswordFile("r"), "--cache-dir", ResticCache, "backup", "--json", "--tag", "packrat-apps", "--host", "vault-01", "--exclude-caches", "/tank/web"}
 	unit := func(cmd []string, binds ...string) bool {
 		return AllowedWrite("systemd-run", JobUnitArgsBinds(JobUnit(7, "backup"), "Packrat job 7: backup · apps", "", binds, cmd)) == nil
 	}

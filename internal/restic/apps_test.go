@@ -93,7 +93,7 @@ func TestAppsRun(t *testing.T) {
 		t.Errorf("run = %+v", run)
 	}
 	cmd, _, err := m.AppsStep("apps", run.Paths)
-	if err != nil || !strings.HasSuffix(strings.Join(cmd, " "), "--tag packrat-apps --exclude-caches "+web+" "+vol) {
+	if err != nil || !strings.HasSuffix(strings.Join(cmd, " "), "--tag packrat-apps --host vault-01 --exclude-caches "+web+" "+vol) {
 		t.Errorf("cmd = %q %v", cmd, err)
 	}
 	s := &(*ss)[0]

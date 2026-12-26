@@ -32,6 +32,7 @@ func setup(t *testing.T) (*Manager, *sys.Fake) {
 	}
 	m := &Manager{Host: f, Store: &config.Store{Dir: t.TempDir()}, Platform: platform.Info{Family: platform.FamilyEL},
 		Now: func() time.Time { return time.Date(2026, 12, 5, 4, 0, 0, 0, time.UTC) }}
+	m.Hostname = func() string { return "vault-01" }
 	return m, f
 }
 
@@ -120,6 +121,13 @@ func TestCreateB2(t *testing.T) {
 	c, _, _ := m.Step("offsite", "forget")
 	if !slices.Equal(c[len(c)-6:], []string{"--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "24"}) {
 		t.Errorf("forget (never --prune) = %q", c)
+	}
+	// only this NAS's snapshots, and the backup says it's this NAS (#406)
+	b, _, _ := m.Step("offsite", "backup")
+	for _, c := range [][]string{b, c} {
+		if !strings.Contains(strings.Join(c, " "), " --tag packrat-offsite --host vault-01 --") {
+			t.Errorf("without this NAS's name: %q", c)
+		}
 	}
 }
 
