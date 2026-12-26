@@ -1,0 +1,9 @@
+eth0:ethernet:connected:cloud-init eth0:1dd9a779-d327-56e1-8454-c65e2556c12c
+eth1:ethernet:connected:Wired connection 1:3cb4a086-7c1b-3c14-86aa-5fdc4c362b35
+eth2:ethernet:connected:Wired connection 2:58f6a583-0b83-31e1-a9b2-8728ec94f582
+br-437b979d2ea7:bridge:connected (externally):br-437b979d2ea7:60de5321-8bdb-4471-be58-1b2d3a4f34c6
+br-849b38738bde:bridge:connected (externally):br-849b38738bde:0e1e2335-9c7e-4569-b153-3023d02d45cf
+lo:loopback:connected (externally):lo:b45e6e63-f30a-439d-9e7e-2bfc6ae089d5
+docker0:bridge:connected (externally):docker0:33f306ca-9a2f-4c86-b8f4-868ca0039bfe
+veth8450945:ethernet:unmanaged::
+vethca1918f:ethernet:unmanaged::

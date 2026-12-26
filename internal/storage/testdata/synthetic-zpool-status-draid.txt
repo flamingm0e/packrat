@@ -1,0 +1,21 @@
+  pool: big
+ state: DEGRADED
+config:
+
+	NAME                                 STATE     READ WRITE CKSUM
+	big                                  DEGRADED     0     0     0
+	  draid2:4d:8c:1s-0                  DEGRADED     0     0     0
+	    /dev/disk/by-id/wwn-0x1-part1    ONLINE       0     0     0
+	    /dev/disk/by-id/wwn-0x2-part1    ONLINE       0     0     0
+	    /dev/disk/by-id/wwn-0x3-part1    ONLINE       0     0     0
+	    /dev/disk/by-id/wwn-0x4-part1    ONLINE       0     0     0
+	    /dev/disk/by-id/wwn-0x5-part1    ONLINE       0     0     0
+	    /dev/disk/by-id/wwn-0x6-part1    ONLINE       0     0     0
+	    spare-6                          DEGRADED     0     0     0
+	      /dev/disk/by-id/wwn-0x7-part1  FAULTED      0     0     0
+	      draid2-0-0                     ONLINE       0     0     0
+	    /dev/disk/by-id/wwn-0x8-part1    ONLINE       0     0     0
+	spares
+	  draid2-0-0                         INUSE     currently in use
+
+errors: No known data errors

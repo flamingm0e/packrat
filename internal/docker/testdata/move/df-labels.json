@@ -1,0 +1,1 @@
+{"Images": [], "Containers": [], "Volumes": [{"Name": "app_cache", "Driver": "local", "Mountpoint": "/x", "Size": "5MB"}, {"Name": "app_old", "Driver": "local", "Mountpoint": "/z", "Size": "2MB", "Labels": "com.docker.compose.project=app,com.docker.compose.volume=old"}, {"Name": "shared_ext", "Driver": "local", "Mountpoint": "/y", "Size": "1GB"}], "BuildCache": []}

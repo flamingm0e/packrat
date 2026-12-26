@@ -1,0 +1,2 @@
+# Members can use pkr without sudo (packratd's socket group).
+g packrat -

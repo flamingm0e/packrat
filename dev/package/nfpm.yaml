@@ -1,0 +1,60 @@
+# Packrat's .rpm and .deb (Phase 7, owner 2026-12-07), built by nfpm:
+# make package (or make release). Paths are relative to the repository;
+# PKG_VERSION comes from the Makefile (the git tag).
+name: packrat
+arch: amd64
+platform: linux
+version: ${PKG_VERSION}
+version_schema: semver
+release: 1
+section: admin
+priority: optional
+maintainer: Packrat
+homepage: https://packrat.jmf.tech
+license: GPL-3.0-or-later
+description: |
+  NAS management for homelabs: ZFS, mdadm, SnapRAID with mergerfs and
+  Btrfs, shares, users, backups, Docker apps and updates, from a web UI
+  and the pkr command line.
+
+contents:
+  - src: LICENSE
+    dst: /usr/share/doc/packrat/LICENSE
+    file_info: { mode: 0644 }
+  - src: web/build/third-party-notices.txt
+    dst: /usr/share/doc/packrat/third-party-notices.txt
+    file_info: { mode: 0644 }
+  - src: dev/package/copyright
+    dst: /usr/share/doc/packrat/copyright
+    file_info: { mode: 0644 }
+    packager: deb
+  - src: bin/linux-amd64/packratd
+    dst: /usr/bin/packratd
+    file_info: { mode: 0755 }
+  - src: bin/linux-amd64/pkr
+    dst: /usr/bin/pkr
+    file_info: { mode: 0755 }
+  - src: dev/package/packratd.service
+    dst: /usr/lib/systemd/system/packratd.service
+    file_info: { mode: 0644 }
+  - src: dev/package/packrat.sysusers
+    dst: /usr/lib/sysusers.d/packrat.conf
+    file_info: { mode: 0644 }
+  - src: dev/package/install-rpm.conf
+    dst: /usr/lib/packrat/install.conf
+    file_info: { mode: 0644 }
+    packager: rpm
+  - src: dev/package/install-deb.conf
+    dst: /usr/lib/packrat/install.conf
+    file_info: { mode: 0644 }
+    packager: deb
+
+scripts:
+  postinstall: dev/package/scripts/postinstall.sh
+  preremove: dev/package/scripts/preremove.sh
+  postremove: dev/package/scripts/postremove.sh
+
+rpm:
+  summary: NAS management for homelabs
+  group: System Environment/Daemons
+  buildhost: packrat-build   # not the build machine's own name

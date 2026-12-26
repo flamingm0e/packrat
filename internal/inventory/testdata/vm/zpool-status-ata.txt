@@ -1,0 +1,14 @@
+  pool: NASPool
+ state: ONLINE
+config:
+
+	NAME                                              STATE     READ WRITE CKSUM
+	NASPool                                           ONLINE       0     0     0
+	  mirror-0                                        ONLINE       0     0     0
+	    /dev/disk/by-id/ata-QEMU_HARDDISK_PRDEV-zfs1-part1  ONLINE       0     0     0
+	    /dev/disk/by-id/scsi-SATA_QEMU_HARDDISK_PRDEV-zfs2-part1  ONLINE       0     0     0
+	  mirror-1                                        ONLINE       0     0     0
+	    /dev/disk/by-id/nvme-QEMU_NVMe_Ctrl_PRDEV-zfs3-part1  ONLINE       0     0     0
+	    /dev/disk/by-id/scsi-35000dec0de000024-part1  ONLINE       0     0     0
+
+errors: No known data errors

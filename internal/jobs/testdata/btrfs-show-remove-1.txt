@@ -1,0 +1,5 @@
+Label: 'vault'  uuid: b3d1c1c0-8f9a-45bf-a9ee-c946f672e0f3
+	Total devices 3 FS bytes used 3000000000
+	devid    2 size 12884901888 used 3000000000 path /dev/sdn1
+	devid    3 size 8589934592 used 3000000000 path /dev/sdp1
+	devid    4 size 8589934592 used 2000000000 path /dev/sdq1

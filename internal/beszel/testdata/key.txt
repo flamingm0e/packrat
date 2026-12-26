@@ -1,0 +1,3 @@
+2026-12-26T08:12:15+00:00 vault systemd[1]: Started packrat-beszel-agent.service - Packrat: the Beszel agent.
+2026-12-26T08:12:15+00:00 vault packrat-beszel-agent[4242]: 2026/12/26 08:12:15 ERROR Error handling message err="invalid signature - check KEY value"
+2026-12-26T08:12:20+00:00 vault packrat-beszel-agent[4242]: 2026/12/26 08:12:20 WARN Connection closed err="connection closed, code=1000, reason=context deadline exceeded"

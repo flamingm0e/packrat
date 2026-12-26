@@ -1,0 +1,13 @@
+[global]
+	include = registry
+
+[media]
+	path = /mnt/media
+	read only = no
+	valid users = robin @family
+	write list = robin
+
+[photos]
+	path = /NASPool/photos
+	read only = no
+	valid users = robin

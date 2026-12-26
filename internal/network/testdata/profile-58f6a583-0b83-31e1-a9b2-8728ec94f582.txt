@@ -1,0 +1,14 @@
+connection.id:Wired connection 2
+connection.uuid:58f6a583-0b83-31e1-a9b2-8728ec94f582
+connection.type:802-3-ethernet
+connection.interface-name:eth2
+connection.autoconnect:yes
+connection.controller:
+802-3-ethernet.mac-address:
+802-3-ethernet.mtu:auto
+ipv4.method:auto
+ipv4.addresses:
+ipv4.gateway:
+ipv4.dns:
+ipv4.dns-search:
+ipv4.ignore-auto-dns:no

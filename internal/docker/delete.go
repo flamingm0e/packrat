@@ -1,0 +1,214 @@
+package docker
+
+// Deleting a stack (owner, 2026-12-22): its containers and network go and
+// Packrat forgets it; its folder and its Docker volumes only when asked,
+// each with its size, and never while something else uses them. Folders
+// outside the stack's own are never touched.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+
+	"packrat/internal/config"
+	"packrat/internal/jobs"
+	"packrat/internal/sys"
+)
+
+// DeletePlan is what goes with a stack, and what could.
+type DeletePlan struct {
+	Containers []string `json:"containers"`
+	// Dir is its own folder; NoFolder says why it can't be deleted.
+	Dir      string `json:"dir"`
+	Bytes    int64  `json:"bytes"`
+	Files    int64  `json:"files"`
+	Partial  bool   `json:"partial,omitempty"`
+	NoFolder string `json:"no_folder,omitempty"`
+	// Volumes are its own Docker volumes; NoVolumes says why they can't be
+	// deleted.
+	Volumes   []DeleteVolume `json:"volumes"`
+	NoVolumes string         `json:"no_volumes,omitempty"`
+	// Stays: folders outside its own that it used.
+	Stays []string `json:"stays,omitempty"`
+}
+
+// DeleteVolume is one of the stack's volumes. Bytes: -1 when not known.
+type DeleteVolume struct {
+	Name  string `json:"name"`
+	Bytes int64  `json:"bytes"`
+}
+
+func (m *Manager) planDelete(ctx context.Context, q Request, pl *Plan, rec config.Stacks) error {
+	ov, s, err := m.managed(ctx, q.Name)
+	if err != nil {
+		return err
+	}
+	if len(s.Files) == 0 {
+		return inputErr("%s has no compose file on record", q.Name)
+	}
+	if s.ConfigError != "" && len(s.Containers) > 0 {
+		return inputErr("%s's compose file can't be read, so Docker can't take its containers down: fix it first (%s)", q.Name, s.ConfigError)
+	}
+	dir := path.Dir(s.Files[0])
+	d := &DeletePlan{Dir: dir, Containers: []string{}, Volumes: []DeleteVolume{}}
+	pl.Delete = d
+	for _, c := range s.Containers {
+		d.Containers = append(d.Containers, c.Name)
+	}
+	for _, mt := range s.Mounts {
+		if mt.Kind == "bind" && !under(mt.Host, dir) && !systemPath(mt.Host) && !slices.Contains(d.Stays, mt.Host) {
+			d.Stays = append(d.Stays, mt.Host)
+		}
+	}
+	m.deleteVolumes(ctx, ov, s, d)
+	if q.Volumes && d.NoVolumes != "" {
+		return inputErr("%s: its volumes can't be deleted", d.NoVolumes)
+	}
+	if q.Volumes {
+		// the revision holds which volumes go, and that they are the same
+		// ones (#391)
+		if pl.content, err = m.volumesIdentity(ctx, s, d); err != nil {
+			return err
+		}
+	}
+	// its folder
+	mount := false
+	if !sys.StackHome(dir) || strings.Count(dir, "/") < 2 {
+		d.NoFolder = dir + " is a system folder, or the top of a disk"
+	} else if mount, err = m.unused(ctx, q, ov, dir, s.Name); err != nil {
+		d.NoFolder = strings.TrimPrefix(err.Error(), ErrInput.Error()+": ")
+	}
+	if q.Folder && d.NoFolder != "" {
+		return inputErr("the folder can't be deleted: %s", d.NoFolder)
+	}
+	if d.NoFolder == "" {
+		size, err := m.measure(ctx, q, dir)
+		if err != nil && q.Folder {
+			return fmt.Errorf("measuring %s: %w", dir, err)
+		}
+		d.Bytes, d.Files, d.Partial = size.Bytes, size.Files, size.Partial
+	}
+	job := &jobs.DiskJob{Task: "delete-stack", Title: "Delete " + q.Name, Disks: []string{jobs.StackLock(q.Name)}, Steps: []jobs.Step{reviewStep()}}
+	pl.Pkr = "pkr stack delete " + q.Name
+	if s.ConfigError == "" {
+		job.Steps = append(job.Steps, jobs.Step{Kind: "unit", Label: "Remove the containers of " + q.Name, Cmd: append([]string{"docker"}, s.args("down")...)})
+		if q.Volumes {
+			// by name, not down --volumes: what that takes depends on
+			// whether the stack has containers just then
+			for _, v := range d.Volumes {
+				job.Steps = append(job.Steps, jobs.Step{Kind: "unit", Label: "Delete the volume " + v.Name, Cmd: []string{"docker", "volume", "rm", v.Name}})
+			}
+		}
+	} else if q.Volumes {
+		return inputErr("%s's compose file can't be read, so Docker can't tell which volumes are its own: fix it first, or delete the stack and its folder, and then its volumes on the Volumes tab", q.Name)
+	}
+	if q.Volumes {
+		pl.Pkr += " --volumes"
+	}
+	if q.Folder {
+		job.Disks = append(job.Disks, jobs.StackFolder(dir))
+		pl.Pkr += " --folder"
+		cmd := sys.StackRemoveCmd(dir)
+		if mount {
+			cmd = sys.StackEmptyCmd(dir)
+			pl.Notes = append(pl.Notes, dir+" is a dataset of its own (or a mount): its files go, and it stays, empty. Destroy it from the pool's page if you no longer need it.")
+		}
+		pl.Notes = append(pl.Notes, "Snapshots taken earlier keep what they hold.")
+		job.Steps = append(job.Steps, jobs.Step{Kind: "unit", Label: "Delete " + dir, Cmd: cmd})
+	} else {
+		pl.Notes = append(pl.Notes, "Its folder stays: "+dir+". You can start it again from there, or with New stack.")
+	}
+	if len(d.Volumes) > 0 && !q.Volumes {
+		pl.Notes = append(pl.Notes, "Its Docker volumes stay. You can delete them later on the Volumes tab, once no stack's compose file names them.")
+	}
+	if len(d.Stays) > 0 {
+		pl.Notes = append(pl.Notes, "Not touched: "+strings.Join(d.Stays, ", ")+". Folders outside the stack's own always stay.")
+	}
+	if s.MovedFrom != "" {
+		pl.Notes = append(pl.Notes, "The folder it was moved from, "+s.MovedFrom+", stays too. To have Packrat delete it, do that first.")
+	}
+	if i := slices.IndexFunc(rec.Stacks, func(x config.Stack) bool { return x.Name == q.Name }); i >= 0 && len(rec.Stacks[i].Ports) > 0 {
+		pl.Notes = append(pl.Notes, "The firewall ports Packrat opened for it ("+strings.Join(rec.Stacks[i].Ports, ", ")+") stay open: close them on the Network page if nothing else needs them.")
+	}
+	if q.Folder || q.Volumes {
+		pl.Warnings = append(pl.Warnings, "This deletes data for good: there is no undo.")
+	}
+	job.Steps = append(job.Steps, jobs.Step{Kind: "stack-record", Label: "Forget " + q.Name, Record: &jobs.StackRecord{Drop: []string{q.Name}}})
+	for _, x := range job.Steps {
+		pl.Commands = append(pl.Commands, x.Text())
+	}
+	pl.job = job
+	return nil
+}
+
+// deleteVolumes lists the volumes that go with a stack, the ones Compose
+// made for it, and says why they can't when something else needs one, or
+// when that can't be told.
+func (m *Manager) deleteVolumes(ctx context.Context, ov *Overview, s *Stack, d *DeletePlan) {
+	res, err := m.engineResources(ctx)
+	if err != nil || !res.Running {
+		// an empty list would look like a stack with no volumes, and down
+		// --volumes would still delete them (#394)
+		d.NoVolumes = "Docker's volumes can't be listed right now, so Packrat can't tell what would go"
+		if err != nil {
+			d.NoVolumes += " (" + err.Error() + ")"
+		}
+		return
+	}
+	m.nameVolumes(ctx, ov)
+	for _, v := range res.Volumes {
+		// every volume labeled as the stack's, also one its compose file no
+		// longer names, or names behind a profile;
+		// and the unnamed ones its containers made
+		unnamed := hexID.MatchString(v.Name) && !slices.Contains(s.refs, v.Name) &&
+			slices.ContainsFunc(v.Used, func(u Use) bool { return u.Stack == s.Name })
+		if v.project != s.Name && !slices.Contains(s.volumes, v.Name) && !unnamed {
+			continue
+		}
+		d.Volumes = append(d.Volumes, DeleteVolume{Name: v.Name, Bytes: v.Size})
+		for _, u := range v.Used {
+			if u.Stack != s.Name && d.NoVolumes == "" {
+				d.NoVolumes = "the container " + u.Container + " uses the volume " + v.Name + " too"
+			}
+		}
+	}
+	if len(d.Volumes) == 0 || d.NoVolumes != "" {
+		return
+	}
+	// a stack that is down has no container on its volumes, and needs them
+	// at its next start (#395)
+	for _, o := range ov.Stacks {
+		if o.Name == s.Name {
+			continue
+		}
+		if o.refsError != "" {
+			d.NoVolumes = o.Name + "'s compose file can't be read, so Packrat can't tell whether it uses them: fix it first (" + o.refsError + ")"
+			return
+		}
+		for _, v := range d.Volumes {
+			if slices.Contains(o.refs, v.Name) {
+				d.NoVolumes = "the stack " + o.Name + " uses the volume " + v.Name + " too"
+				return
+			}
+		}
+	}
+}
+
+// volumesIdentity is what the review says goes: the volumes Compose resolves
+// for the stack, made yet or not, and which ones those are now.
+func (m *Manager) volumesIdentity(ctx context.Context, s *Stack, d *DeletePlan) (string, error) {
+	ids := append([]string{"compose"}, s.volumes...)
+	slices.Sort(ids[1:])
+	for _, v := range d.Volumes {
+		id, err := m.volumeIdentity(ctx, v.Name)
+		if err != nil {
+			return "", err
+		}
+		ids = append(ids, id)
+	}
+	b, err := json.Marshal(ids)
+	return string(b), err
+}

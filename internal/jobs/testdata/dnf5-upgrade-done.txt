@@ -1,0 +1,36 @@
+Updating and loading repositories:
+Last metadata expiration check: 0:00:20 ago on 2026-12-11 18:58:32.
+Repositories loaded.
+Package                  Arch   Version          Repository      Size
+Upgrading:
+ c-ares                  x86_64 0:1.34.9-1.fc45  updates    306.2 KiB
+   replacing c-ares      x86_64 0:1.34.8-2.fc45  fedora     293.2 KiB
+ curl                    x86_64 0:8.21.0-13.fc45 updates    487.9 KiB
+   replacing curl        x86_64 0:8.21.0-6.fc45  fedora     487.9 KiB
+ libcurl                 x86_64 0:8.21.0-13.fc45 updates      1.1 MiB
+   replacing libcurl     x86_64 0:8.21.0-6.fc45  fedora       1.1 MiB
+ sqlite-libs             x86_64 0:3.54.1-2.fc45  updates      1.6 MiB
+   replacing sqlite-libs x86_64 0:3.53.4-1.fc45  fedora       1.6 MiB
+Transaction Summary:
+ Upgrading:          4 packages
+ Replacing:          4 packages
+Total size of inbound packages is 2 MiB. Need to download 2 MiB.
+After this operation, 42 KiB extra will be used (install 3 MiB, remove 3 MiB).
+[1/4] c-ares-0:1.34.9-1.fc45.x86_64     100% | 635.5 KiB/s | 131.5 KiB |  00m00s
+[2/4] curl-0:8.21.0-13.fc45.x86_64      100% | 944.6 KiB/s | 245.6 KiB |  00m00s
+[3/4] libcurl-0:8.21.0-13.fc45.x86_64   100% |   1.2 MiB/s | 484.2 KiB |  00m00s
+[4/4] sqlite-libs-0:3.54.1-2.fc45.x86_6 100% |   2.8 MiB/s | 824.0 KiB |  00m00s
+--------------------------------------------------------------------------------
+[4/4] Total                             100% |   2.0 MiB/s |   1.6 MiB |  00m01s
+Running transaction
+[ 1/10] Verify package files            100% |   1.3 KiB/s |   4.0   B |  00m00s
+[ 2/10] Prepare transaction             100% | 148.0   B/s |   8.0   B |  00m00s
+[ 3/10] Upgrading libcurl-0:8.21.0-13.f 100% |  96.2 MiB/s |   1.1 MiB |  00m00s
+[ 4/10] Upgrading curl-0:8.21.0-13.fc45 100% |  26.6 MiB/s | 490.6 KiB |  00m00s
+[ 5/10] Upgrading sqlite-libs-0:3.54.1- 100% | 274.5 MiB/s |   1.6 MiB |  00m00s
+[ 6/10] Upgrading c-ares-0:1.34.9-1.fc4 100% |  30.1 MiB/s | 307.7 KiB |  00m00s
+[ 7/10] Removing curl-0:8.21.0-6.fc45.x 100% |   1.8 KiB/s |  18.0   B |  00m00s
+[ 8/10] Removing libcurl-0:8.21.0-6.fc4 100% |   3.4 KiB/s |   7.0   B |  00m00s
+[ 9/10] Removing sqlite-libs-0:3.53.4-1 100% |   4.4 KiB/s |   9.0   B |  00m00s
+[10/10] Removing c-ares-0:1.34.8-2.fc45 100% |  72.0   B/s |  10.0   B |  00m00s
+Complete!

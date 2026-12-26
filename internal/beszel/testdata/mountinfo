@@ -1,0 +1,5 @@
+22 1 252:1 / / rw,relatime shared:1 - xfs /dev/vda4 rw
+40 22 0:41 / /NASPool rw,noatime shared:20 - zfs NASPool rw
+41 22 0:42 / /mnt/media rw,relatime shared:21 - fuse.mergerfs mediaPool rw
+42 22 0:43 / /mnt/my\040pool rw,relatime shared:22 - btrfs /dev/sdx1 rw
+43 22 0:44 / /mnt/a,b rw,relatime shared:23 - btrfs /dev/sdy1 rw

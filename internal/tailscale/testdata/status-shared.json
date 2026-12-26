@@ -1,0 +1,12 @@
+{
+  "Version": "1.106.6",
+  "BackendState": "Running",
+  "Self": {
+    "DNSName": "vault-01.tail.test.",
+    "TailscaleIPs": ["100.64.0.1"],
+    "AllowedIPs": ["100.64.0.1/32", "192.168.1.0/24"],
+    "PrimaryRoutes": ["192.168.1.0/24"],
+    "ExitNodeOption": false
+  },
+  "Health": ["Subnet routing is enabled, but IP forwarding is disabled. Check that IP forwarding is enabled on your machine."]
+}

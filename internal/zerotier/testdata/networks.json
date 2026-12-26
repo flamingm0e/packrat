@@ -1,0 +1,60 @@
+[
+ {
+  "allowDNS": false,
+  "allowDefault": false,
+  "allowGlobal": false,
+  "allowManaged": true,
+  "assignedAddresses": [
+   "10.147.17.28/24"
+  ],
+  "bridge": false,
+  "broadcastEnabled": true,
+  "dhcp": false,
+  "dns": {
+   "domain": "",
+   "servers": []
+  },
+  "id": "6e515186fb1ff4de",
+  "mac": "de:9a:4e:aa:00:aa",
+  "mtu": 2800,
+  "multicastSubscriptions": [
+   {
+    "adi": 0,
+    "mac": "01:00:5e:00:00:01"
+   },
+   {
+    "adi": 0,
+    "mac": "33:33:00:00:00:01"
+   },
+   {
+    "adi": 0,
+    "mac": "33:33:00:00:00:fb"
+   },
+   {
+    "adi": 0,
+    "mac": "33:33:ff:aa:00:aa"
+   }
+  ],
+  "name": "home-mesh",
+  "netconfRevision": 1,
+  "nwid": "6e515186fb1ff4de",
+  "portDeviceName": "zt5cve44rf",
+  "portError": 0,
+  "routes": [
+   {
+    "flags": 0,
+    "metric": 0,
+    "target": "10.147.17.0/24",
+    "via": null
+   },
+   {
+    "flags": 0,
+    "metric": 0,
+    "target": "192.168.50.0/24",
+    "via": "10.147.17.1"
+   }
+  ],
+  "status": "OK",
+  "type": "PRIVATE"
+ }
+]

@@ -1,0 +1,3 @@
+kernel-core|x86_64|6.12.0-264.22.1.el10_3
+kernel-modules|x86_64|6.12.0-264.22.1.el10_3
+kernel-modules-core|x86_64|6.12.0-264.22.1.el10_3

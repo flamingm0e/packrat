@@ -1,0 +1,4 @@
+Use this URL to log in:
+
+http://192.168.122.213:8090/oauth2/device?user_code=XHZD-JWFH 
+

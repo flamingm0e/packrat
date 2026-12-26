@@ -1,0 +1,2 @@
+progress 40.0
+$ zfs snapshot tank/photos@packrat-repl-offsite-20261207-020000

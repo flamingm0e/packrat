@@ -1,0 +1,2 @@
+[Service]
+ExecStart=/usr/lib/zfs-linux/scrub

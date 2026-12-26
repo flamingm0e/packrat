@@ -1,0 +1,6 @@
+ID 256 gen 10 parent 5 top level 5 parent_uuid -                                    received_uuid -                                    uuid 02211b7a-78c9-c245-939a-b26a0ab6f771 path projects
+ID 257 gen 10 parent 5 top level 5 parent_uuid -                                    received_uuid -                                    uuid 00248353-2600-d24c-8180-966f0238f470 path vms
+ID 300 gen 9 parent 5 top level 5 parent_uuid -                                    received_uuid -                                    uuid 99999999-6c1d-6c43-b861-83e3960be38d path photos
+ID 260 gen 9 parent 258 top level 258 parent_uuid -                                    received_uuid -                                    uuid 11111111-6c1d-6c43-b861-83e3960be38d path photos/2025
+ID 259 gen 9 parent 5 top level 5 parent_uuid 87f3c9d8-6c1d-6c43-b861-83e3960be38d received_uuid -                                    uuid 2d34de4d-d715-c647-847b-f84a3dacd188 path .snapshots/photos/initial
+ID 261 gen 9 parent 5 top level 5 parent_uuid 87f3c9d8-6c1d-6c43-b861-83e3960be38d received_uuid -                                    uuid 3d34de4d-d715-c647-847b-f84a3dacd188 path .snapshots/photos/before-cleanup

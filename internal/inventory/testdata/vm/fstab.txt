@@ -1,0 +1,26 @@
+
+#
+# /etc/fstab
+# Created by anaconda on Mon Nov 16 07:57:30 2026
+#
+# Accessible filesystems, by reference, are maintained under '/dev/disk/'.
+# See man pages fstab(5), findfs(8), mount(8) and/or blkid(8) for more info.
+#
+# After editing this file, run 'systemctl daemon-reload' to update systemd
+# units generated from this file.
+#
+UUID=440e54fe-2ae7-4094-aeae-d23298fb14cf /                       xfs     defaults        0 0
+UUID=c22157f9-331e-4eda-b148-3161615a611f /boot                   xfs     defaults        0 0
+UUID=7686-4064          /boot/efi               vfat    defaults,uid=0,gid=0,umask=077,shortname=winnt 0 2
+# packrat-dev snapraid
+/dev/disk/by-id/wwn-0x5000dec0de000001-part1 /mnt/data/disk1 xfs defaults 0 2
+/dev/disk/by-id/wwn-0x5000dec0de000002-part1 /mnt/data/disk2 xfs defaults 0 2
+/dev/disk/by-id/wwn-0x5000dec0de000003-part1 /mnt/data/disk3 xfs defaults 0 2
+/dev/disk/by-id/wwn-0x5000dec0de000004-part1 /mnt/data/disk4 xfs defaults 0 2
+/dev/disk/by-id/wwn-0x5000dec0de000005-part1 /mnt/data/disk5 xfs defaults 0 2
+/dev/disk/by-id/wwn-0x5000dec0de000006-part1 /mnt/data/disk6 xfs defaults 0 2
+/dev/disk/by-id/wwn-0x5000dec0de000011-part1 /mnt/parity/1-parity xfs defaults 0 2
+/dev/disk/by-id/wwn-0x5000dec0de000012-part1 /mnt/parity/2-parity xfs defaults 0 2
+/mnt/data/* /mnt/media mergerfs direct_io,category.create=lfs,moveonenospc=true,minfreespace=200M,fsname=mediaPool 0 0
+# end packrat-dev snapraid
+/dev/disk/by-id/wwn-0x5000dec0de000031-part1 /var/lib/docker ext4 defaults 0 2

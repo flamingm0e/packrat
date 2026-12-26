@@ -1,0 +1,3 @@
+NASPool	/NASPool
+NASPool/files	/srv/files
+NASPool/old	/srv/old

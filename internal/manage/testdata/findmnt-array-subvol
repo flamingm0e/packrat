@@ -1,0 +1,4 @@
+/ /dev/vda1
+/mnt/archive /dev/md127
+/mnt/archive/sub /dev/md127[/sub]
+/mnt/other /dev/sdq1

@@ -1,0 +1,19 @@
+# Lets libvirt VMs on virbr0 reach the internet when Docker (and/or ufw) set
+# the iptables FORWARD policy to DROP. Only traffic to and from virbr0 is
+# affected. Install: see dev/vm/README.md ("Host firewall").
+[Unit]
+Description=Allow libvirt VMs (virbr0) through the iptables FORWARD chain
+After=docker.service libvirtd.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# -C checks first so restarts don't add duplicate rules.
+ExecStart=/bin/sh -c 'iptables -C DOCKER-USER -i virbr0 -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -i virbr0 -j ACCEPT'
+ExecStart=/bin/sh -c 'iptables -C DOCKER-USER -o virbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -o virbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT'
+ExecStop=-/usr/bin/iptables -D DOCKER-USER -i virbr0 -j ACCEPT
+ExecStop=-/usr/bin/iptables -D DOCKER-USER -o virbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+
+[Install]
+WantedBy=multi-user.target

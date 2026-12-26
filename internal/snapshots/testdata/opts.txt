@@ -1,0 +1,1 @@
+rw,compress=zstd:1,subvolid=5,subvol=/

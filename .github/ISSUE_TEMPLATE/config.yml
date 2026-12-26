@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: User guide
+    url: https://packrat.jmf.tech/docs/latest/
+    about: How everything works
+  - name: Security problem
+    url: https://github.com/flamingm0e/packrat/security/advisories/new
+    about: Please report it privately

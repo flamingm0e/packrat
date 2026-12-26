@@ -1,0 +1,397 @@
+{
+ "json_format_version": [
+  1,
+  0
+ ],
+ "smartctl": {
+  "version": [
+   7,
+   4
+  ],
+  "pre_release": false,
+  "svn_revision": "5530",
+  "platform_info": "x86_64-linux",
+  "build_info": "(local build)",
+  "argv": [
+   "smartctl",
+   "-x",
+   "--json",
+   "-n",
+   "standby,0",
+   "/dev/nvme1n1"
+  ],
+  "exit_status": 0
+ },
+ "local_time": {
+  "time_t": 1796126400,
+  "asctime": "Tue Dec  1 12:00:00 2026 UTC"
+ },
+ "device": {
+  "name": "/dev/nvme1n1",
+  "info_name": "/dev/nvme1n1",
+  "type": "nvme",
+  "protocol": "NVMe"
+ },
+ "model_name": "ACME NVMe 250GB",
+ "serial_number": "SERIAL002",
+ "firmware_version": "1.00",
+ "nvme_pci_vendor": {
+  "id": 5197,
+  "subsystem_id": 5197
+ },
+ "nvme_ieee_oui_identifier": 9528,
+ "nvme_total_capacity": 250059350016,
+ "nvme_unallocated_capacity": 0,
+ "nvme_controller_id": 2,
+ "nvme_version": {
+  "string": "1.2",
+  "value": 66048
+ },
+ "nvme_number_of_namespaces": 1,
+ "nvme_namespaces": [
+  {
+   "id": 1,
+   "size": {
+    "blocks": 488397168,
+    "bytes": 250059350016
+   },
+   "capacity": {
+    "blocks": 488397168,
+    "bytes": 250059350016
+   },
+   "utilization": {
+    "blocks": 281842560,
+    "bytes": 144303390720
+   },
+   "formatted_lba_size": 512,
+   "eui64": {
+    "oui": 9528,
+    "ext_id": 0
+   }
+  }
+ ],
+ "user_capacity": {
+  "blocks": 488397168,
+  "bytes": 250059350016
+ },
+ "logical_block_size": 512,
+ "smart_support": {
+  "available": true,
+  "enabled": true
+ },
+ "smart_status": {
+  "passed": true,
+  "nvme": {
+   "value": 0
+  }
+ },
+ "nvme_smart_health_information_log": {
+  "critical_warning": 0,
+  "temperature": 35,
+  "available_spare": 100,
+  "available_spare_threshold": 10,
+  "percentage_used": 0,
+  "data_units_read": 1000000,
+  "data_units_written": 5000000,
+  "host_reads": 30000000,
+  "host_writes": 50000000,
+  "controller_busy_time": 300,
+  "power_cycles": 56,
+  "power_on_hours": 1000,
+  "unsafe_shutdowns": 30,
+  "media_errors": 0,
+  "num_err_log_entries": 36,
+  "warning_temp_time": 23219,
+  "critical_comp_time": 0,
+  "temperature_sensors": [
+   35,
+   43
+  ]
+ },
+ "temperature": {
+  "current": 35
+ },
+ "power_cycle_count": 56,
+ "power_on_time": {
+  "hours": 1000
+ },
+ "nvme_error_information_log": {
+  "size": 64,
+  "read": 16,
+  "unread": 48,
+  "table": [
+   {
+    "error_count": 36,
+    "submission_queue_id": 0,
+    "command_id": 12,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 35,
+    "submission_queue_id": 0,
+    "command_id": 13,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 34,
+    "submission_queue_id": 0,
+    "command_id": 12,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 33,
+    "submission_queue_id": 0,
+    "command_id": 4123,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 32,
+    "submission_queue_id": 0,
+    "command_id": 4114,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 31,
+    "submission_queue_id": 0,
+    "command_id": 20,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 30,
+    "submission_queue_id": 0,
+    "command_id": 12,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 29,
+    "submission_queue_id": 0,
+    "command_id": 16,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 28,
+    "submission_queue_id": 0,
+    "command_id": 0,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 27,
+    "submission_queue_id": 0,
+    "command_id": 12,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 26,
+    "submission_queue_id": 0,
+    "command_id": 13,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 25,
+    "submission_queue_id": 0,
+    "command_id": 4,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 24,
+    "submission_queue_id": 0,
+    "command_id": 12310,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 23,
+    "submission_queue_id": 0,
+    "command_id": 12,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 22,
+    "submission_queue_id": 0,
+    "command_id": 28,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   },
+   {
+    "error_count": 21,
+    "submission_queue_id": 0,
+    "command_id": 12,
+    "status_field": {
+     "value": 8194,
+     "do_not_retry": false,
+     "status_code_type": 0,
+     "status_code": 2,
+     "string": "Invalid Field in Command"
+    },
+    "phase_tag": false,
+    "lba": {
+     "value": 0
+    },
+    "nsid": 0
+   }
+  ]
+ }
+}

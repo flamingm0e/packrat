@@ -1,0 +1,2 @@
+2026-12-26T08:12:08+00:00 vault systemd[1]: Started packrat-beszel-agent.service - Packrat: the Beszel agent.
+2026-12-26T08:12:08+00:00 vault packrat-beszel-agent[4242]: 2026/12/26 08:12:08 WARN WebSocket connection failed err="unexpected status code: 401"

@@ -1,0 +1,356 @@
+package sys
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// ZFS replication (owner, 2026-12-07): a plan sends its datasets with zfs
+// send/receive to a dataset on another pool here, or on another host over
+// SSH (Packrat's sync key and trusted host keys). Packrat snapshots with
+// names of its own, @packrat-repl-<plan>-<YYYYMMDD-HHMMSS>, and destroys
+// only those. Every command is one of:
+//
+//	zfs snapshot [-r] <ds>@packrat-repl-…  …
+//	zfs destroy [-r] <ds>@packrat-repl-…[,packrat-repl-…]
+//	zfs send -w -P -v [-R] [-i @packrat-repl-…] <ds>@packrat-repl-…
+//	zfs send -P -v -t <resume token>
+//	zfs receive -s -u -x mountpoint -x sharenfs -x sharesmb -o readonly=on <ds>
+//	zfs receive -A <ds>          (drop a resume state that can't be used)
+//
+// locally, or on the other host as
+//
+//	ssh -i <sync key> -p <port> -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=<known_hosts> <user>@<host> zfs …
+//
+// (zfs list and zfs get there too, to read). A run is a job whose unit runs
+// packratd -replicate <plan> -rev <revision>, which pipes send into receive.
+
+var (
+	replSnap  = regexp.MustCompile(`^packrat-repl-[a-z0-9][a-z0-9-]{0,30}-[0-9]{8}-[0-9]{6}$`)
+	replToken = regexp.MustCompile(`^[0-9a-f]{1,8}-[0-9a-f]{1,16}-[0-9a-f]{1,16}-[0-9a-f]+$`)
+	replRev   = regexp.MustCompile(`^[0-9a-f]{16}$`)
+	// a word a remote shell passes through as it is
+	plainArg = regexp.MustCompile(`^[A-Za-z0-9_.,@:/=%+-]{1,300}$`)
+)
+
+// replRecv: resumable (-s), not mounted now (-u), under the target's own
+// mountpoint and without the source's NFS and SMB shares, read-only.
+var replRecv = []string{"-s", "-u", "-x", "mountpoint", "-x", "sharenfs", "-x", "sharesmb", "-o", "readonly=on"}
+
+// ReplReceiveArgs is zfs receive's arguments for a copy arriving as ds.
+func ReplReceiveArgs(ds string) []string {
+	return append(append([]string{"receive"}, replRecv...), ds)
+}
+
+func slicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// ReplSnapshotName is a plan's snapshot taken at stamp (YYYYMMDD-HHMMSS).
+func ReplSnapshotName(plan, stamp string) string { return "packrat-repl-" + plan + "-" + stamp }
+
+// ReplSnapshot reports whether s (after @) is a snapshot a replication plan made.
+func ReplSnapshot(s string) bool { return replSnap.MatchString(s) }
+
+// ReplSnapshotOf reports whether s (after @) is plan's own snapshot.
+func ReplSnapshotOf(plan, s string) bool {
+	rest, ok := strings.CutPrefix(s, "packrat-repl-"+plan+"-")
+	return ok && ReplSnapshot(s) && len(rest) == len("20060102-150405")
+}
+
+func replSnapArg(a string, list bool) bool {
+	ds, snaps, ok := strings.Cut(a, "@")
+	if !ok || !DatasetName(ds) {
+		return false
+	}
+	names := []string{snaps}
+	if list {
+		names = strings.Split(snaps, ",")
+	}
+	for _, n := range names {
+		if !ReplSnapshot(n) {
+			return false
+		}
+	}
+	return true
+}
+
+// replZfsWrite: the zfs commands a replication run changes things with.
+func replZfsWrite(args []string) bool {
+	n := len(args)
+	if n < 2 {
+		return false
+	}
+	switch args[0] {
+	case "snapshot", "destroy":
+		rest := args[1:]
+		if rest[0] == "-r" {
+			rest = rest[1:]
+		}
+		if len(rest) == 0 || (args[0] == "destroy" && len(rest) != 1) {
+			return false
+		}
+		for _, a := range rest {
+			if !replSnapArg(a, args[0] == "destroy") {
+				return false
+			}
+		}
+		return true
+	case "send":
+		if n == 5 && args[1] == "-P" && args[2] == "-v" && args[3] == "-t" && len(args[4]) <= 8192 && replToken.MatchString(args[4]) {
+			return true
+		}
+		if n < 5 || args[1] != "-w" || args[2] != "-P" || args[3] != "-v" {
+			return false
+		}
+		rest := args[4:]
+		if rest[0] == "-R" {
+			rest = rest[1:]
+		}
+		if len(rest) == 3 && rest[0] == "-i" {
+			base, ok := strings.CutPrefix(rest[1], "@")
+			if !ok || !ReplSnapshot(base) {
+				return false
+			}
+			rest = rest[2:]
+		}
+		return len(rest) == 1 && replSnapArg(rest[0], false)
+	case "receive":
+		if n == 3 && args[1] == "-A" && ChildDataset(args[2]) {
+			return true
+		}
+		return n == len(replRecv)+2 && slicesEqual(args[1:n-1], replRecv) && ChildDataset(args[n-1])
+	}
+	return false
+}
+
+// replZfsRead: what a run reads on the other host (here, zfs list and get
+// are always allowed).
+func replZfsRead(args []string) bool {
+	return len(args) > 0 && (args[0] == "list" || args[0] == "get") && !anyArg(args, func(a string) bool { return !plainArg.MatchString(a) })
+}
+
+func anyArg(a []string, f func(string) bool) bool {
+	for _, x := range a {
+		if f(x) {
+			return true
+		}
+	}
+	return false
+}
+
+// ReplSSH is the ssh command a run reaches the other host with, followed
+// by the zfs command to run there.
+func ReplSSH(user, host string, port int, zfs ...string) []string {
+	return append([]string{"ssh", "-i", SyncKey, "-p", strconv.Itoa(port), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+		"-o", "UserKnownHostsFile=" + SyncKnownHosts, user + "@" + host, "zfs"}, zfs...)
+}
+
+// replSSHInner checks ssh's arguments and returns the zfs arguments.
+func replSSHInner(args []string) ([]string, bool) {
+	if len(args) < 12 || args[0] != "-i" || args[1] != SyncKey || args[2] != "-p" || args[4] != "-o" || args[5] != "BatchMode=yes" ||
+		args[6] != "-o" || args[7] != "StrictHostKeyChecking=yes" || args[8] != "-o" || args[9] != "UserKnownHostsFile="+SyncKnownHosts || args[11] != "zfs" {
+		return nil, false
+	}
+	if p, err := strconv.Atoi(args[3]); err != nil || p < 1 || p > 65535 {
+		return nil, false
+	}
+	user, host, ok := strings.Cut(args[10], "@")
+	if !ok || !SyncUser(user) || !SyncHost(host) {
+		return nil, false
+	}
+	inner := args[12:]
+	for _, a := range inner {
+		if !plainArg.MatchString(a) {
+			return nil, false
+		}
+	}
+	return inner, true
+}
+
+func replSSHRead(args []string) bool {
+	inner, ok := replSSHInner(args)
+	return ok && replZfsRead(inner)
+}
+
+func replSSHWrite(args []string) bool {
+	inner, ok := replSSHInner(args)
+	return ok && replZfsWrite(inner)
+}
+
+// ReplRunCmd is what a replication job's unit runs.
+func ReplRunCmd(plan, rev string) []string {
+	return []string{path.Join(SelfDir(), "packratd"), "-replicate", plan, "-rev", rev}
+}
+
+func replJobCommand(inner []string) bool {
+	return len(inner) == 5 && SelfDir() != "" && inner[0] == path.Join(SelfDir(), "packratd") && inner[1] == "-replicate" && SyncName(inner[2]) &&
+		inner[3] == "-rev" && replRev.MatchString(inner[4])
+}
+
+// replWrite is AllowedWrite's part for replication.
+func replWrite(name string, args []string) bool {
+	switch name {
+	case "zfs":
+		return replZfsWrite(args)
+	case "ssh":
+		return replSSHWrite(args)
+	case "systemd-run":
+		inner, ok := jobUnit(args)
+		return ok && replJobCommand(inner)
+	}
+	return false
+}
+
+// replRead is Allowed's part for replication: reading the other host.
+func replRead(name string, args []string) bool {
+	return name == "ssh" && replSSHRead(args)
+}
+
+// Pipe runs from with its output piped into to: zfs send into zfs receive
+// (here or over ssh). Both must be allowed. Each line from writes to its
+// stderr (zfs send -P -v's size and progress) goes to progress. Only ctx
+// limits how long it runs.
+func (h Host) Pipe(ctx context.Context, from, to []string, progress func(string)) error {
+	for _, c := range [][]string{from, to} {
+		if err := Allowed(c[0], c[1:]); err != nil {
+			if h.ReadOnly == nil || h.ReadOnly() || AllowedWrite(c[0], c[1:]) != nil {
+				return err
+			}
+		}
+	}
+	look := func(name string) (string, error) {
+		if p, err := exec.LookPath(name); err == nil {
+			return p, nil
+		}
+		for _, dir := range []string{"/usr/sbin", "/sbin", "/usr/local/sbin", "/usr/local/bin"} {
+			if p := dir + "/" + name; isExec(p) {
+				return p, nil
+			}
+		}
+		return "", fmt.Errorf("%s: %w", name, ErrNotInstalled)
+	}
+	fp, err := look(from[0])
+	if err != nil {
+		return err
+	}
+	tp, err := look(to[0])
+	if err != nil {
+		return err
+	}
+	env := []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
+	send := exec.CommandContext(ctx, fp, from[1:]...)
+	recv := exec.CommandContext(ctx, tp, to[1:]...)
+	send.Env, recv.Env = env, env
+	r, w := io.Pipe()
+	send.Stdout, recv.Stdin = w, r
+	sendErr, recvErr := &tailBuffer{}, &tailBuffer{}
+	pr, pw := io.Pipe()
+	send.Stderr = io.MultiWriter(pw, sendErr)
+	recv.Stderr = recvErr
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		sc := bufio.NewScanner(pr)
+		for sc.Scan() {
+			if progress != nil {
+				progress(sc.Text())
+			}
+		}
+		io.Copy(io.Discard, pr) //nolint:errcheck
+	}()
+	if err := recv.Start(); err != nil {
+		pw.Close()
+		wg.Wait()
+		return err
+	}
+	if err := send.Start(); err != nil {
+		w.Close()
+		recv.Wait() //nolint:errcheck
+		pw.Close()
+		wg.Wait()
+		return err
+	}
+	se := send.Wait()
+	w.CloseWithError(se)
+	re := recv.Wait()
+	r.Close()
+	pw.Close()
+	wg.Wait()
+	exitErr := func(name string, err error, b *tailBuffer) error {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return &ExitError{Cmd: name, Code: ee.ExitCode(), Stderr: b.String()}
+		}
+		return err
+	}
+	// receive's error says why (no space, the dataset changed, …); send's
+	// is often only the broken pipe that follows
+	if ctx.Err() != nil {
+		return ctx.Err() // stopped (Cancel): the exit codes say nothing more
+	}
+	if re != nil {
+		name := "zfs receive"
+		if to[0] == "ssh" && len(to) > 11 {
+			name += " on " + strings.SplitN(to[11], "@", 2)[1]
+		}
+		return exitErr(name, re, recvErr)
+	}
+	if se != nil {
+		return exitErr("zfs send", se, sendErr)
+	}
+	return nil
+}
+
+// tailBuffer keeps the last 4 KiB written to it.
+type tailBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.b.Write(p)
+	if t.b.Len() > 8192 {
+		keep := t.b.Bytes()[t.b.Len()-4096:]
+		t.b.Reset()
+		t.b.Write(keep)
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// progress lines from send -v are noise in an error
+	var keep []string
+	for _, l := range strings.Split(t.b.String(), "\n") {
+		if f := strings.Fields(l); len(f) == 3 && strings.Count(f[0], ":") == 2 {
+			continue
+		}
+		if l = strings.TrimSpace(l); l != "" {
+			keep = append(keep, l)
+		}
+	}
+	return strings.Join(keep, "; ")
+}

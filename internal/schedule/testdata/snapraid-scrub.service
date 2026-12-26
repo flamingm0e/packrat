@@ -1,0 +1,2 @@
+[Service]
+ExecStart=/usr/bin/snapraid --conf /etc/snapraid.conf -l /var/log/snapraid.log scrub -p 5

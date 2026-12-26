@@ -1,0 +1,10 @@
+# A stopped stack beside the others: it reads the SnapRAID pool and writes
+# to a folder on it, so Packrat's Docker page shows the SnapRAID warning.
+services:
+  downloader:
+    image: busybox:latest
+    command: ["sleep", "infinity"]
+    volumes:
+      - /mnt/media:/media:ro
+      - /mnt/media/downloads:/downloads
+      - ./config:/config

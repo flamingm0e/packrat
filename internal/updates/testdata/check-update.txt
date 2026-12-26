@@ -1,0 +1,13 @@
+
+docker-ce.x86_64                       3:29.0.3-1.el10                docker-ce-stable
+epel-release.noarch                    10-9.el10_3                    epel
+glibc.x86_64                           2.39-149.el10_3.alma.1         baseos
+kernel.x86_64                          6.12.0-264.30.1.el10_3         baseos
+kernel-core.x86_64                     6.12.0-264.30.1.el10_3         baseos
+openssl.x86_64                         1:3.5.9-3.el10_3.alma.1        baseos
+python3-some-very-long-package-name-for-wrapping.noarch
+                                       2.1-4.el10_3                   appstream
+samba.x86_64                           4.21.3-5.el10_3                appstream
+Obsoleting Packages
+old-thing.noarch                       1.0-1.el10                     appstream
+    old-thing-legacy.noarch            0.9-1.el10                     @System

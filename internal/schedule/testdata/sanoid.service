@@ -1,0 +1,6 @@
+[Unit]
+Description=Snapshot ZFS filesystems
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/sanoid --take-snapshots --verbose

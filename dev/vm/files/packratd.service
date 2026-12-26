@@ -1,0 +1,18 @@
+[Unit]
+Description=Packrat daemon
+Documentation=file:///usr/share/doc/packrat
+After=network-online.target local-fs.target zfs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/packratd -socket /run/packrat/packratd.sock -socket-group packrat
+RuntimeDirectory=packrat
+RuntimeDirectoryMode=0755
+StateDirectory=packrat
+StateDirectoryMode=0750
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

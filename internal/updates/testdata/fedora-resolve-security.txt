@@ -1,0 +1,15 @@
+Package                  Arch   Version          Repository      Size
+Upgrading:
+ c-ares                  x86_64 0:1.34.9-1.fc45  updates    306.2 KiB
+   replacing c-ares      x86_64 0:1.34.8-2.fc45  fedora     293.2 KiB
+ curl                    x86_64 0:8.21.0-13.fc45 updates    487.9 KiB
+   replacing curl        x86_64 0:8.21.0-6.fc45  fedora     487.9 KiB
+ libcurl                 x86_64 0:8.21.0-13.fc45 updates      1.1 MiB
+   replacing libcurl     x86_64 0:8.21.0-6.fc45  fedora       1.1 MiB
+ sqlite-libs             x86_64 0:3.54.1-2.fc45  updates      1.6 MiB
+   replacing sqlite-libs x86_64 0:3.53.4-1.fc45  fedora       1.6 MiB
+
+Transaction Summary:
+ Upgrading:          4 packages
+ Replacing:          4 packages
+

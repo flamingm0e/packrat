@@ -1,0 +1,2 @@
+0 * * * * /sbin/zfs snapshot -r tank/photos@hourly-$(date +\%Y\%m\%d\%H)
+0 3 * * * /usr/sbin/syncoid --recursive tank backup:tank

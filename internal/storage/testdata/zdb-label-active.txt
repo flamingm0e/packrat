@@ -1,0 +1,23 @@
+------------------------------------
+LABEL 0 
+------------------------------------
+    version: 5000
+    name: 'tank'
+    state: 0
+    txg: 120880
+    pool_guid: 4261297007007813353
+    errata: 0
+    hostname: 'old-nas'
+    top_guid: 8121782064634068189
+    guid: 18171956559383955491
+    vdev_children: 1
+    vdev_tree:
+        type: 'mirror'
+        id: 0
+        state: 9
+        children[0]:
+            type: 'disk'
+            id: 0
+    features_for_read:
+        com.delphix:hole_birth
+    labels = 0 1 2 3 

@@ -1,0 +1,2 @@
+/ /dev/sda3
+/mnt/disk/photos /dev/sdm1

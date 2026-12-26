@@ -1,0 +1,5 @@
+Label: 'fastPool'  uuid: 0b41b9f9-cd2e-4236-afa6-9d90b88f24b4
+	Total devices 2 FS bytes used 52641792
+	devid    1 size 4292870144 used 706084864 path /dev/sdw1
+	devid    2 size 0 used 0 path <missing disk> MISSING
+

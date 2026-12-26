@@ -1,0 +1,14 @@
+connection.id:cloud-init eth0
+connection.uuid:1dd9a779-d327-56e1-8454-c65e2556c12c
+connection.type:802-3-ethernet
+connection.interface-name:
+connection.autoconnect:yes
+connection.controller:
+802-3-ethernet.mac-address:52:54:00:39:B7:58
+802-3-ethernet.mtu:auto
+ipv4.method:auto
+ipv4.addresses:
+ipv4.gateway:
+ipv4.dns:
+ipv4.dns-search:
+ipv4.ignore-auto-dns:no

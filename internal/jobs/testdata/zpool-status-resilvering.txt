@@ -1,0 +1,13 @@
+  pool: tank
+ state: ONLINE
+  scan: resilver in progress since Sun Dec  6 02:03:00 2026
+	10.3T scanned at 1.17G/s, 9.8T issued at 1.1G/s, 27.1T total
+	1.1G resilvered, 4.07% done, 04:21:12 to go
+config:
+
+	NAME        STATE     READ WRITE CKSUM
+	tank        ONLINE       0     0     0
+	  raidz2-0  ONLINE       0     0     0
+	    sdi     ONLINE       0     0     0
+
+errors: No known data errors

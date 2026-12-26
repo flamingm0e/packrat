@@ -1,0 +1,5 @@
+# Placeholder for the Dockhand stack on the reference NAS (not started in the dev VM).
+services:
+  dockhand:
+    image: busybox:latest
+    command: ["sleep", "infinity"]

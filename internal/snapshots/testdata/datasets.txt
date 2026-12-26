@@ -1,0 +1,3 @@
+NASPool
+NASPool/apps
+NASPool/photos

@@ -1,0 +1,36 @@
+ExecStart={ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D $OPTIONS ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+Environment=
+EnvironmentFiles=/etc/sysconfig/sshd (ignore_errors=yes)
+User=
+Id=sshd.service
+ActiveState=active
+UnitFileState=enabled
+
+ExecStart={ path=/usr/local/bin/newt ; argv[]=/usr/local/bin/newt ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+Environment=
+EnvironmentFiles=/etc/newt/newt.env (ignore_errors=no)
+User=root
+Id=newt.service
+ActiveState=active
+UnitFileState=enabled
+
+ExecStart={ path=/usr/bin/docker ; argv[]=/usr/bin/docker run --rm --name newt fosrl/newt ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+Environment=
+User=
+Id=newt-container.service
+ActiveState=inactive
+UnitFileState=disabled
+
+ExecStart={ path=/opt/newt/newt ; argv[]=/opt/newt/newt --id other12345678 --secret othersecret12345 --endpoint https://other.example.test --log-level DEBUG ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+Environment="MTU=1380" DNS=9.9.9.9
+User=
+Id=site-b.service
+ActiveState=inactive
+UnitFileState=disabled
+
+ExecStart={ path=/usr/lib/systemd/systemd-logind ; argv[]=/usr/lib/systemd/systemd-logind ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+Environment=
+User=
+Id=systemd-logind.service
+ActiveState=active
+UnitFileState=static

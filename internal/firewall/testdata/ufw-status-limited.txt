@@ -1,0 +1,9 @@
+Status: active
+
+To                         Action      From
+--                         ------      ----
+Samba                      ALLOW       192.0.2.10                
+2049/tcp on enp7s0         ALLOW       Anywhere                  
+22/tcp                     ALLOW OUT   Anywhere                  
+Samba (v6)                 ALLOW       2001:db8::10              
+2049/tcp (v6) on enp7s0    ALLOW       Anywhere (v6)             

@@ -1,0 +1,2 @@
+$ zfs send -w -P -v tank/photos@packrat-repl-offsite-20261207-020000 | zfs receive -s -u -x mountpoint -x sharenfs -x sharesmb -o readonly=on backup/vault01/photos
+replication failed: tank/photos: cannot receive new filesystem stream: out of space

@@ -1,0 +1,12 @@
+{"timestamp": "2026-12-06T01:40:33+0000", "version": "4.24.5", "smb_conf": "/etc/samba/smb.conf",
+ "sessions": {
+  "1001": {"session_id": "1001", "username": "anna", "groupname": "anna", "remote_machine": "LAPTOP-ANNA", "hostname": "ipv4:192.168.1.42:52114", "session_dialect": "SMB3_11"},
+  "1002": {"session_id": "1002", "username": "media", "groupname": "media", "remote_machine": "192.168.1.30", "hostname": "ipv4:192.168.1.30:49822", "session_dialect": "SMB3_11"},
+  "1003": {"session_id": "1003", "username": "sam", "groupname": "sam", "remote_machine": "192.168.1.77", "hostname": "ipv6:::ffff:192.168.1.77:50001", "session_dialect": "SMB3_11"}
+ },
+ "tcons": {
+  "1": {"service": "photos", "session_id": "1001", "machine": "192.168.1.42"},
+  "2": {"service": "home", "session_id": "1001", "machine": "192.168.1.42"},
+  "3": {"service": "IPC$", "session_id": "1001", "machine": "192.168.1.42"},
+  "4": {"service": "media", "session_id": "1002", "machine": "192.168.1.30"}
+ }, "open_files": {}}

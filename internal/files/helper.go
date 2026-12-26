@@ -1,0 +1,790 @@
+package files
+
+// The Files helper (owner, 2026-12-06): packratd runs each file operation
+// in a short-lived copy of itself started with the signed-in user's UID,
+// GID and groups, so the kernel checks every permission exactly as it
+// would over SMB. The helper opens the share's folder with os.Root, so
+// neither ".." nor a symlink can reach outside it. The request comes in
+// the PACKRAT_FILES_REQ environment variable (readable by root and that
+// user only); file data comes on stdin (put) or goes to stdout (get, zip).
+
+import (
+	"archive/zip"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"golang.org/x/sys/unix"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"packrat/internal/tz"
+)
+
+// HelperEnv carries the request to the helper.
+const HelperEnv = "PACKRAT_FILES_REQ"
+
+// Req is one operation. Root is the share's folder (absolute); paths are
+// relative to it ("." is the root). From is set for restore and copy: the
+// root to read from (a snapshot's folder, or another share).
+type Req struct {
+	Op          string   `json:"op"` // ls, stat, mkdir, rename, trash, get, put, zip, copy; rm, moveto, copyto (WebDAV); binls, binrestore, binrm
+	Root        string   `json:"root"`
+	Path        string   `json:"path,omitempty"`
+	Paths       []string `json:"paths,omitempty"`
+	To          string   `json:"to,omitempty"`   // rename/copy destination (relative to Root)
+	From        string   `json:"from,omitempty"` // copy: the root to read Paths from
+	Recycle     string   `json:"recycle,omitempty"`
+	IfMatch     string   `json:"if_match,omitempty"`
+	IfNoneMatch string   `json:"if_none_match,omitempty"`
+	Replace     bool     `json:"replace,omitempty"` // put/copy: replace a file that exists
+	// get: from Offset, Length bytes (0: to the end): WebDAV's ranges
+	Offset int64 `json:"offset,omitempty"`
+	Length int64 `json:"length,omitempty"`
+	// the recycle bin: Tops are the folders with a bin (paths in Root, "."
+	// its own), User whose folder in them ("" for root: everyone's), IDs
+	// the deletes to restore or remove (bin.go)
+	Tops []string `json:"tops,omitempty"`
+	User string   `json:"user,omitempty"`
+	IDs  []string `json:"ids,omitempty"`
+}
+
+// Entry is one file or folder.
+type Entry struct {
+	Name  string    `json:"name"`
+	Dir   bool      `json:"dir"`
+	Size  int64     `json:"size"`
+	Items int       `json:"items,omitempty"` // folders: entries inside (-1 unreadable)
+	MTime time.Time `json:"mtime"`
+	Mode  string    `json:"mode"` // -rw-rw-r--
+	UID   int       `json:"uid"`
+	GID   int       `json:"gid"`
+	Link  bool      `json:"link,omitempty"`
+	// Mount: a folder that is another filesystem's top (a ZFS dataset, a
+	// disk mounted there), told by its device (ls only)
+	Mount bool `json:"mount,omitempty"`
+}
+
+// Resp is a JSON answer (not for get and zip, which stream bytes).
+type Resp struct {
+	Entries []Entry `json:"entries,omitempty"`
+	Entry   *Entry  `json:"entry,omitempty"`
+	Done    int     `json:"done,omitempty"` // items handled
+	Error   string  `json:"error,omitempty"`
+	Code    string  `json:"code,omitempty"` // not_found, denied, exists, invalid
+	// Recycle: trash: the recycle bin folder the files went to
+	Recycle string `json:"recycle,omitempty"`
+	// Bin: binls: the deletes; Left: binrestore: what stayed in the bin,
+	// with something in its place now
+	Bin  []BinDelete `json:"bin,omitempty"`
+	Left []string    `json:"left,omitempty"`
+}
+
+// clean checks a relative path from a request: no absolute paths, no "..".
+func clean(p string) (string, error) {
+	if p == "" || p == "." {
+		return ".", nil
+	}
+	if strings.HasPrefix(p, "/") || slices.Contains(strings.Split(p, "/"), "..") || strings.ContainsRune(p, 0) {
+		return "", fmt.Errorf("%w: %q", errInvalid, p)
+	}
+	return path.Clean(p), nil
+}
+
+var errInvalid = errors.New("invalid path")
+
+func entryOf(name string, info fs.FileInfo) Entry {
+	e := Entry{Name: name, Dir: info.IsDir(), Size: info.Size(), MTime: info.ModTime().UTC(), Mode: LsMode(info.Mode()), Link: info.Mode()&fs.ModeSymlink != 0}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		e.UID, e.GID = int(st.Uid), int(st.Gid)
+	}
+	if e.Dir {
+		e.Size = 0
+	}
+	return e
+}
+
+// LsMode writes a mode the way ls does: drwxrws---, -rw-r--r--, lrwxrwxrwx.
+func LsMode(m fs.FileMode) string {
+	b := []byte("----------")
+	switch {
+	case m.IsDir():
+		b[0] = 'd'
+	case m&fs.ModeSymlink != 0:
+		b[0] = 'l'
+	}
+	for i, c := range "rwxrwxrwx" {
+		if m&(1<<uint(8-i)) != 0 {
+			b[i+1] = byte(c)
+		}
+	}
+	set := func(i int, on bool, x, noX byte) {
+		if on {
+			if b[i] == 'x' {
+				b[i] = x
+			} else {
+				b[i] = noX
+			}
+		}
+	}
+	set(3, m&fs.ModeSetuid != 0, 's', 'S')
+	set(6, m&fs.ModeSetgid != 0, 's', 'S')
+	set(9, m&fs.ModeSticky != 0, 't', 'T')
+	return string(b)
+}
+
+// RunHelper serves one request (packratd files-helper). It returns the
+// process exit code.
+func RunHelper(stdin io.Reader, stdout io.Writer) int {
+	var q Req
+	if err := json.Unmarshal([]byte(os.Getenv(HelperEnv)), &q); err != nil || !strings.HasPrefix(q.Root, "/") {
+		return answer(stdout, nil, fmt.Errorf("%w: bad request", errInvalid))
+	}
+	r, err := os.OpenRoot(q.Root)
+	if err != nil {
+		return answer(stdout, nil, err)
+	}
+	defer r.Close()
+	switch q.Op {
+	case "ls":
+		resp, err := ls(r, q.Path)
+		return answer(stdout, resp, err)
+	case "stat":
+		p, err := clean(q.Path)
+		if err != nil {
+			return answer(stdout, nil, err)
+		}
+		info, err := r.Lstat(p)
+		if err != nil {
+			return answer(stdout, nil, err)
+		}
+		e := entryOf(path.Base(p), info)
+		return answer(stdout, &Resp{Entry: &e}, nil)
+	case "mkdir":
+		p, err := clean(q.Path)
+		if err == nil {
+			err = r.Mkdir(p, 0o775)
+		}
+		return answer(stdout, &Resp{Done: 1}, err)
+	case "rename":
+		a, err := clean(q.Path)
+		if err != nil {
+			return answer(stdout, nil, err)
+		}
+		b, err := clean(q.To)
+		if err != nil {
+			return answer(stdout, nil, err)
+		}
+		return answer(stdout, &Resp{Done: 1}, renameNew(r, a, b))
+	case "trash":
+		resp, err := trash(r, q)
+		return answer(stdout, resp, err)
+	case "get":
+		p, err := clean(q.Path)
+		if err != nil {
+			return answer(stdout, nil, err)
+		}
+		f, err := r.Open(p)
+		if err != nil {
+			return answer(stdout, nil, err)
+		}
+		defer f.Close()
+		if info, err := f.Stat(); err != nil || info.IsDir() {
+			return answer(stdout, nil, fmt.Errorf("%w: %s is a folder", errInvalid, p))
+		}
+		var src io.Reader = f
+		if q.Offset > 0 {
+			if _, err := f.Seek(q.Offset, io.SeekStart); err != nil {
+				return answer(stdout, nil, err)
+			}
+		}
+		if q.Length > 0 {
+			src = io.LimitReader(f, q.Length)
+		}
+		if _, err := io.Copy(stdout, src); err != nil {
+			return 1
+		}
+		return 0
+	case "rm":
+		// WebDAV's DELETE: gone for good, a folder with what's in it (Files
+		// uses trash instead)
+		p, err := clean(q.Path)
+		if err != nil || p == "." {
+			return answer(stdout, nil, fmt.Errorf("%w: %q", errInvalid, q.Path))
+		}
+		d, err := lockShare(r)
+		if err != nil {
+			return answer(stdout, nil, err)
+		}
+		defer d.Close()
+		if err := checkConditions(r, p, q); err != nil {
+			return answer(stdout, nil, err)
+		}
+		if _, err := r.Lstat(p); err != nil {
+			return answer(stdout, nil, err)
+		}
+		return answer(stdout, &Resp{Done: 1}, r.RemoveAll(p))
+	case "moveto", "copyto":
+		n, err := transfer(r, q)
+		return answer(stdout, &Resp{Done: n}, err)
+	case "put":
+		resp, err := put(r, q, stdin)
+		return answer(stdout, resp, err)
+	case "zip":
+		return zipTo(r, q, stdout)
+	case "binls":
+		resp, err := binList(r, q)
+		return answer(stdout, resp, err)
+	case "binrestore":
+		resp, err := binRestore(r, q)
+		return answer(stdout, resp, err)
+	case "binrm":
+		resp, err := binRemove(r, q)
+		return answer(stdout, resp, err)
+	case "copy":
+		resp, err := copyIn(r, q)
+		return answer(stdout, resp, err)
+	}
+	return answer(stdout, nil, fmt.Errorf("%w: unknown operation %q", errInvalid, q.Op))
+}
+
+func answer(w io.Writer, resp *Resp, err error) int {
+	if resp == nil {
+		resp = &Resp{}
+	}
+	code := 0
+	if err != nil {
+		resp = &Resp{Done: resp.Done, Error: err.Error(), Code: codeOf(err)}
+		code = 1
+	}
+	json.NewEncoder(w).Encode(resp) //nolint:errcheck
+	return code
+}
+
+func codeOf(err error) string {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "not_found"
+	case errors.Is(err, fs.ErrPermission):
+		return "denied"
+	case errors.Is(err, fs.ErrExist):
+		return "exists"
+	case errors.Is(err, errInvalid):
+		return "invalid"
+	case errors.Is(err, syscall.EDQUOT), errors.Is(err, syscall.ENOSPC):
+		return "full" // the user's limit (a quota), or the filesystem
+	}
+	return "failed"
+}
+
+func ls(r *os.Root, p string) (*Resp, error) {
+	p, err := clean(p)
+	if err != nil {
+		return nil, err
+	}
+	d, err := r.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	ents, err := d.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	var dev uint64
+	if fi, err := d.Stat(); err == nil {
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			dev = uint64(st.Dev)
+		}
+	}
+	out := []Entry{}
+	for _, de := range ents {
+		if strings.HasPrefix(de.Name(), ".") {
+			continue // .recycle, .zfs, .snapshots and other hidden files
+		}
+		info, err := de.Info()
+		if err != nil {
+			continue
+		}
+		e := entryOf(de.Name(), info)
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && e.Dir && dev != 0 && uint64(st.Dev) != dev {
+			e.Mount = true
+		}
+		if e.Dir {
+			e.Items = -1
+			if sub, err := r.Open(path.Join(p, de.Name())); err == nil {
+				if names, err := sub.Readdirnames(-1); err == nil {
+					e.Items = len(names)
+				}
+				sub.Close()
+			}
+		}
+		out = append(out, e)
+	}
+	slices.SortFunc(out, func(a, b Entry) int {
+		if a.Dir != b.Dir {
+			if a.Dir {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	return &Resp{Entries: out}, nil
+}
+
+// trash moves files into the share's recycle bin (q.Recycle, a folder
+// under .recycle), keeping their folders, instead of deleting them. A
+// file on a dataset inside the share can't be moved there (a move between
+// datasets is a copy): it goes to the same bin folder at the top of its
+// own dataset (owner, 2026-12-19), kept and emptied the same way.
+func trash(r *os.Root, q Req) (*Resp, error) {
+	bin, err := clean(q.Recycle)
+	if err != nil || !strings.HasPrefix(bin, ".recycle/") {
+		return nil, fmt.Errorf("%w: recycle bin %q", errInvalid, q.Recycle)
+	}
+	// the bins made for this delete, by the folder they're at the top of
+	bins := map[string]string{}
+	binIn := func(top string) (string, error) {
+		if b, ok := bins[top]; ok {
+			return b, nil
+		}
+		b, err := newBin(r, path.Join(top, bin))
+		if err != nil {
+			return "", err
+		}
+		bins[top] = b
+		return b, nil
+	}
+	shareBin, err := binIn(".")
+	if err != nil {
+		return nil, err
+	}
+	// what went into each bin, recorded there for the recycle bin's list
+	moved := map[string][]string{}
+	defer func() {
+		for b, items := range moved {
+			writeManifest(r, b, items)
+		}
+	}()
+	shareDev, err := devOf(r, ".")
+	if err != nil {
+		return nil, err
+	}
+	n := 0
+	for _, p := range q.Paths {
+		p, err := clean(p)
+		if err != nil || p == "." {
+			return &Resp{Done: n, Recycle: shareBin}, fmt.Errorf("%w: %q", errInvalid, p)
+		}
+		// on another dataset than the share's folder: straight to that
+		// dataset's bin, leaving no empty folders in the share's
+		if dp, derr := devOf(r, p); derr == nil && dp != shareDev {
+			err = syscall.EXDEV
+		} else {
+			err = trashIn(r, p, shareBin, ".")
+		}
+		if errors.Is(err, syscall.EXDEV) {
+			// on a dataset of its own: that dataset's bin
+			top, terr := datasetTop(r, p)
+			switch {
+			case terr != nil:
+				err = terr
+			case top == p:
+				err = fmt.Errorf("%s is a dataset of its own: delete it under Storage › Datasets", p)
+			default:
+				b, berr := binIn(top)
+				if berr != nil {
+					err = berr
+				} else if err = trashIn(r, p, b, top); err == nil {
+					moved[b] = append(moved[b], strings.TrimPrefix(p, top+"/"))
+				}
+			}
+		} else if err == nil {
+			moved[shareBin] = append(moved[shareBin], p)
+		}
+		if err != nil {
+			return &Resp{Done: n, Recycle: shareBin}, err
+		}
+		n++
+	}
+	return &Resp{Done: n, Recycle: shareBin}, nil
+}
+
+// newBin makes a delete's recycle folder, new: two deletes in the same
+// second get -2, -3… and never share one (#116).
+func newBin(r *os.Root, bin string) (string, error) {
+	if err := r.MkdirAll(path.Dir(bin), 0o770); err != nil {
+		return "", err
+	}
+	base := bin
+	for i := 2; ; i++ {
+		err := r.Mkdir(bin, 0o770)
+		if err == nil {
+			return bin, nil
+		}
+		if !errors.Is(err, fs.ErrExist) || i > 1000 {
+			return "", err
+		}
+		bin = fmt.Sprintf("%s-%d", base, i)
+	}
+}
+
+// trashIn moves p into bin, a recycle folder at the top of the folder
+// top, keeping its folders below top.
+func trashIn(r *os.Root, p, bin, top string) error {
+	rel := p
+	if top != "." {
+		rel = strings.TrimPrefix(p, top+"/")
+	}
+	dst := path.Join(bin, rel)
+	if err := r.MkdirAll(path.Dir(dst), 0o770); err != nil {
+		return err
+	}
+	// never replace something already in the bin
+	if _, err := r.Lstat(dst); err == nil {
+		return fmt.Errorf("%s is in the recycle bin already (%s): nothing was replaced", p, bin)
+	}
+	return renameIn(r, p, dst)
+}
+
+// renameIn and devOf are the filesystem calls trash makes (tests stand in
+// a dataset of their own).
+var (
+	renameIn = func(r *os.Root, from, to string) error { return r.Rename(from, to) }
+	devOf    = func(r *os.Root, p string) (uint64, error) {
+		fi, err := r.Lstat(p)
+		if err != nil {
+			return 0, err
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			return 0, fmt.Errorf("%s: no device", p)
+		}
+		return uint64(st.Dev), nil
+	}
+)
+
+// datasetTop is the top folder of the dataset p is on, inside the share:
+// the highest folder above p on the same filesystem.
+func datasetTop(r *os.Root, p string) (string, error) {
+	dev, err := devOf(r, p)
+	if err != nil {
+		return "", err
+	}
+	top := p
+	for d := path.Dir(p); d != "."; d = path.Dir(d) {
+		dd, err := devOf(r, d)
+		if err != nil {
+			return "", err
+		}
+		if dd != dev {
+			break
+		}
+		top = d
+	}
+	return top, nil
+}
+
+// UploadPrefix starts the name of an upload's temporary file, in the
+// folder it's uploaded to. Each upload's name has a random part, so two
+// uploads of one name don't collide, and an upload that was cut off
+// doesn't block the next (#160): packratd kills the helper when the
+// browser goes away, so a cut-off stream is never taken for a whole file,
+// but the temporary file stays behind.
+const UploadPrefix = ".packrat-upload-"
+
+// StaleUpload is how old a temporary upload file must be to count as left
+// behind by an upload that was cut off.
+const StaleUpload = 24 * time.Hour
+
+// put writes stdin to a new file (or replaces one with q.Replace),
+// through a temporary file renamed into place.
+func put(r *os.Root, q Req, in io.Reader) (*Resp, error) {
+	p, err := clean(q.Path)
+	if err != nil || p == "." {
+		return nil, fmt.Errorf("%w: %q", errInvalid, q.Path)
+	}
+	if _, err := r.Lstat(p); err == nil && !q.Replace {
+		return nil, fmt.Errorf("%w: %s", fs.ErrExist, p)
+	}
+	sweepUploads(r, path.Dir(p), tz.Now())
+	rnd := make([]byte, 8)
+	if _, err := rand.Read(rnd); err != nil {
+		return nil, err
+	}
+	tmp := path.Join(path.Dir(p), UploadPrefix+hex.EncodeToString(rnd))
+	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o664)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := io.Copy(f, in); err != nil {
+		f.Close()
+		r.Remove(tmp) //nolint:errcheck
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		r.Remove(tmp) //nolint:errcheck
+		return nil, err
+	}
+	if err := publishUpload(r, tmp, p, q); err != nil {
+		r.Remove(tmp) //nolint:errcheck
+		return nil, err
+	}
+	return &Resp{Done: 1}, nil
+}
+
+// sweepUploads removes temporary upload files in dir that uploads cut off
+// more than StaleUpload ago left behind. It runs in the helper, as the
+// user uploading, so it can remove only what that user could anyway; a
+// sweep of whole shares would wake every disk. Errors are ignored.
+func sweepUploads(r *os.Root, dir string, now time.Time) {
+	d, err := r.Open(dir)
+	if err != nil {
+		return
+	}
+	names, _ := d.Readdirnames(-1)
+	d.Close()
+	for _, n := range names {
+		if !strings.HasPrefix(n, UploadPrefix) {
+			continue
+		}
+		p := path.Join(dir, n)
+		if fi, err := r.Lstat(p); err == nil && fi.Mode().IsRegular() && now.Sub(fi.ModTime()) > StaleUpload {
+			r.Remove(p) //nolint:errcheck
+		}
+	}
+}
+
+// commit moves an upload's temporary file to p. Without replace it must
+// not replace a file that appeared at p while the upload ran (#146): a
+// hard link is created only if p doesn't exist, atomically. A filesystem
+// without hard links falls back to checking first.
+func commit(r *os.Root, tmp, p string, replace bool) error {
+	if replace {
+		return r.Rename(tmp, p)
+	}
+	err := r.Link(tmp, p)
+	switch {
+	case err == nil:
+		return r.Remove(tmp)
+	case errors.Is(err, fs.ErrExist):
+		return fmt.Errorf("%w: %s", fs.ErrExist, p)
+	case errors.Is(err, syscall.EPERM), errors.Is(err, syscall.ENOTSUP), errors.Is(err, syscall.EOPNOTSUPP), errors.Is(err, syscall.EMLINK):
+		return renameNew(r, tmp, p)
+	}
+	return err
+}
+
+// renameNew renames a to b only if b doesn't exist, in one step
+// (RENAME_NOREPLACE), so a file made at b meanwhile is never replaced
+// (#272). Where the filesystem can't (EINVAL, ENOSYS, ENOTSUP: some FUSE
+// ones), it checks first, as before.
+func renameNew(r *os.Root, a, b string) error {
+	err := renameAt(r, a, b, unix.RENAME_NOREPLACE)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, syscall.EEXIST):
+		return fmt.Errorf("%w: %s", fs.ErrExist, b)
+	case errors.Is(err, syscall.EINVAL), errors.Is(err, syscall.ENOSYS), errors.Is(err, syscall.ENOTSUP), errors.Is(err, syscall.EOPNOTSUPP):
+		if _, err := r.Lstat(b); err == nil {
+			return fmt.Errorf("%w: %s", fs.ErrExist, b)
+		}
+		return r.Rename(a, b)
+	}
+	return err
+}
+
+// zipTo streams the files and folders in q.Paths as a zip archive.
+func zipTo(r *os.Root, q Req, w io.Writer) int {
+	z := zip.NewWriter(w)
+	var walk func(p string) error
+	walk = func(p string) error {
+		info, err := r.Lstat(p)
+		if err != nil {
+			return err
+		}
+		switch {
+		case info.Mode()&fs.ModeSymlink != 0:
+			return nil // links aren't followed into the archive
+		case info.IsDir():
+			d, err := r.Open(p)
+			if err != nil {
+				return err
+			}
+			names, err := d.Readdirnames(-1)
+			d.Close()
+			if err != nil {
+				return err
+			}
+			slices.Sort(names)
+			for _, n := range names {
+				if err := walk(path.Join(p, n)); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		h, err := zip.FileInfoHeader(info)
+		if err != nil {
+			return err
+		}
+		h.Name, h.Method = p, zip.Deflate
+		out, err := z.CreateHeader(h)
+		if err != nil {
+			return err
+		}
+		f, err := r.Open(p)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = io.Copy(out, f)
+		return err
+	}
+	for _, p := range q.Paths {
+		p, err := clean(p)
+		if err != nil {
+			return 1
+		}
+		if err := walk(p); err != nil {
+			return 1 // the archive is cut short; the client sees a broken download
+		}
+	}
+	if z.Close() != nil {
+		return 1
+	}
+	return 0
+}
+
+// copyIn copies q.Paths from the q.From root (a snapshot's folder, or
+// another share) into q.To under r. A name that exists gets " (restored)"
+// added unless q.Replace.
+func copyIn(r *os.Root, q Req) (*Resp, error) {
+	if !strings.HasPrefix(q.From, "/") {
+		return nil, fmt.Errorf("%w: copy needs a source", errInvalid)
+	}
+	src, err := os.OpenRoot(q.From)
+	if err != nil {
+		return nil, err
+	}
+	defer src.Close()
+	to, err := clean(q.To)
+	if err != nil {
+		return nil, err
+	}
+	n := 0
+	cp := func(from, dst string) error { return copyTree(src, r, from, dst, q.Replace, &n) }
+	for _, p := range q.Paths {
+		p, err := clean(p)
+		if err != nil || p == "." {
+			return &Resp{Done: n}, fmt.Errorf("%w: %q", errInvalid, p)
+		}
+		dst := path.Join(to, path.Base(p))
+		if _, err := r.Lstat(dst); err == nil && !q.Replace {
+			ext := path.Ext(dst)
+			dst = strings.TrimSuffix(dst, ext) + " (restored)" + ext
+		}
+		if err := cp(p, dst); err != nil {
+			return &Resp{Done: n}, err
+		}
+	}
+	return &Resp{Done: n}, nil
+}
+
+// copyTree copies from (a file or a folder with what's in it) in src to
+// dst in r, keeping modes and times; symlinks are skipped. n counts files.
+func copyTree(src, r *os.Root, from, dst string, replace bool, n *int) error {
+	info, err := src.Lstat(from)
+	if err != nil {
+		return err
+	}
+	switch {
+	case info.Mode()&fs.ModeSymlink != 0:
+		return nil
+	case info.IsDir():
+		if err := r.Mkdir(dst, info.Mode().Perm()|0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		d, err := src.Open(from)
+		if err != nil {
+			return err
+		}
+		names, err := d.Readdirnames(-1)
+		d.Close()
+		if err != nil {
+			return err
+		}
+		for _, nm := range names {
+			if err := copyTree(src, r, path.Join(from, nm), path.Join(dst, nm), replace, n); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	in, err := src.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if !replace {
+		out, err := r.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			out.Close()
+			return err
+		}
+		*n++
+		if err := out.Close(); err != nil {
+			return err
+		}
+		return r.Chtimes(dst, info.ModTime(), info.ModTime())
+	}
+	// replacing: copy into a temporary file beside it, then rename it over,
+	// as uploads do (#263). Writing into the old file changed every other
+	// hard link to it (and a link's target), and a failed copy left it
+	// cut short.
+	rnd := make([]byte, 8)
+	if _, err := rand.Read(rnd); err != nil {
+		return err
+	}
+	tmp := path.Join(path.Dir(dst), UploadPrefix+hex.EncodeToString(rnd))
+	out, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		r.Remove(tmp) //nolint:errcheck
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		r.Remove(tmp) //nolint:errcheck
+		return err
+	}
+	if err := out.Close(); err != nil {
+		r.Remove(tmp) //nolint:errcheck
+		return err
+	}
+	if err := r.Chtimes(tmp, info.ModTime(), info.ModTime()); err != nil {
+		r.Remove(tmp) //nolint:errcheck
+		return err
+	}
+	if err := r.Rename(tmp, dst); err != nil {
+		r.Remove(tmp) //nolint:errcheck
+		return err
+	}
+	*n++
+	return nil
+}

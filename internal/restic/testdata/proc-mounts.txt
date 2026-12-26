@@ -1,0 +1,4 @@
+/dev/vda4 / xfs rw 0 0
+NASPool /NASPool zfs rw,xattr,posixacl 0 0
+NASPool/family /NASPool/family zfs rw,xattr,posixacl 0 0
+NASPool/my\040photos /NASPool/my\040photos zfs rw 0 0

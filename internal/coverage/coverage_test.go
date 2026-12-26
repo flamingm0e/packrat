@@ -1,0 +1,342 @@
+package coverage
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"packrat/internal/appdata"
+	"packrat/internal/config"
+	"packrat/internal/inventory"
+	"packrat/internal/remotes"
+	"packrat/internal/storage"
+)
+
+var now = time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+
+type kv map[string]string
+
+func (k kv) Value(s string) (string, error) { return k[s], nil }
+func (k kv) SetValue(s, v string) error     { k[s] = v; return nil }
+
+type world struct {
+	m      *Manager
+	inv    *inventory.Inventory
+	stacks []appdata.Stack
+	runs   map[string]Copied
+	fails  map[string]int
+	b      config.Backups
+	s      config.Syncs
+	t      *testing.T
+}
+
+func ds(name string, refer int64) storage.Dataset {
+	return storage.Dataset{Name: name, Type: "filesystem", Mounted: true, Mountpoint: "/" + name, Refer: refer}
+}
+
+func setup(t *testing.T) *world {
+	const g = 1 << 30
+	w := &world{t: t, runs: map[string]Copied{}, fails: map[string]int{}}
+	w.inv = &inventory.Inventory{Pools: []inventory.Pool{
+		{ID: "zfs-tank", Name: "tank", Engine: "zfs", Imported: true, Mountpoint: "/tank", Datasets: []storage.Dataset{ds("tank", 1<<17), ds("tank/photos", g), ds("tank/photos/raw", g), ds("tank/docs", g), ds("tank/lone", g), ds("tank/apps", g),
+			{Name: "tank/vm", Type: "volume", Refer: g}, {Name: "tank/var", Type: "filesystem", Mounted: true, Mountpoint: "/var/lib/docker", Refer: g}}},
+		{ID: "zfs-vault", Name: "vault", Engine: "zfs", Imported: true, Mountpoint: "/vault", Datasets: []storage.Dataset{ds("vault", 1<<17), ds("vault/copies", 1<<17), ds("vault/copies/photos", g)}},
+		{ID: "snapraid-media", Name: "media", Engine: "snapraid", Imported: true, Mountpoint: "/mnt/media", UsedBytes: 9 * g, Members: []inventory.Member{{Device: "/mnt/data/disk1/"}}},
+	}}
+	store := &config.Store{Dir: t.TempDir()}
+	if err := store.SaveShares(config.Shares{Shares: []config.Share{{Name: "photos", Path: "/tank/photos"}, {Name: "docs", Path: "/tank/docs"}, {Name: "media", Path: "/mnt/media"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveStacks(config.Stacks{Stacks: []config.Stack{{Name: "web", Dir: "/tank/apps/web"}}}); err != nil {
+		t.Fatal(err)
+	}
+	w.stacks = []appdata.Stack{{Name: "web", Parts: []appdata.Part{
+		{ID: "/tank/apps/web", Path: "/tank/apps/web", In: true}, {ID: "web_db", Path: "/var/lib/other/web_db/_data", In: true}, {ID: "/mnt/media", Path: "/mnt/media", Why: "used by 2 stacks"}}}}
+	w.b.Repos = []config.ResticRepo{
+		{Name: "near", Repo: config.Repo{Kind: "local", Path: "/mnt/media/restic"}}, {Name: "same", Repo: config.Repo{Kind: "local", Path: "/tank/restic"}},
+		{Name: "far", Repo: config.Repo{Kind: "b2", Bucket: "x"}}, {Name: "rest", Repo: config.Repo{Kind: "rest", URL: "https://backup.example.net:8000/nas/"}}, {Name: "loop", Repo: config.Repo{Kind: "rest", URL: "http://localhost:8000/"}}}
+	w.m = &Manager{Store: store, KV: kv{}, Now: func() time.Time { return now },
+		Inventory: func(context.Context) (*inventory.Inventory, error) { return w.inv, nil },
+		Stacks:    func(context.Context, string, bool) ([]appdata.Stack, error) { return w.stacks, nil },
+		Remotes: func(context.Context) ([]remotes.Remote, error) {
+			return []remotes.Remote{{Name: "gd", Type: "drive"}, {Name: "secret", Type: "crypt", Fields: map[string]string{"remote": "gd:enc"}}, {Name: "disk", Type: "local"},
+				{Name: "garage", Type: "s3", Fields: map[string]string{"endpoint": "http://10.0.0.5:3900"}}, {Name: "aws", Type: "s3", Fields: map[string]string{}}, {Name: "box2", Type: "sftp", Fields: map[string]string{"host": "nas-parents.example.net"}}}, nil
+		},
+		LastCopy: func(pool, _ string) (Copied, bool) { c, ok := w.runs[pool]; return c, ok },
+		Failing:  func(pool, _ string, _ time.Time) (int, string) { return w.fails[pool], "the repository is locked" }}
+	return w
+}
+
+// ran: the plan or job last copied everything it has now, so long ago.
+func (w *world) ran(pool string, ago time.Duration, stackPaths ...string) {
+	b := w.b
+	for i := range b.Restic {
+		if r, ok := b.Repo(b.Restic[i].Repository); ok {
+			b.Restic[i].Repo = r.Repo
+		}
+	}
+	reads, dest := Ends(b, w.s, pool)
+	w.runs[pool] = Copied{At: now.Add(-ago), Known: true, Reads: append(slices.Clone(reads), stackPaths...), Dest: dest}
+}
+
+func (w *world) read() *View {
+	w.t.Helper()
+	cov, _ := w.m.Store.Backups()
+	w.b.Coverage = cov.Coverage
+	if err := w.m.Store.SaveBackups(w.b); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := w.m.Store.SaveSyncs(w.s); err != nil {
+		w.t.Fatal(err)
+	}
+	v, err := w.m.Read(context.Background(), false)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return v
+}
+
+func (w *world) item(id string) Item {
+	w.t.Helper()
+	v := w.read()
+	i := slices.IndexFunc(v.Items, func(i Item) bool { return i.ID == id })
+	if i < 0 {
+		w.t.Fatalf("no %s in %+v", id, v.Items)
+	}
+	return v.Items[i]
+}
+
+func plan(name, repo string, sources ...string) config.ResticPlan {
+	return config.ResticPlan{Name: name, Repository: repo, Sources: sources, Every: "daily", Time: "03:00", Enabled: true}
+}
+
+func (w *world) want(id, state, verdict string) Item {
+	w.t.Helper()
+	i := w.item(id)
+	if i.State != state || i.Verdict != verdict {
+		w.t.Errorf("%s = %s, %q (%s); want %s, %q\n%+v", id, i.State, i.Verdict, i.Summary, state, verdict, i.Copies)
+	}
+	return i
+}
+
+func TestWhatIsListed(t *testing.T) {
+	w := setup(t)
+	w.b.Replication = []config.ReplicationPlan{{Name: "v", Datasets: []string{"tank/photos"}, Recursive: true, Target: config.ReplTarget{Kind: "local", Dataset: "vault/copies"}, Every: "daily", Enabled: true}}
+	var ids []string
+	for _, i := range w.read().Items {
+		ids = append(ids, i.ID)
+	}
+	slices.Sort(ids)
+	// not: datasets in or holding a share or stack, Docker's own, an empty
+	// parent, and what replication made
+	if want := []string{"dataset:tank/lone", "share:docs", "share:media", "share:photos", "stack:web", "volume:tank/vm"}; !slices.Equal(ids, want) {
+		t.Errorf("items = %v, want %v", ids, want)
+	}
+}
+
+func TestCopies(t *testing.T) {
+	w := setup(t)
+	i := w.want("share:media", "bad", "Only on media")
+	if i.Summary != "Nothing else has it" || len(i.Notes) != 1 || !strings.HasPrefix(i.Notes[0], "Parity") {
+		t.Errorf("media = %+v", i)
+	}
+	// the same pool, or a server on this NAS, is no copy
+	w.b.Restic = []config.ResticPlan{plan("a", "same", "/tank/docs"), plan("l", "loop", "/tank/docs")}
+	w.ran("restic-a", time.Hour)
+	w.ran("restic-l", time.Hour)
+	w.want("share:docs", "bad", "Only on tank")
+	// a plan that hasn't run is none yet
+	w.b.Restic = []config.ResticPlan{plan("docs", "near", "/tank")}
+	if i := w.want("share:docs", "bad", "Only on tank"); i.Copies[1].Label != "Not yet" {
+		t.Errorf("not run = %+v", i.Copies)
+	}
+	w.ran("restic-docs", time.Hour)
+	w.want("share:docs", "ok", "2 copies, none offsite")
+	w.b.Restic = append(w.b.Restic, plan("far", "far", "/tank/docs"))
+	w.ran("restic-far", time.Hour)
+	w.want("share:docs", "ok", "3 copies, 1 offsite")
+	// two plans to one place are one copy
+	w.b.Restic = append(w.b.Restic, plan("again", "far", "/tank/docs"))
+	w.ran("restic-again", time.Hour)
+	w.want("share:docs", "ok", "3 copies, 1 offsite")
+	// a folder added since the last run isn't copied
+	w.b.Restic[2].Sources = []string{"/tank/docs", "/mnt/media"}
+	if i := w.want("share:media", "bad", "Only on media"); !strings.Contains(i.Copies[1].Note, "since this was added") {
+		t.Errorf("added = %+v", i.Copies)
+	}
+	// nor to a place the plan goes to since
+	w.b.Restic = []config.ResticPlan{plan("far", "rest", "/tank/docs")}
+	w.want("share:docs", "bad", "Only on tank")
+	// a run from before this was noted counts
+	w.runs["restic-far"] = Copied{At: now.Add(-time.Hour)}
+	w.want("share:docs", "ok", "2 copies, none offsite")
+	// a part isn't all of it
+	w.b.Restic = []config.ResticPlan{plan("far", "far", "/tank/docs/2026")}
+	w.ran("restic-far", time.Hour)
+	w.want("share:docs", "bad", "Only a part has a copy")
+}
+
+func TestLate(t *testing.T) {
+	w := setup(t)
+	w.b.Restic = []config.ResticPlan{plan("far", "far", "/tank/docs"), plan("near", "near", "/tank/docs")}
+	w.ran("restic-far", 12*24*time.Hour)
+	w.ran("restic-near", time.Hour)
+	w.fails["restic-far"] = 12
+	i := w.want("share:docs", "late", "Offsite copy is 12 days old")
+	if !slices.Contains(i.Notes, "The last 12 runs of far failed: the repository is locked.") || !i.Copies[1].Late {
+		t.Errorf("late = %+v", i)
+	}
+	// by hand is as often as the owner likes
+	w.b.Restic[0].Every = "manual"
+	w.want("share:docs", "ok", "3 copies, 1 offsite")
+	// after a sync job: as often as that one
+	w.s.Rclone = []config.RcloneJob{{Name: "pull", Mode: "copy", From: "gd:x", To: "/tank/docs/x", Every: "daily", Enabled: true}}
+	w.b.Restic[0].Every, w.b.Restic[0].After = "after", "pull"
+	w.want("share:docs", "late", "Offsite copy is 12 days old")
+}
+
+func TestReplicationNeedsWhatIsInside(t *testing.T) {
+	w := setup(t)
+	p := config.ReplicationPlan{Name: "v", Datasets: []string{"tank/photos"}, Target: config.ReplTarget{Kind: "local", Dataset: "vault/copies"}, Every: "daily", Enabled: true}
+	w.b.Replication = []config.ReplicationPlan{p}
+	w.ran("repl-v", time.Hour)
+	w.want("share:photos", "bad", "Only a part has a copy")
+	w.b.Replication[0].Recursive = true
+	w.ran("repl-v", time.Hour)
+	w.want("share:photos", "ok", "2 copies, none offsite")
+	w.b.Replication[0].Datasets = []string{"tank/vm"}
+	w.b.Replication[0].Target = config.ReplTarget{Kind: "ssh", Host: "nas2.example.net", Dataset: "b/c"}
+	w.ran("repl-v", time.Hour)
+	w.want("volume:tank/vm", "ok", "2 copies, none offsite")
+}
+
+func TestStacks(t *testing.T) {
+	w := setup(t)
+	db := "/var/lib/other/web_db/_data"
+	w.want("stack:web", "bad", "Only on tank and the system disk")
+	p := plan("apps", "far")
+	p.Stacks = []config.PlanStack{{Name: "web", Folders: []string{"/tank/apps/web", "web_db"}}}
+	w.b.Restic = []config.ResticPlan{p}
+	w.ran("restic-apps", time.Hour, "/tank/apps/web", db)
+	w.want("stack:web", "ok", "2 copies, 1 offsite")
+	// a volume the last run didn't have
+	w.ran("restic-apps", time.Hour, "/tank/apps/web")
+	w.want("stack:web", "bad", "Only a part has a copy")
+	// two plans can have it together, and leaving a part out was a choice
+	w.b.Restic = []config.ResticPlan{plan("dir", "far", "/tank/apps"), plan("vol", "far", "/var/lib/other")}
+	w.ran("restic-dir", time.Hour)
+	w.ran("restic-vol", time.Hour)
+	w.want("stack:web", "ok", "2 copies, 1 offsite")
+	p.Stacks = []config.PlanStack{{Name: "web", Folders: []string{"/tank/apps/web"}, LeftOut: []string{"web_db"}}}
+	w.b.Restic = []config.ResticPlan{p}
+	w.ran("restic-apps", time.Hour, "/tank/apps/web")
+	if i := w.want("stack:web", "ok", "2 copies, 1 offsite"); !slices.Contains(i.Notes, "web_db was left out of the plan apps.") {
+		t.Errorf("notes = %v", i.Notes)
+	}
+	w.stacks[0].Problem = "no such file"
+	w.want("stack:web", "unknown", "Can’t tell")
+}
+
+func TestSyncJobsAndPlaces(t *testing.T) {
+	w := setup(t)
+	w.s.Rsync = []config.RsyncJob{{Name: "out", Direction: "push", Local: "/tank/docs", Remote: config.Remote{Kind: "ssh", Host: "nas-parents.example.net"}, Every: "daily", Enabled: true, Delete: true}}
+	w.ran("rsync-out", time.Hour)
+	i := w.want("share:docs", "ok", "2 copies, none offsite")
+	if len(i.Notes) != 1 || !strings.Contains(i.Notes[0], "mirrors") {
+		t.Errorf("notes = %v", i.Notes)
+	}
+	on, off := true, false
+	set := func(q Mark) error { w.read(); return w.m.Set(context.Background(), q) }
+	if err := set(Mark{Destination: "host:nas-parents.example.net", Offsite: &on}); err != nil {
+		t.Fatal(err)
+	}
+	w.want("share:docs", "ok", "2 copies, 1 offsite")
+	for to, offsite := range map[string]string{"gd:d": "1 offsite", "secret:d": "1 offsite", "aws:b": "1 offsite", "garage:b": "none offsite", "box2:d": "none offsite", "disk:srv/x": "none offsite"} {
+		w.s.Rsync, w.s.Rclone = nil, []config.RcloneJob{{Name: "up", Mode: "copy", From: "/tank/docs", To: to, Every: "daily", Enabled: true}}
+		w.ran("rsync-up", time.Hour)
+		w.want("share:docs", "ok", "2 copies, "+offsite)
+	}
+	// a local remote on the same pool
+	w.s.Rclone[0].To = "disk:tank/lone/x"
+	w.ran("rsync-up", time.Hour)
+	w.want("share:docs", "bad", "Only on tank")
+	if err := set(Mark{Destination: "remote:disk", Offsite: &on}); !errors.Is(err, ErrInput) {
+		t.Errorf("offsite on this NAS: %v", err)
+	}
+	// what's brought here has its original there
+	w.s.Rclone[0] = config.RcloneJob{Name: "down", Mode: "sync", From: "gd:d", To: "/tank/docs", Every: "daily", Enabled: true}
+	w.ran("rsync-down", time.Hour)
+	if i := w.want("share:docs", "ok", "2 copies, 1 offsite"); i.Copies[1].Label != "Comes from" || len(i.Notes) != 0 {
+		t.Errorf("pulled = %+v", i)
+	}
+	if err := set(Mark{Item: "share:media", Needed: &off}); err != nil {
+		t.Fatal(err)
+	}
+	w.want("share:media", "skip", "Not needed")
+	if err := set(Mark{Item: "share:media", Needed: &on}); err != nil {
+		t.Fatal(err)
+	}
+	w.want("share:media", "bad", "Only on media")
+	for _, q := range []Mark{{}, {Item: "share:gone", Needed: &off}, {Destination: "repo:none", Offsite: &on}, {Item: "share:media", Needed: &on, Destination: "x", Offsite: &on}} {
+		if err := set(q); !errors.Is(err, ErrInput) {
+			t.Errorf("%+v: %v", q, err)
+		}
+	}
+}
+
+// Only what was covered and no longer is warns (Q53), once, and a NAS that
+// was off gets an hour to catch up.
+func TestAlerts(t *testing.T) {
+	w := setup(t)
+	at := now
+	w.m.Now = func() time.Time { return at }
+	alerts := func() map[string]Alert {
+		w.read()
+		at = at.Add(settle)
+		return w.m.Alerts(context.Background())
+	}
+	w.b.Restic = []config.ResticPlan{plan("far", "far", "/tank/docs", "/tank/photos")}
+	w.ran("restic-far", 72*time.Hour)
+	if a := w.m.Alerts(context.Background()); len(a) != 0 {
+		t.Errorf("at the start: %v", a)
+	}
+	a := alerts()
+	if len(a) != 1 || !strings.Contains(a["restic-far"].Detail, "docs and photos") {
+		t.Errorf("overdue: %v", a)
+	}
+	w.runs["restic-far"] = Copied{At: at, Known: false}
+	if a := alerts(); len(a) != 0 {
+		t.Errorf("caught up: %v", a)
+	}
+	// the plan is gone: both had a copy; media never had one
+	w.b.Restic = nil
+	if a := alerts(); len(a) != 2 || a["share:docs"].Title != "The share docs has no copy off its pool any more" {
+		t.Errorf("gone: %v", a)
+	}
+	// a restart keeps them, and the pool being away decides nothing
+	w.m.started, w.m.checked = time.Time{}, time.Time{}
+	if a := w.m.Alerts(context.Background()); len(a) != 2 {
+		t.Errorf("after a restart: %v", a)
+	}
+	w.inv.Pools[0].Imported = false
+	if err := w.m.Store.SavePool(config.ManagedPool{ID: "zfs-tank", Name: "tank", Engine: "zfs"}); err != nil {
+		t.Fatal(err)
+	}
+	w.want("share:docs", "unknown", "Can’t tell")
+	if a := alerts(); len(a) != 2 {
+		t.Errorf("pool away: %v", a)
+	}
+	w.inv.Pools[0].Imported = true
+	off := false
+	for _, n := range []string{"share:docs", "share:photos"} {
+		if err := w.m.Set(context.Background(), Mark{Item: n, Needed: &off}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a := alerts(); len(a) != 0 {
+		t.Errorf("not needed: %v", a)
+	}
+}

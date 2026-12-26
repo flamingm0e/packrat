@@ -1,0 +1,1 @@
+{"services":{"dockge":{"image":"louislam/dockge:1","environment":{"DOCKGE_STACKS_DIR":"/opt/stacks"},"volumes":[{"type":"bind","source":"/opt/stacks","target":"/opt/stacks"}]}}}

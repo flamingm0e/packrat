@@ -1,0 +1,140 @@
+NASPool	used	4055310336	-
+NASPool	available	15708250112	-
+NASPool	referenced	106496	-
+NASPool	mountpoint	/NASPool	local
+NASPool	compression	lz4	local
+NASPool	recordsize	131072	default
+NASPool	atime	off	local
+NASPool	quota	0	default
+NASPool	reservation	0	default
+NASPool	volsize	-	-
+NASPool	volblocksize	-	-
+NASPool	logbias	latency	default
+NASPool	xattr	on	default
+NASPool	acltype	off	default
+NASPool	encryption	off	default
+NASPool	encryptionroot	-	-
+NASPool	keystatus	-	-
+NASPool	keylocation	none	default
+NASPool	type	filesystem	-
+NASPool	mounted	yes	-
+NASPool/apps	used	126976	-
+NASPool/apps	available	15708250112	-
+NASPool/apps	referenced	126976	-
+NASPool/apps	mountpoint	/NASPool/apps	inherited from NASPool
+NASPool/apps	compression	lz4	inherited from NASPool
+NASPool/apps	recordsize	131072	default
+NASPool/apps	atime	off	inherited from NASPool
+NASPool/apps	quota	0	default
+NASPool/apps	reservation	0	default
+NASPool/apps	volsize	-	-
+NASPool/apps	volblocksize	-	-
+NASPool/apps	logbias	latency	default
+NASPool/apps	xattr	on	default
+NASPool/apps	acltype	off	default
+NASPool/apps	encryption	off	default
+NASPool/apps	encryptionroot	-	-
+NASPool/apps	keystatus	-	-
+NASPool/apps	keylocation	none	default
+NASPool/apps	type	filesystem	-
+NASPool/apps	mounted	yes	-
+NASPool/backups	used	98304	-
+NASPool/backups	available	15708250112	-
+NASPool/backups	referenced	98304	-
+NASPool/backups	mountpoint	/NASPool/backups	inherited from NASPool
+NASPool/backups	compression	lz4	inherited from NASPool
+NASPool/backups	recordsize	131072	default
+NASPool/backups	atime	off	inherited from NASPool
+NASPool/backups	quota	0	default
+NASPool/backups	reservation	0	default
+NASPool/backups	volsize	-	-
+NASPool/backups	volblocksize	-	-
+NASPool/backups	logbias	latency	default
+NASPool/backups	xattr	on	default
+NASPool/backups	acltype	off	default
+NASPool/backups	encryption	off	default
+NASPool/backups	encryptionroot	-	-
+NASPool/backups	keystatus	-	-
+NASPool/backups	keylocation	none	default
+NASPool/backups	type	filesystem	-
+NASPool/backups	mounted	yes	-
+NASPool/documents	used	537337856	-
+NASPool/documents	available	15708250112	-
+NASPool/documents	referenced	537337856	-
+NASPool/documents	mountpoint	/NASPool/documents	inherited from NASPool
+NASPool/documents	compression	lz4	inherited from NASPool
+NASPool/documents	recordsize	131072	default
+NASPool/documents	atime	off	inherited from NASPool
+NASPool/documents	quota	0	default
+NASPool/documents	reservation	0	default
+NASPool/documents	volsize	-	-
+NASPool/documents	volblocksize	-	-
+NASPool/documents	logbias	latency	default
+NASPool/documents	xattr	on	default
+NASPool/documents	acltype	off	default
+NASPool/documents	encryption	off	default
+NASPool/documents	encryptionroot	-	-
+NASPool/documents	keystatus	-	-
+NASPool/documents	keylocation	none	default
+NASPool/documents	type	filesystem	-
+NASPool/documents	mounted	yes	-
+NASPool/photos	used	2149031936	-
+NASPool/photos	available	15708250112	-
+NASPool/photos	referenced	2149031936	-
+NASPool/photos	mountpoint	/NASPool/photos	inherited from NASPool
+NASPool/photos	compression	lz4	inherited from NASPool
+NASPool/photos	recordsize	131072	default
+NASPool/photos	atime	off	inherited from NASPool
+NASPool/photos	quota	0	default
+NASPool/photos	reservation	0	default
+NASPool/photos	volsize	-	-
+NASPool/photos	volblocksize	-	-
+NASPool/photos	logbias	latency	default
+NASPool/photos	xattr	on	default
+NASPool/photos	acltype	off	default
+NASPool/photos	encryption	off	default
+NASPool/photos	encryptionroot	-	-
+NASPool/photos	keystatus	-	-
+NASPool/photos	keylocation	none	default
+NASPool/photos	type	filesystem	-
+NASPool/photos	mounted	yes	-
+NASPool/swap-vol	used	274726912	-
+NASPool/swap-vol	available	15982919680	-
+NASPool/swap-vol	referenced	57344	-
+NASPool/swap-vol	mountpoint	-	-
+NASPool/swap-vol	compression	lz4	inherited from NASPool
+NASPool/swap-vol	recordsize	-	-
+NASPool/swap-vol	atime	-	-
+NASPool/swap-vol	quota	-	-
+NASPool/swap-vol	reservation	0	default
+NASPool/swap-vol	volsize	268435456	local
+NASPool/swap-vol	volblocksize	16384	default
+NASPool/swap-vol	logbias	latency	default
+NASPool/swap-vol	xattr	-	-
+NASPool/swap-vol	acltype	-	-
+NASPool/swap-vol	encryption	off	default
+NASPool/swap-vol	encryptionroot	-	-
+NASPool/swap-vol	keystatus	-	-
+NASPool/swap-vol	keylocation	none	default
+NASPool/swap-vol	type	volume	-
+NASPool/swap-vol	mounted	-	-
+NASPool/vm-disk	used	1092616192	-
+NASPool/vm-disk	available	16800808960	-
+NASPool/vm-disk	referenced	57344	-
+NASPool/vm-disk	mountpoint	-	-
+NASPool/vm-disk	compression	lz4	inherited from NASPool
+NASPool/vm-disk	recordsize	-	-
+NASPool/vm-disk	atime	-	-
+NASPool/vm-disk	quota	-	-
+NASPool/vm-disk	reservation	0	default
+NASPool/vm-disk	volsize	1073741824	local
+NASPool/vm-disk	volblocksize	16384	default
+NASPool/vm-disk	logbias	latency	default
+NASPool/vm-disk	xattr	-	-
+NASPool/vm-disk	acltype	-	-
+NASPool/vm-disk	encryption	off	default
+NASPool/vm-disk	encryptionroot	-	-
+NASPool/vm-disk	keystatus	-	-
+NASPool/vm-disk	keylocation	none	default
+NASPool/vm-disk	type	volume	-
+NASPool/vm-disk	mounted	-	-

@@ -1,0 +1,14 @@
+  pool: NASPool
+ state: ONLINE
+config:
+
+	NAME                                              STATE     READ WRITE CKSUM
+	NASPool                                           ONLINE       0     0     0
+	  mirror-0                                        ONLINE       0     0     0
+	    /dev/disk/by-id/wwn-0x5000dec0de000021-part1  ONLINE       0     0     0
+	    /dev/disk/by-id/wwn-0x5000dec0de000022-part1  ONLINE       0     0     0
+	  mirror-1                                        ONLINE       0     0     0
+	    /dev/disk/by-id/wwn-0x5000dec0de000023-part1  ONLINE       0     0     0
+	    /dev/disk/by-id/wwn-0x5000dec0de000024-part1  ONLINE       0     0     0
+
+errors: No known data errors

@@ -1,0 +1,59 @@
+/* The site's tokens: Packrat's Aurora (dark) and Light themes
+   (web/src/app.css), as in the approved design
+   Components read only these. */
+:root,
+[data-theme='dark'] {
+	--bg: #07080d; --bar: rgba(7, 8, 13, 0.78); --sf: rgba(255, 255, 255, 0.055); --card: rgba(255, 255, 255, 0.04);
+	--pop: #15161d; --bd: rgba(255, 255, 255, 0.12); --bd2: rgba(255, 255, 255, 0.22);
+	--tx: #f3f4f8; --t2: #d3d6e0; --mu: #a4a9b8;
+	--ac: #a78bfa; --as: rgba(167, 139, 250, 0.16); --at: #dcd0ff; --link: #c9b8ff; --link-h: #dcd0ff;
+	--ws: rgba(240, 184, 90, 0.15); --wn: #f0b85a;
+	--code: rgba(0, 0, 0, 0.45); --code-tx: #e7eaee; --code-mu: #a4a9b8; --code-bd: rgba(255, 255, 255, 0.16);
+	--code-tab: rgba(167, 139, 250, 0.2); --code-tab-tx: #dcd0ff;
+	--inline-code: rgba(255, 255, 255, 0.08);
+	--btn: linear-gradient(90deg, #6d4aff, #9b3cf0); --btn-tx: #ffffff;
+	--glow: radial-gradient(closest-side, rgba(124, 58, 237, 0.3), rgba(20, 184, 166, 0.1) 60%, transparent);
+	--shadow: 0 30px 80px rgba(0, 0, 0, 0.55); --scrim: rgba(0, 0, 0, 0.55);
+	--mark-ink: #f8fafc; --mark-blue: #3b82f6; --mark-amber: #f59e0b; --mark-paper: #15161d;
+	color-scheme: dark;
+}
+[data-theme='light'] {
+	--bg: #f5f6f8; --bar: rgba(255, 255, 255, 0.9); --sf: #ffffff; --card: #ffffff;
+	--pop: #ffffff; --bd: #e2e5ea; --bd2: #cdd2d9;
+	--tx: #14171c; --t2: #3a424e; --mu: #5e6775;
+	--ac: #2563eb; --as: #e6edfc; --at: #163a99; --link: #1d4ed8; --link-h: #163a99;
+	--ws: #fff3dc; --wn: #8a5a00;
+	--code: #14171c; --code-tx: #e7eaee; --code-mu: #a4a9b8; --code-bd: rgba(255, 255, 255, 0.2);
+	--code-tab: rgba(96, 165, 250, 0.22); --code-tab-tx: #dbeafe;
+	--inline-code: #eef0f3;
+	--btn: #2563eb; --btn-tx: #ffffff;
+	--glow: none;
+	--shadow: 0 20px 50px rgba(20, 23, 28, 0.12); --scrim: rgba(20, 23, 28, 0.35);
+	--mark-ink: #14171c; --mark-blue: #3b82f6; --mark-amber: #f59e0b; --mark-paper: #ffffff;
+	color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html { scroll-padding-top: 84px; }
+body {
+	margin: 0; background: var(--bg); color: var(--tx);
+	font: 15px/1.6 Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	-webkit-font-smoothing: antialiased;
+}
+a { color: var(--link); text-decoration: none; }
+a:hover { color: var(--link-h); text-decoration: underline; }
+code, kbd, pre, .mono { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
+:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
+button { font: inherit; cursor: pointer; }
+.wrap { max-width: 1240px; margin: 0 auto; padding: 0 32px; }
+@media (max-width: 640px) { .wrap { padding: 0 16px; } }
+.btn {
+	display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px;
+	border-radius: 11px; border: 1px solid var(--bd2); background: transparent; color: var(--tx); font-weight: 600;
+}
+.btn:hover { text-decoration: none; color: var(--tx); border-color: var(--ac); }
+.btn.primary { background: var(--btn); color: var(--btn-tx); border-color: transparent; }
+.btn.primary:hover { color: var(--btn-tx); filter: brightness(1.08); }
+.eyebrow { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--mu); }
+.chip { display: inline-block; padding: 3px 10px; border-radius: 999px; background: var(--as); color: var(--at); font-size: 13px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

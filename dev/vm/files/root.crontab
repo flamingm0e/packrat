@@ -1,0 +1,13 @@
+# Dev VM copy of the reference NAS's root crontab (paths anonymized).
+# do daily/weekly/monthly maintenance min hour day month weekday command
+*/15 * * * * run-parts /etc/periodic/15min
+0 * * * * run-parts /etc/periodic/hourly
+0 2 * * * run-parts /etc/periodic/daily
+0 3 * * 6 run-parts /etc/periodic/weekly
+0 5 1 * * run-parts /etc/periodic/monthly
+# scrub the second sunday of every month (Debian path: does nothing on EL10)
+24 0 8-14 * * if [ $(date +\%w) -eq 0 ] && [ -x /usr/lib/zfs-linux/scrub ]; then /usr/lib/zfs-linux/scrub; fi
+# zfs trim the first sunday of every month (Debian path: does nothing on EL10)
+24 0 1-7 * * if [ $(date +\%w) -eq 0 ] && [ -x /usr/lib/zfs-linux/trim ]; then /usr/lib/zfs-linux/trim; fi
+#0 * * * * /home/packrat/bup.sh restic rest >> /var/log/restic.log 2>&1
+#30 * * * * /home/packrat/rclone.sh >> /var/log/rclone.log 2>&1

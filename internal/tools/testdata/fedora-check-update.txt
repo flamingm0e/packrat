@@ -1,0 +1,5 @@
+Upgrades
+c-ares.x86_64      1.34.9-1.fc45  updates
+curl.x86_64        8.21.0-13.fc45 updates
+libcurl.x86_64     8.21.0-13.fc45 updates
+sqlite-libs.x86_64 3.54.1-2.fc45  updates

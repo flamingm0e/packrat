@@ -1,0 +1,28 @@
+  pool: tank
+ state: DEGRADED
+status: One or more devices could not be used because the label is missing or
+	invalid.  Sufficient replicas exist for the pool to continue
+	functioning in a degraded state.
+action: Replace the device using 'zpool replace'.
+  scan: resilver in progress since Thu Dec  3 10:00:00 2026
+	1.20T scanned at 400M/s, 600G issued at 200M/s, 4.80T total
+	100G resilvered, 12.50% done, 06:10:00 to go
+config:
+
+	NAME                                    STATE     READ WRITE CKSUM
+	tank                                    DEGRADED     0     0     0
+	  raidz2-0                              DEGRADED     0     0     0
+	    /dev/disk/by-id/wwn-0x5000bbbb00000001-part1  ONLINE       0     0     0
+	    /dev/disk/by-id/wwn-0x5000bbbb00000002-part1  ONLINE       0     0     0
+	    replacing-2                         DEGRADED     0     0     0
+	      /dev/disk/by-id/wwn-0x5000bbbb00000003-part1  UNAVAIL      0     0     0  was /dev/sdc1
+	      /dev/disk/by-id/wwn-0x5000bbbb00000009-part1  ONLINE       0     0     0  (resilvering)
+	    /dev/disk/by-id/wwn-0x5000bbbb00000004-part1  ONLINE       0     0     0
+	logs
+	  /dev/disk/by-id/nvme-SYNTH_LOG-part1  ONLINE       0     0     0
+	cache
+	  /dev/disk/by-id/nvme-SYNTH_CACHE-part2  ONLINE       0     0     0
+	spares
+	  /dev/disk/by-id/wwn-0x5000bbbb00000010-part1  AVAIL
+
+errors: No known data errors

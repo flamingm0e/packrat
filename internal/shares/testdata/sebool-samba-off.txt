@@ -1,0 +1,1 @@
+samba_export_all_rw --> off

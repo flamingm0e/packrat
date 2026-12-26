@@ -1,0 +1,67 @@
+{
+  "Version": "1.106.5-t051131ddb-g8132bfeb0",
+  "BackendState": "Running",
+  "AuthURL": "",
+  "Self": {
+    "DNSName": "vault-dev.tail1b2c3.ts.net.",
+    "TailscaleIPs": [
+      "100.101.102.103",
+      "fd7a:115c:a1e0::1"
+    ],
+    "Online": true,
+    "HostName": "vault-dev"
+  },
+  "CurrentTailnet": {
+    "Name": "owner@example.com",
+    "MagicDNSSuffix": "tail1b2c3.ts.net"
+  },
+  "Peer": {
+    "nodekey:aa": {
+      "HostName": "Phone",
+      "DNSName": "phone.tail1b2c3.ts.net.",
+      "OS": "iOS",
+      "TailscaleIPs": [
+        "100.101.102.110",
+        "fd7a:115c:a1e0::a"
+      ],
+      "Online": true,
+      "Active": true,
+      "CurAddr": "192.0.2.44:41641",
+      "Relay": "ord",
+      "LastSeen": "0001-01-01T00:00:00Z",
+      "ExitNodeOption": false
+    },
+    "nodekey:bb": {
+      "HostName": "laptop",
+      "DNSName": "laptop.tail1b2c3.ts.net.",
+      "OS": "macOS",
+      "TailscaleIPs": [
+        "100.101.102.111"
+      ],
+      "Online": true,
+      "Active": true,
+      "CurAddr": "",
+      "Relay": "dfw",
+      "LastSeen": "0001-01-01T00:00:00Z"
+    },
+    "nodekey:cc": {
+      "HostName": "cabin-router",
+      "DNSName": "cabin-router.tail1b2c3.ts.net.",
+      "OS": "linux",
+      "TailscaleIPs": [
+        "100.101.102.112"
+      ],
+      "Online": false,
+      "Active": false,
+      "CurAddr": "",
+      "Relay": "den",
+      "LastSeen": "2026-12-10T18:04:00Z",
+      "ExitNodeOption": true,
+      "PrimaryRoutes": [
+        "0.0.0.0/0",
+        "::/0",
+        "192.168.50.0/24"
+      ]
+    }
+  }
+}

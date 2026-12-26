@@ -1,0 +1,1 @@
+/var/lib/dkms/mok.pub is not enrolled

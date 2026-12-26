@@ -1,0 +1,7 @@
+MAILTO=root
+# scrub the second sunday of every month (Debian path)
+24 0 8-14 * * if [ $(date +\%w) -eq 0 ] && [ -x /usr/lib/zfs-linux/scrub ]; then /usr/lib/zfs-linux/scrub; fi
+0 2 1 * * /usr/sbin/zpool scrub tank
+0 3 * * 0 /usr/sbin/zpool trim tank
+0 4 * * * /usr/sbin/zpool scrub other
+30 1 * * * snapraid sync -q

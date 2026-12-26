@@ -1,0 +1,3 @@
+0 3 * * * /usr/local/bin/snapraid -c /etc/snapraid.conf sync
+0 2 * * 6 run-parts /etc/periodic/weekly
+0 2 * * * run-parts /etc/periodic/daily

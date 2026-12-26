@@ -1,0 +1,11 @@
+Comparing...
+add tv/new-1.mkv
+
+      70 equal
+       3 added
+       2 removed
+       0 updated
+       0 moved
+       0 copied
+       0 restored
+There are differences!

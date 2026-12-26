@@ -1,0 +1,3 @@
+#!/bin/sh
+# nightly parity
+snapraid -c /etc/snapraid.conf sync && snapraid -c /etc/snapraid.conf scrub -p 8 -o 10

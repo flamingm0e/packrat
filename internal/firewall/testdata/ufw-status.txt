@@ -1,0 +1,11 @@
+Status: active
+
+To                         Action      From
+--                         ------      ----
+22/tcp                     ALLOW       Anywhere                  
+445/tcp                    ALLOW       Anywhere                   # packrat: samba
+20048                      ALLOW       Anywhere                   # packrat: mountd
+22/tcp (v6)                ALLOW       Anywhere (v6)             
+445/tcp (v6)               ALLOW       Anywhere (v6)              # packrat: samba
+20048 (v6)                 ALLOW       Anywhere (v6)              # packrat: mountd
+

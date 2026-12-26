@@ -1,0 +1,19 @@
+UUID:             0b41b9f9-cd2e-4236-afa6-9d90b88f24b4
+Scrub started:    Sun Dec  6 05:55:20 2026
+Status:           finished
+Duration:         0:00:00
+	data_extents_scrubbed: 0
+	tree_extents_scrubbed: 26
+	data_bytes_scrubbed: 0
+	tree_bytes_scrubbed: 425984
+	read_errors: 0
+	csum_errors: 0
+	verify_errors: 0
+	no_csum: 0
+	csum_discards: 0
+	super_errors: 0
+	malloc_errors: 0
+	uncorrectable_errors: 0
+	unverified_errors: 0
+	corrected_errors: 0
+	last_physical: 707133440

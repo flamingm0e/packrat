@@ -1,0 +1,1 @@
+/dev/sdk1 exfat

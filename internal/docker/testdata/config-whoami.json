@@ -1,0 +1,28 @@
+{
+  "name": "whoami",
+  "networks": {
+    "default": {
+      "name": "whoami_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "whoami": {
+      "restart": "unless-stopped",
+      "command": null,
+      "entrypoint": null,
+      "image": "traefik/whoami:latest",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "8081",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

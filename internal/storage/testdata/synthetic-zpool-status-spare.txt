@@ -1,0 +1,15 @@
+  pool: tank
+ state: DEGRADED
+config:
+
+	NAME                                 STATE     READ WRITE CKSUM
+	tank                                 DEGRADED     0     0     0
+	  mirror-0                           DEGRADED     0     0     0
+	    /dev/disk/by-id/wwn-0x1-part1    ONLINE       0     0     0
+	    spare-1                          DEGRADED     0     0     0
+	      /dev/disk/by-id/wwn-0x2-part1  FAULTED      0     0     0
+	      /dev/disk/by-id/wwn-0x3-part1  ONLINE       0     0     0
+	spares
+	  /dev/disk/by-id/wwn-0x3-part1      INUSE     currently in use
+
+errors: No known data errors

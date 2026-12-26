@@ -1,0 +1,7 @@
+NASPool	filesystem	4055015424	15708545024	106496	/NASPool	-	lz4	-	-	none	none	yes
+NASPool/apps	filesystem	126976	15708545024	126976	/NASPool/apps	-	lz4	-	-	none	none	yes
+NASPool/backups	filesystem	98304	15708545024	98304	/NASPool/backups	-	lz4	-	-	none	none	yes
+NASPool/documents	filesystem	537337856	15708545024	537337856	/NASPool/documents	-	lz4	-	-	none	none	yes
+NASPool/photos	filesystem	2149031936	15708545024	2149031936	/NASPool/photos	-	lz4	-	-	none	none	yes
+NASPool/swap-vol	volume	274726912	15983214592	57344	-	268435456	lz4	-	-	none	none	-
+NASPool/vm-disk	volume	1092616192	16801103872	57344	-	1073741824	lz4	-	-	none	none	-

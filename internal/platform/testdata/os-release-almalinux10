@@ -1,0 +1,7 @@
+NAME="AlmaLinux"
+VERSION="10.3 (Mauve Lion)"
+ID="almalinux"
+ID_LIKE="rhel centos fedora"
+VERSION_ID="10.3"
+PLATFORM_ID="platform:el10"
+PRETTY_NAME="AlmaLinux 10.3 (Mauve Lion)"

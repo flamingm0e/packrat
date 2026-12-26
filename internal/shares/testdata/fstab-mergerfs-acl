@@ -1,0 +1,1 @@
+/mnt/disks/d1:/mnt/disks/d2 /mnt/media mergerfs cache.files=off,category.create=epmfs,moveonenospc=true,minfreespace=1G,posix_acl=true,fsname=media,nofail 0 0

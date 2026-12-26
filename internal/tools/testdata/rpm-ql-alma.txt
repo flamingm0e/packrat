@@ -1,0 +1,2 @@
+/lib/modules/6.12.0-264.22.1.el10_3.x86_64/kernel/fs/btrfs/btrfs.ko.xz
+/lib/modules/6.12.0-264.22.1.el10_3.x86_64/kernel/fs/xfs/xfs.ko.xz

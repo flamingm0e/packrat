@@ -1,0 +1,3 @@
+$ zfs send -w -P -v tank/photos@packrat-repl-offsite-20261207-020000 | zfs receive -s -u -x mountpoint -x sharenfs -x sharesmb -o readonly=on backup/vault01/photos
+  sent 1.0 MiB
+result Replicated tank/photos to backup/vault01 (this NAS): 1.0 MiB sent (snapshot packrat-repl-offsite-20261207-020000)

@@ -1,0 +1,168 @@
+[
+ {
+  "address": "778cde7190",
+  "isBonded": false,
+  "latency": 60,
+  "paths": [
+   {
+    "active": true,
+    "address": "103.195.103.66/9993",
+    "expired": false,
+    "lastReceive": 1797229794131,
+    "lastSend": 1797229809072,
+    "localPort": 0,
+    "localSocket": 94543917813984,
+    "preferred": true,
+    "trustedPathId": 0
+   }
+  ],
+  "role": "PLANET",
+  "tunneled": false,
+  "version": "-1.-1.-1",
+  "versionMajor": -1,
+  "versionMinor": -1,
+  "versionRev": -1
+ },
+ {
+  "address": "cafe04eba9",
+  "isBonded": false,
+  "latency": 132,
+  "paths": [
+   {
+    "active": true,
+    "address": "84.17.53.155/9993",
+    "expired": false,
+    "lastReceive": 1797229779201,
+    "lastSend": 1797229809072,
+    "localPort": 0,
+    "localSocket": 94543917813984,
+    "preferred": true,
+    "trustedPathId": 0
+   }
+  ],
+  "role": "PLANET",
+  "tunneled": false,
+  "version": "-1.-1.-1",
+  "versionMajor": -1,
+  "versionMinor": -1,
+  "versionRev": -1
+ },
+ {
+  "address": "cafe80ed74",
+  "isBonded": false,
+  "latency": 47,
+  "paths": [
+   {
+    "active": true,
+    "address": "185.152.67.145/9993",
+    "expired": false,
+    "lastReceive": 1797229784117,
+    "lastSend": 0,
+    "localPort": 0,
+    "localSocket": 94543917812224,
+    "preferred": false,
+    "trustedPathId": 0
+   },
+   {
+    "active": true,
+    "address": "185.152.67.145/9993",
+    "expired": false,
+    "lastReceive": 1797229784117,
+    "lastSend": 1797229814073,
+    "localPort": 0,
+    "localSocket": 94543917815744,
+    "preferred": true,
+    "trustedPathId": 0
+   }
+  ],
+  "role": "PLANET",
+  "tunneled": false,
+  "version": "-1.-1.-1",
+  "versionMajor": -1,
+  "versionMinor": -1,
+  "versionRev": -1
+ },
+ {
+  "address": "cafefd6717",
+  "isBonded": false,
+  "latency": -1,
+  "paths": [],
+  "role": "PLANET",
+  "tunneled": false,
+  "version": "-1.-1.-1",
+  "versionMajor": -1,
+  "versionMinor": -1,
+  "versionRev": -1
+ },
+ {
+  "address": "a84ac5c10a",
+  "isBonded": false,
+  "latency": 2,
+  "paths": [
+   {
+    "active": true,
+    "address": "192.168.122.50/9993",
+    "expired": true,
+    "lastReceive": 1797229784117,
+    "lastSend": 1797229784117,
+    "localPort": 0,
+    "localSocket": 1,
+    "preferred": false,
+    "trustedPathId": 0
+   },
+   {
+    "active": true,
+    "address": "192.168.122.51/9993",
+    "expired": false,
+    "lastReceive": 1797229784117,
+    "lastSend": 1797229784117,
+    "localPort": 0,
+    "localSocket": 1,
+    "preferred": true,
+    "trustedPathId": 0
+   }
+  ],
+  "role": "LEAF",
+  "tunneled": false,
+  "version": "1.16.2",
+  "versionMajor": 1,
+  "versionMinor": 16,
+  "versionRev": 2
+ },
+ {
+  "address": "e7720ab3c8",
+  "isBonded": false,
+  "latency": -1,
+  "paths": [],
+  "role": "LEAF",
+  "tunneled": false,
+  "version": "-1.-1.-1",
+  "versionMajor": 1,
+  "versionMinor": 16,
+  "versionRev": 2
+ },
+ {
+  "address": "3b1f0e7d22",
+  "isBonded": false,
+  "latency": 28,
+  "paths": [
+   {
+    "active": true,
+    "address": "198.51.100.20/41271",
+    "expired": false,
+    "lastReceive": 1797229784117,
+    "lastSend": 1797229784117,
+    "localPort": 0,
+    "localSocket": 1,
+    "preferred": true,
+    "trustedPathId": 0
+   }
+  ],
+  "role": "LEAF",
+  "tunneled": false,
+  "version": "1.16.2",
+  "versionMajor": 1,
+  "versionMinor": 16,
+  "versionRev": 2
+ }
+]

@@ -1,0 +1,1 @@
+[{"Name":"dozzle","Status":"running(1)","ConfigFiles":"/NASPool/apps/dockge/stacks/dozzle/compose.yaml"},{"Name":"whoami","Status":"running(1)","ConfigFiles":"/NASPool/apps/dockge/stacks/whoami/compose.yaml"}]

@@ -1,0 +1,2 @@
+LISTEN 0      4096               *:80               *:*    users:(("caddy",pid=2200,fd=8))
+LISTEN 0      4096               *:443              *:*    users:(("caddy",pid=2200,fd=9))

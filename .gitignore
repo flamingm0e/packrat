@@ -1,0 +1,49 @@
+# Go
+/bin/
+/dist/
+*.test
+*.out
+/coverage.*
+
+# Web UI (SvelteKit)
+node_modules/
+/web/.svelte-kit/
+/web/build/
+
+# The public site (SvelteKit)
+/site/.svelte-kit/
+/site/build/
+/site/static/third-party-notices.txt
+
+# Dev VMs and local state
+/.vm/
+*.qcow2
+*.img
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Secrets
+.env
+.env.*
+
+# Raw inventory from the real NAS (contains disk WWNs, usernames)
+/current_nas/
+
+# Names and addresses dev/privacy/check.sh looks for
+/.private-words
+
+# Local run and dev VM overrides
+/.run/
+/dev/vm/config.local.sh
+/internal/webui/dist/
+
+# go build at the top level
+/pkr
+/packratd
+
+# Python bytecode
+__pycache__/

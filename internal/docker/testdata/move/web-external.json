@@ -1,0 +1,1 @@
+{"services":{"web":{"image":"x","volumes":[{"type":"volume","source":"theirs","target":"/cache"}]}},"volumes":{"theirs":{"name":"app_cache","external":true}}}

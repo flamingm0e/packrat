@@ -1,0 +1,5 @@
+LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*    users:(("sshd",pid=812,fd=3))
+LISTEN 0      4096         0.0.0.0:8123       0.0.0.0:*    users:(("python3",pid=4242,fd=12))
+LISTEN 0      4096            [::]:8123          [::]:*    users:(("python3",pid=4242,fd=13))
+LISTEN 0      4096       127.0.0.1:40000      0.0.0.0:*    users:(("python3",pid=4242,fd=20))
+LISTEN 0      4096               *:21064            *:*    users:(("python3",pid=4243,fd=7))

@@ -1,0 +1,6 @@
+2026-12-14T22:33:45-06:00 NAS newt[1203]: INFO: 2026/12/14 22:33:45 Newt version 1.22.2
+2026-12-14T22:33:45-06:00 NAS newt[1203]: INFO: 2026/12/14 22:33:45 Connecting to endpoint: pangolin.example.test
+2026-12-14T22:33:46-06:00 NAS newt[1203]: INFO: 2026/12/14 22:33:46 Websocket connected
+2026-12-14T22:33:47-06:00 NAS newt[1203]: INFO: 2026/12/14 22:33:47 Tunnel connection to server established successfully!
+2026-12-16T02:41:19-06:00 NAS newt[1203]: WARN: 2026/12/16 02:41:19 Target 9: health check failed: Get "http://localhost:11000/": dial tcp [::1]:11000: connect: connection refused
+2026-12-16T02:43:20-06:00 NAS newt[1203]: INFO: 2026/12/16 02:43:20 Target 9 status changed: unhealthy -> healthy

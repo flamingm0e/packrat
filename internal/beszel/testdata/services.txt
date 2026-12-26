@@ -1,0 +1,16 @@
+ExecStart={ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+Id=sshd.service
+ActiveState=active
+UnitFileState=enabled
+
+ExecStart={ path=/opt/beszel-agent/beszel-agent ; argv[]=/opt/beszel-agent/beszel-agent update ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+Id=beszel-agent-update.service
+ActiveState=inactive
+UnitFileState=static
+
+ExecStart={ path=/opt/beszel-agent/beszel-agent ; argv[]=/opt/beszel-agent/beszel-agent ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=900 ; code=(null) ; status=0/0 }
+Environment=PORT=45876 "KEY=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEx4bXBsZUV4YW1wbGVFeGFtcGxlRXhhbXBsZUV4" TOKEN=AbCdEfGhIjKlMnOpQrSt HUB_URL=http://localhost:8090 EXTRA_FILESYSTEMS=sdb
+User=beszel
+Id=beszel-agent.service
+ActiveState=active
+UnitFileState=enabled

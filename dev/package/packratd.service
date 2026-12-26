@@ -1,0 +1,19 @@
+[Unit]
+Description=Packrat daemon
+Documentation=https://packrat.jmf.tech/docs/latest/
+After=network-online.target local-fs.target zfs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# A fresh install starts read-only: switch with the setup wizard or pkr mode manage.
+ExecStart=/usr/bin/packratd -socket /run/packrat/packratd.sock -socket-group packrat
+RuntimeDirectory=packrat
+RuntimeDirectoryMode=0755
+StateDirectory=packrat
+StateDirectoryMode=0750
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

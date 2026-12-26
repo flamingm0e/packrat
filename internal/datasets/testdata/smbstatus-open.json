@@ -1,0 +1,6 @@
+{"sessions": {"77": {"session_id": "77", "username": "anna", "remote_machine": "192.168.1.42", "server_id": {"pid": "4100"}}},
+ "tcons": {},
+ "open_files": {
+  "/NASPool/photos/2026/.": {"service_path": "/NASPool/photos", "filename": "2026/.", "opens": {"4100/1": {"server_id": {"pid": "4100"}}}},
+  "/NASPool/other/x.txt": {"service_path": "/NASPool/other", "filename": "x.txt", "opens": {"4200/1": {"server_id": {"pid": "4200"}}}}
+ }}

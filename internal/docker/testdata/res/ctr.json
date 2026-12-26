@@ -1,0 +1,483 @@
+[
+    {
+        "Id": "2bd6131d54d2d2628ac6893404f54791f0d1cc9ce28f5f48f85b02841d6eb3a4",
+        "Created": "2026-12-06T23:18:06.812418145Z",
+        "Path": "/dozzle",
+        "Args": [],
+        "State": {
+            "Status": "running",
+            "Running": true,
+            "Paused": false,
+            "Restarting": false,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 2746,
+            "ExitCode": 0,
+            "Error": "",
+            "StartedAt": "2026-12-12T05:24:20.938895434Z",
+            "FinishedAt": "2026-12-12T05:20:44.360119228Z"
+        },
+        "Image": "sha256:9acf3d1fbaa75807432d9c88a66f237b276e587cf02d6b0bcb7cfa8df569f56d",
+        "ResolvConfPath": "/var/lib/docker/containers/2bd6131d54d2d2628ac6893404f54791f0d1cc9ce28f5f48f85b02841d6eb3a4/resolv.conf",
+        "HostnamePath": "/var/lib/docker/containers/2bd6131d54d2d2628ac6893404f54791f0d1cc9ce28f5f48f85b02841d6eb3a4/hostname",
+        "HostsPath": "/var/lib/docker/containers/2bd6131d54d2d2628ac6893404f54791f0d1cc9ce28f5f48f85b02841d6eb3a4/hosts",
+        "LogPath": "/var/lib/docker/containers/2bd6131d54d2d2628ac6893404f54791f0d1cc9ce28f5f48f85b02841d6eb3a4/2bd6131d54d2d2628ac6893404f54791f0d1cc9ce28f5f48f85b02841d6eb3a4-json.log",
+        "Name": "/dozzle-dozzle-1",
+        "RestartCount": 0,
+        "Driver": "overlayfs",
+        "Platform": "linux",
+        "MountLabel": "",
+        "ProcessLabel": "",
+        "AppArmorProfile": "",
+        "ExecIDs": null,
+        "HostConfig": {
+            "Binds": [
+                "/var/run/docker.sock:/var/run/docker.sock:ro"
+            ],
+            "ContainerIDFile": "",
+            "LogConfig": {
+                "Type": "json-file",
+                "Config": {}
+            },
+            "NetworkMode": "dozzle_default",
+            "PortBindings": {
+                "8080/tcp": [
+                    {
+                        "HostIp": "",
+                        "HostPort": "8082"
+                    }
+                ]
+            },
+            "RestartPolicy": {
+                "Name": "unless-stopped",
+                "MaximumRetryCount": 0
+            },
+            "AutoRemove": false,
+            "VolumeDriver": "",
+            "VolumesFrom": null,
+            "ConsoleSize": [
+                0,
+                0
+            ],
+            "CapAdd": null,
+            "CapDrop": null,
+            "CgroupnsMode": "private",
+            "Dns": [],
+            "DnsOptions": [],
+            "DnsSearch": [],
+            "ExtraHosts": [],
+            "GroupAdd": null,
+            "IpcMode": "private",
+            "Cgroup": "",
+            "Links": null,
+            "OomScoreAdj": 0,
+            "PidMode": "",
+            "Privileged": false,
+            "PublishAllPorts": false,
+            "ReadonlyRootfs": false,
+            "SecurityOpt": null,
+            "UTSMode": "",
+            "UsernsMode": "",
+            "ShmSize": 67108864,
+            "Runtime": "runc",
+            "Isolation": "",
+            "CpuShares": 0,
+            "Memory": 0,
+            "NanoCpus": 0,
+            "CgroupParent": "",
+            "BlkioWeight": 0,
+            "BlkioWeightDevice": null,
+            "BlkioDeviceReadBps": null,
+            "BlkioDeviceWriteBps": null,
+            "BlkioDeviceReadIOps": null,
+            "BlkioDeviceWriteIOps": null,
+            "CpuPeriod": 0,
+            "CpuQuota": 0,
+            "CpuRealtimePeriod": 0,
+            "CpuRealtimeRuntime": 0,
+            "CpusetCpus": "",
+            "CpusetMems": "",
+            "Devices": null,
+            "DeviceCgroupRules": null,
+            "DeviceRequests": null,
+            "MemoryReservation": 0,
+            "MemorySwap": 0,
+            "MemorySwappiness": null,
+            "OomKillDisable": null,
+            "PidsLimit": null,
+            "Ulimits": null,
+            "CpuCount": 0,
+            "CpuPercent": 0,
+            "IOMaximumIOps": 0,
+            "IOMaximumBandwidth": 0,
+            "MaskedPaths": [
+                "/proc/acpi",
+                "/proc/asound",
+                "/proc/interrupts",
+                "/proc/kcore",
+                "/proc/keys",
+                "/proc/latency_stats",
+                "/proc/sched_debug",
+                "/proc/scsi",
+                "/proc/timer_list",
+                "/proc/timer_stats",
+                "/sys/devices/virtual/powercap",
+                "/sys/firmware"
+            ],
+            "ReadonlyPaths": [
+                "/proc/bus",
+                "/proc/fs",
+                "/proc/irq",
+                "/proc/sys",
+                "/proc/sysrq-trigger"
+            ]
+        },
+        "Storage": {
+            "RootFS": {
+                "Snapshot": {
+                    "Name": "overlayfs"
+                }
+            }
+        },
+        "Mounts": [
+            {
+                "Type": "bind",
+                "Source": "/var/run/docker.sock",
+                "Destination": "/var/run/docker.sock",
+                "Mode": "ro",
+                "RW": false,
+                "Propagation": "rprivate"
+            }
+        ],
+        "Config": {
+            "Hostname": "2bd6131d54d2",
+            "Domainname": "",
+            "User": "",
+            "AttachStdin": false,
+            "AttachStdout": true,
+            "AttachStderr": true,
+            "ExposedPorts": {
+                "8080/tcp": {}
+            },
+            "Tty": false,
+            "OpenStdin": false,
+            "StdinOnce": false,
+            "Env": [
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            ],
+            "Cmd": null,
+            "Image": "amir20/dozzle:latest",
+            "Volumes": null,
+            "WorkingDir": "/",
+            "Entrypoint": [
+                "/dozzle"
+            ],
+            "Labels": {
+                "com.docker.compose.config-hash": "60e3fdfccf3ba863f4ea9d6d3b0ee9a80976b456ec833d799021fa846e93159b",
+                "com.docker.compose.container-number": "1",
+                "com.docker.compose.depends_on": "",
+                "com.docker.compose.image": "sha256:c9d30e556b5f1ff2c9234c0f8d5cdbb609ccb28fa7055a74c68e71fa274bc5ed",
+                "com.docker.compose.oneoff": "False",
+                "com.docker.compose.project": "dozzle",
+                "com.docker.compose.project.config_files": "/NASPool/apps/dockge/stacks/dozzle/compose.yaml",
+                "com.docker.compose.project.working_dir": "/NASPool/apps/dockge/stacks/dozzle",
+                "com.docker.compose.service": "dozzle",
+                "com.docker.compose.version": "5.8.1",
+                "org.opencontainers.image.created": "2026-12-05T16:18:59.030Z",
+                "org.opencontainers.image.description": "Realtime log viewer for containers.  Supports Docker, Swarm and K8s.",
+                "org.opencontainers.image.licenses": "MIT",
+                "org.opencontainers.image.revision": "0970e2c4a467c3a62e2582ea516e7586de5a57f5",
+                "org.opencontainers.image.source": "https://github.com/amir20/dozzle",
+                "org.opencontainers.image.title": "dozzle",
+                "org.opencontainers.image.url": "https://github.com/amir20/dozzle",
+                "org.opencontainers.image.version": "v11.6.1"
+            }
+        },
+        "NetworkSettings": {
+            "SandboxID": "3821b2c1c2dc37457561648ab27d1089b07af388520e81bda3fae9d54223e54d",
+            "SandboxKey": "/var/run/docker/netns/3821b2c1c2dc",
+            "Ports": {
+                "8080/tcp": [
+                    {
+                        "HostIp": "0.0.0.0",
+                        "HostPort": "8082"
+                    },
+                    {
+                        "HostIp": "::",
+                        "HostPort": "8082"
+                    }
+                ]
+            },
+            "Networks": {
+                "dozzle_default": {
+                    "IPAMConfig": null,
+                    "Links": null,
+                    "Aliases": [
+                        "dozzle-dozzle-1",
+                        "dozzle"
+                    ],
+                    "DriverOpts": null,
+                    "GwPriority": 0,
+                    "NetworkID": "d94c3d42f01b3e183150d4dd0147a0f3026df8f2c88d53fbb3a30530e8f636ed",
+                    "EndpointID": "3b1fe826dc0261290e8e108028eca017f3d476a737e4f730a2ec7f6e4cfce468",
+                    "Gateway": "172.19.0.1",
+                    "IPAddress": "172.19.0.2",
+                    "MacAddress": "32:45:0c:ad:a7:0a",
+                    "IPPrefixLen": 16,
+                    "IPv6Gateway": "",
+                    "GlobalIPv6Address": "",
+                    "GlobalIPv6PrefixLen": 0,
+                    "DNSNames": [
+                        "dozzle-dozzle-1",
+                        "dozzle",
+                        "2bd6131d54d2"
+                    ]
+                }
+            }
+        },
+        "ImageManifestDescriptor": {
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "digest": "sha256:c9d30e556b5f1ff2c9234c0f8d5cdbb609ccb28fa7055a74c68e71fa274bc5ed",
+            "size": 1047,
+            "platform": {
+                "architecture": "amd64",
+                "os": "linux"
+            }
+        }
+    },
+    {
+        "Id": "a574b4244ba10d71203041b3492e4a2a4ce9cc168916ec9b194df2cd3b8c1fd9",
+        "Created": "2026-12-06T23:18:05.156917363Z",
+        "Path": "/whoami",
+        "Args": [],
+        "State": {
+            "Status": "running",
+            "Running": true,
+            "Paused": false,
+            "Restarting": false,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 2753,
+            "ExitCode": 0,
+            "Error": "",
+            "StartedAt": "2026-12-12T05:24:20.940326871Z",
+            "FinishedAt": "2026-12-12T05:20:44.356236633Z"
+        },
+        "Image": "sha256:c4717a8d1f0134a7444e24f881160e033991f23027c6c5a9a3f8fd22e70d1d44",
+        "ResolvConfPath": "/var/lib/docker/containers/a574b4244ba10d71203041b3492e4a2a4ce9cc168916ec9b194df2cd3b8c1fd9/resolv.conf",
+        "HostnamePath": "/var/lib/docker/containers/a574b4244ba10d71203041b3492e4a2a4ce9cc168916ec9b194df2cd3b8c1fd9/hostname",
+        "HostsPath": "/var/lib/docker/containers/a574b4244ba10d71203041b3492e4a2a4ce9cc168916ec9b194df2cd3b8c1fd9/hosts",
+        "LogPath": "/var/lib/docker/containers/a574b4244ba10d71203041b3492e4a2a4ce9cc168916ec9b194df2cd3b8c1fd9/a574b4244ba10d71203041b3492e4a2a4ce9cc168916ec9b194df2cd3b8c1fd9-json.log",
+        "Name": "/whoami-whoami-1",
+        "RestartCount": 0,
+        "Driver": "overlayfs",
+        "Platform": "linux",
+        "MountLabel": "",
+        "ProcessLabel": "",
+        "AppArmorProfile": "",
+        "ExecIDs": null,
+        "HostConfig": {
+            "Binds": null,
+            "ContainerIDFile": "",
+            "LogConfig": {
+                "Type": "json-file",
+                "Config": {}
+            },
+            "NetworkMode": "whoami_default",
+            "PortBindings": {
+                "80/tcp": [
+                    {
+                        "HostIp": "",
+                        "HostPort": "8081"
+                    }
+                ]
+            },
+            "RestartPolicy": {
+                "Name": "unless-stopped",
+                "MaximumRetryCount": 0
+            },
+            "AutoRemove": false,
+            "VolumeDriver": "",
+            "VolumesFrom": null,
+            "ConsoleSize": [
+                0,
+                0
+            ],
+            "CapAdd": null,
+            "CapDrop": null,
+            "CgroupnsMode": "private",
+            "Dns": [],
+            "DnsOptions": [],
+            "DnsSearch": [],
+            "ExtraHosts": [],
+            "GroupAdd": null,
+            "IpcMode": "private",
+            "Cgroup": "",
+            "Links": null,
+            "OomScoreAdj": 0,
+            "PidMode": "",
+            "Privileged": false,
+            "PublishAllPorts": false,
+            "ReadonlyRootfs": false,
+            "SecurityOpt": null,
+            "UTSMode": "",
+            "UsernsMode": "",
+            "ShmSize": 67108864,
+            "Runtime": "runc",
+            "Isolation": "",
+            "CpuShares": 0,
+            "Memory": 0,
+            "NanoCpus": 0,
+            "CgroupParent": "",
+            "BlkioWeight": 0,
+            "BlkioWeightDevice": null,
+            "BlkioDeviceReadBps": null,
+            "BlkioDeviceWriteBps": null,
+            "BlkioDeviceReadIOps": null,
+            "BlkioDeviceWriteIOps": null,
+            "CpuPeriod": 0,
+            "CpuQuota": 0,
+            "CpuRealtimePeriod": 0,
+            "CpuRealtimeRuntime": 0,
+            "CpusetCpus": "",
+            "CpusetMems": "",
+            "Devices": null,
+            "DeviceCgroupRules": null,
+            "DeviceRequests": null,
+            "MemoryReservation": 0,
+            "MemorySwap": 0,
+            "MemorySwappiness": null,
+            "OomKillDisable": null,
+            "PidsLimit": null,
+            "Ulimits": null,
+            "CpuCount": 0,
+            "CpuPercent": 0,
+            "IOMaximumIOps": 0,
+            "IOMaximumBandwidth": 0,
+            "MaskedPaths": [
+                "/proc/acpi",
+                "/proc/asound",
+                "/proc/interrupts",
+                "/proc/kcore",
+                "/proc/keys",
+                "/proc/latency_stats",
+                "/proc/sched_debug",
+                "/proc/scsi",
+                "/proc/timer_list",
+                "/proc/timer_stats",
+                "/sys/devices/virtual/powercap",
+                "/sys/firmware"
+            ],
+            "ReadonlyPaths": [
+                "/proc/bus",
+                "/proc/fs",
+                "/proc/irq",
+                "/proc/sys",
+                "/proc/sysrq-trigger"
+            ]
+        },
+        "Storage": {
+            "RootFS": {
+                "Snapshot": {
+                    "Name": "overlayfs"
+                }
+            }
+        },
+        "Mounts": [],
+        "Config": {
+            "Hostname": "a574b4244ba1",
+            "Domainname": "",
+            "User": "",
+            "AttachStdin": false,
+            "AttachStdout": true,
+            "AttachStderr": true,
+            "ExposedPorts": {
+                "80/tcp": {}
+            },
+            "Tty": false,
+            "OpenStdin": false,
+            "StdinOnce": false,
+            "Env": [
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            ],
+            "Cmd": null,
+            "Image": "traefik/whoami:latest",
+            "Volumes": null,
+            "WorkingDir": "/",
+            "Entrypoint": [
+                "/whoami"
+            ],
+            "Labels": {
+                "com.docker.compose.config-hash": "0afbc737ffe3aeffc6fe701c1bcfc2221425614b92439efde455071b261536d9",
+                "com.docker.compose.container-number": "1",
+                "com.docker.compose.depends_on": "",
+                "com.docker.compose.image": "sha256:80f8bb74f634d45d55967820a702c5fddf01cf92968bb29ed7a3573dd16b0e55",
+                "com.docker.compose.oneoff": "False",
+                "com.docker.compose.project": "whoami",
+                "com.docker.compose.project.config_files": "/NASPool/apps/dockge/stacks/whoami/compose.yaml",
+                "com.docker.compose.project.working_dir": "/NASPool/apps/dockge/stacks/whoami",
+                "com.docker.compose.service": "whoami",
+                "com.docker.compose.version": "5.8.1",
+                "org.opencontainers.image.created": "2026-07-29T15:40:56Z",
+                "org.opencontainers.image.description": "Tiny Go webserver that prints OS information and HTTP request to output",
+                "org.opencontainers.image.documentation": "https://github.com/traefik/whoami",
+                "org.opencontainers.image.revision": "1ce75d01b6978863647da42557a707a479da3a51",
+                "org.opencontainers.image.source": "https://github.com/traefik/whoami",
+                "org.opencontainers.image.title": "whoami",
+                "org.opencontainers.image.url": "https://github.com/traefik/whoami",
+                "org.opencontainers.image.version": "1.12.0"
+            }
+        },
+        "NetworkSettings": {
+            "SandboxID": "680291e05129a8d3acf35580f2021b32626e19739e935991f57b10fc5995219a",
+            "SandboxKey": "/var/run/docker/netns/680291e05129",
+            "Ports": {
+                "80/tcp": [
+                    {
+                        "HostIp": "0.0.0.0",
+                        "HostPort": "8081"
+                    },
+                    {
+                        "HostIp": "::",
+                        "HostPort": "8081"
+                    }
+                ]
+            },
+            "Networks": {
+                "whoami_default": {
+                    "IPAMConfig": null,
+                    "Links": null,
+                    "Aliases": [
+                        "whoami-whoami-1",
+                        "whoami"
+                    ],
+                    "DriverOpts": null,
+                    "GwPriority": 0,
+                    "NetworkID": "dfc23dd6f64c8cb42d9a0523b2e9ee9737ab70dee37211e47f774c996e8f3586",
+                    "EndpointID": "cfbfb32fdb960efc9d4524da87fd983f949ed8c90ec51fa6d555e750a7260178",
+                    "Gateway": "172.18.0.1",
+                    "IPAddress": "172.18.0.2",
+                    "MacAddress": "46:9b:e8:dd:c8:35",
+                    "IPPrefixLen": 16,
+                    "IPv6Gateway": "",
+                    "GlobalIPv6Address": "",
+                    "GlobalIPv6PrefixLen": 0,
+                    "DNSNames": [
+                        "whoami-whoami-1",
+                        "whoami",
+                        "a574b4244ba1"
+                    ]
+                }
+            }
+        },
+        "ImageManifestDescriptor": {
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "digest": "sha256:80f8bb74f634d45d55967820a702c5fddf01cf92968bb29ed7a3573dd16b0e55",
+            "size": 863,
+            "platform": {
+                "architecture": "amd64",
+                "os": "linux"
+            }
+        }
+    }
+]

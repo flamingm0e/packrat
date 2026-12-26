@@ -1,0 +1,6 @@
+ID Command line                            Date and time       Action(s) Altered
+10 dnf -y -q downgrade --repo=fedora c-are 2026-12-11 18:51:47 D               8
+ 9 dnf -y -q install docker-ce docker-ce-c 2026-12-11 18:49:58 I               7
+ 8 dnf -y -q install https://github.com/am 2026-12-11 18:49:32 I               1
+ 7 dnf -y -q install https://github.com/tr 2026-12-11 18:49:30 I               1
+ 6 dnf -y -q install zfs                   2026-12-11 18:47:40 I             229

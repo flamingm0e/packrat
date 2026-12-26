@@ -1,0 +1,2 @@
+/mnt/disks/d1 rw,relatime
+/mnt/parity/1 ro,relatime

@@ -1,0 +1,20 @@
+End-Date: 2026-12-07  15:43:21
+
+Start-Date: 2026-12-07  15:53:16
+Commandline: apt-get -y -q -o Dpkg::Use-Pty=0 install /tmp/tmp.ZZNePdR92b/mergerfs.deb /tmp/tmp.ZZNePdR92b/snapraid.deb
+Requested-By: packrat (1000)
+Upgrade: snapraid:amd64 (12.4-1, 15.2-1), mergerfs:amd64 (2.40.2-5, 2.42.0~debian-trixie)
+End-Date: 2026-12-07  15:53:18
+
+Start-Date: 2026-12-07  16:26:37
+Commandline: apt-get install -y -q --allow-downgrades curl=8.14.1-2+deb13u7 libcurl4t64=8.14.1-2+deb13u7 docker-ce-cli=5:29.10.0-1~debian.13~trixie
+Requested-By: packrat (1000)
+Downgrade: docker-ce-cli:amd64 (5:29.10.1-1~debian.13~trixie, 5:29.10.0-1~debian.13~trixie)
+End-Date: 2026-12-07  16:26:38
+
+Start-Date: 2026-12-07  16:27:10
+Commandline: apt-get install -y -q --allow-downgrades libkrb5-3=1.21.3-5+deb13u1 libk5crypto3=1.21.3-5+deb13u1 libkrb5support0=1.21.3-5+deb13u1 libgssapi-krb5-2=1.21.3-5+deb13u1 linux-image-amd64=6.12.117-1 docker-ce-cli=5:29.10.0-1~debian.13~trixie
+Requested-By: packrat (1000)
+Install: linux-image-6.12.117+deb13-amd64:amd64 (6.12.117-1, automatic)
+Downgrade: libgssapi-krb5-2:amd64 (1.21.3-5+deb13u2, 1.21.3-5+deb13u1), libkrb5support0:amd64 (1.21.3-5+deb13u2, 1.21.3-5+deb13u1), libkrb5-3:amd64 (1.21.3-5+deb13u2, 1.21.3-5+deb13u1), linux-image-amd64:amd64 (6.12.121-1, 6.12.117-1), libk5crypto3:amd64 (1.21.3-5+deb13u2, 1.21.3-5+deb13u1)
+End-Date: 2026-12-07  16:27:20

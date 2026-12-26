@@ -1,0 +1,1 @@
+rw,noatime,compress=zstd:1,space_cache=v2,subvolid=5,subvol=/

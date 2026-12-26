@@ -1,0 +1,7 @@
+{
+  "Version": "1.106.6",
+  "BackendState": "Stopped",
+  "AuthURL": "",
+  "Self": { "DNSName": "vault-01.tail.test.", "TailscaleIPs": ["100.64.0.1"], "AllowedIPs": ["100.64.0.1/32"] },
+  "Health": ["Tailscale is stopped."]
+}

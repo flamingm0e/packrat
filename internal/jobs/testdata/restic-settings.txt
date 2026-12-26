@@ -1,0 +1,5 @@
+{"message_type":"verbose_status","action":"unchanged","item":"/etc/packrat/packrat.toml"}
+{"message_type":"verbose_status","action":"modified","item":"/etc/packrat/shares.toml"}
+{"message_type":"verbose_status","action":"new","item":"/var/lib/packrat/settings-backup/machine.json"}
+{"message_type":"verbose_status","action":"modified","item":"/etc/packrat/"}
+{"message_type":"summary","files_new":1,"files_changed":1,"data_added":1204,"snapshot_id":"9f8e7d6c5b4a3210"}

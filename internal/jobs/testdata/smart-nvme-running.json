@@ -1,0 +1,1 @@
+{"nvme_self_test_log":{"current_self_test_operation":{"value":1,"string":"Short self-test in progress"},"current_self_test_completion_percent":40,"table":[{"self_test_result":{"value":0,"string":"Completed without error"}}]}}

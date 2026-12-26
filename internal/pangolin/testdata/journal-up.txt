@@ -1,0 +1,12 @@
+2026-12-16T19:59:26+00:00 vault-dev.local newt[797144]: DEBUG: 2026/12/16 19:59:26 Health Check Certificate Enforcement: false
+2026-12-16T19:59:26+00:00 vault-dev.local newt[797144]: DEBUG: 2026/12/16 19:59:26 DNS: 9.9.9.9
+2026-12-16T19:59:26+00:00 vault-dev.local newt[797144]: DEBUG: 2026/12/16 19:59:26 MTU: 1280
+2026-12-16T19:59:26+00:00 vault-dev.local newt[797144]: INFO: 2026/12/16 19:59:26 Config file does not exist at /var/lib/packrat-newt/config.json, will create it with provided values
+2026-12-16T19:59:27+00:00 vault-dev.local newt[797144]: INFO: 2026/12/16 19:59:27 Server version: 1.28.3
+2026-12-16T19:59:27+00:00 vault-dev.local newt[797144]: INFO: 2026/12/16 19:59:27 Saving config to: /var/lib/packrat-newt/config.json
+2026-12-16T19:59:27+00:00 vault-dev.local newt[797144]: INFO: 2026/12/16 19:59:27 Websocket connected
+2026-12-16T19:59:27+00:00 vault-dev.local newt[797144]: INFO: 2026/12/16 19:59:27 Connecting to endpoint: pangolin.example.test
+2026-12-16T19:59:27+00:00 vault-dev.local newt[797144]: ERROR: 2026/12/16 19:59:27 Failed to remove health file: remove /run/packrat-newt/healthy: no such file or directory
+2026-12-16T19:59:27+00:00 vault-dev.local newt[797144]: INFO: 2026/12/16 19:59:27 Tunnel connection to server established successfully!
+2026-12-16T19:59:52+00:00 vault-dev.local newt[797144]: INFO: 2026/12/16 19:59:52 Started tcp proxy to localhost:8099
+2026-12-16T19:59:59+00:00 vault-dev.local newt[797144]: INFO: 2026/12/16 19:59:59 SendMessageInterval timed out after 16 attempts for message type: newt/wg/get-config

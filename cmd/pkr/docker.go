@@ -1,0 +1,726 @@
+package main
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+
+	"packrat/internal/docker"
+)
+
+func getDocker(c *client) (*docker.Overview, []byte, error) {
+	var ov docker.Overview
+	body, err := c.get("/api/v1/docker", &ov)
+	return &ov, body, err
+}
+
+func stackState(s docker.Stack) string {
+	switch s.State {
+	case "none":
+		return "no containers"
+	case "running", "stopped", "partial":
+		return fmt.Sprintf("%s (%d of %d running)", s.State, s.Running, len(s.Containers))
+	}
+	return s.State
+}
+
+// imageWord says what a check found (docker.Container.Update).
+func imageWord(s string) string {
+	return cmp.Or(map[string]string{"newer": "newer image", "current": "up to date", "pinned": "pinned", "built": "built here", "unchecked": "can't be checked"}[s], "-")
+}
+
+func updatesLine(u *docker.Updates) string {
+	s := "Newer images: not checked yet"
+	if u.Checked != nil || u.Stacks > 0 {
+		s = fmt.Sprintf("%d stacks have newer images", u.Stacks)
+		if u.Stacks == 1 {
+			s = "1 stack has newer images"
+		}
+	}
+	if u.Checked != nil {
+		s += " (checked " + u.Checked.Local().Format("2 Jan 15:04") + ")"
+	}
+	if !u.Daily {
+		s += ". The daily check is off"
+	}
+	return s + ". Check now: pkr stack check"
+}
+
+// updateRows is an update's review.
+func updateRows(u *docker.UpdatePlan) [][]string {
+	rows := [][]string{}
+	add := func(k, v string) { rows = append(rows, []string{"  " + k, v}) }
+	if len(u.Changes) > 0 {
+		add("Newer image", strings.Join(u.Changes, ", "))
+	} else {
+		add("Newer image", "none known (pkr stack check looks)")
+	}
+	if len(u.Stays) > 0 {
+		add("Others", strings.Join(u.Stays, ", "))
+	}
+	if u.Snapshot == "" {
+		add("Snapshot", "none: "+u.NoSnapshot)
+	} else {
+		add("Snapshot", u.Snapshot+", just before the new containers start")
+		if len(u.NotIn) > 0 {
+			add("Not in it", strings.Join(u.NotIn, ", "))
+		}
+	}
+	return rows
+}
+
+// updatedLine is a stack's last update.
+func updatedLine(name string, u *docker.Updated) string {
+	at := u.At.Local().Format("2 Jan 15:04")
+	var s string
+	switch u.State {
+	case "failed":
+		what := "The update"
+		if u.Auto {
+			what = "The automatic update"
+		}
+		if u.Undo {
+			what = "Going back"
+		}
+		s = what + " of " + at + " didn't come up: " + u.Trouble + ". " + u.Rest
+		if u.Left != "" {
+			s += " Because " + u.Left + ", Packrat left it as it is."
+		}
+		for _, l := range u.Log {
+			s += "\n  " + l
+		}
+	case "back":
+		s = "It runs its previous images again since " + at + "."
+		if u.Auto {
+			s = "The automatic update didn't come up (" + u.Trouble + "), so Packrat went back on " + at + ". It won't try this image by itself again; it waits for a newer one."
+		}
+	default:
+		s = "Updated " + at + "."
+	}
+	if len(u.Back) > 0 {
+		s += "\nGo back to the images from before with: pkr stack rollback " + name
+	}
+	return s
+}
+
+// cmdStackUpdate: pkr stack update <name>… | --all: one job each, which
+// run one after the other.
+func cmdStackUpdate(c *client, out *printer, names []string, all bool, f poolFlags, wait bool) error {
+	if (len(names) == 0) == !all {
+		return fmt.Errorf("usage: pkr stack update <name>… | --all")
+	}
+	if all {
+		ov, _, err := getDocker(c)
+		if err != nil {
+			return err
+		}
+		for _, s := range ov.Stacks {
+			switch {
+			case !s.Managed || s.Update != "newer":
+			case s.Running == 0:
+				if !out.json {
+					fmt.Println("Left out: " + s.Name + " is stopped. Update it with: pkr stack redeploy " + s.Name)
+				}
+			case s.Job != nil:
+				if !out.json {
+					fmt.Printf("Left out: job %d is working on %s\n", s.Job.ID, s.Name)
+				}
+			default:
+				names = append(names, s.Name)
+			}
+		}
+		if len(names) == 0 {
+			if out.json {
+				fmt.Println("[]")
+			} else {
+				fmt.Println("No running stack has a newer image. Look again with: pkr stack check")
+			}
+			return nil
+		}
+	}
+	var pls []docker.Plan
+	for _, n := range names {
+		var pl docker.Plan
+		if err := c.post("/api/v1/docker/plan", docker.Request{Action: "redeploy", Name: n}, &pl); err != nil {
+			return fmt.Errorf("%s: %w", n, err)
+		}
+		pls = append(pls, pl)
+	}
+	if out.json && *f.dryRun {
+		b, _ := json.MarshalIndent(pls, "", "  ")
+		fmt.Println(string(b))
+		return nil
+	}
+	unmute, err := jsonChange(out, *f.yes)
+	if err != nil {
+		return err
+	}
+	defer unmute()
+	fmt.Println("Update, one after the other. If one doesn't come up, the rest still go on.")
+	for _, pl := range pls {
+		fmt.Println("\n" + pl.Name)
+		out.table(updateRows(pl.Update))
+		for _, w := range pl.Warnings {
+			fmt.Fprintln(os.Stderr, "  Warning: "+w)
+		}
+		for _, cmd := range pl.Commands {
+			fmt.Println("  " + cmd)
+		}
+	}
+	if *f.dryRun {
+		fmt.Println("\n(dry run: nothing was changed)")
+		return nil
+	}
+	if !*f.yes {
+		fmt.Printf("\nUpdate %s? [y/N] ", strings.Join(names, ", "))
+		if a := strings.ToLower(strings.TrimSpace(readLine())); a != "y" && a != "yes" {
+			return errNotConfirmed
+		}
+	}
+	res := []docker.Result{}
+	var failed []string
+	for _, pl := range pls {
+		var r docker.Result
+		if err := c.post("/api/v1/docker/apply", docker.Request{Action: "redeploy", Name: pl.Name, Revision: pl.Revision}, &r); err != nil {
+			fmt.Fprintln(os.Stderr, pl.Name+": "+err.Error())
+			failed = append(failed, pl.Name)
+			continue
+		}
+		res = append(res, r)
+		fmt.Printf("Started job %d (%s)\n", r.Job.ID, r.Job.Title)
+	}
+	unmute()
+	if out.json {
+		b, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Println(string(b))
+	}
+	if wait {
+		for _, r := range res {
+			j, err := followJob(c, out, r.Job.ID)
+			if err != nil {
+				return err
+			}
+			if !jobSucceeded(j) {
+				failed = append(failed, r.Plan.Name)
+			}
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("not updated, or not up afterwards: %s", strings.Join(failed, ", "))
+	}
+	return nil
+}
+
+// autoLine says what an automatic update of the stack does.
+func autoLine(ov *docker.Overview, s docker.Stack) string {
+	l := "updates by itself in the maintenance window"
+	if ov.Updates != nil && ov.Updates.Window != "" {
+		l += " (" + ov.Updates.Window + ")"
+	}
+	l += ", when there's a newer image and it runs. "
+	switch {
+	case s.Database:
+		return l + "It has a database: if an update doesn't come up, Packrat warns you and leaves it as it is, because going back could harm the data."
+	case s.NoBack != "":
+		return l + "If an update doesn't come up, Packrat warns you and can't go back: " + s.NoBack + "."
+	}
+	return l + "If an update doesn't come up, Packrat goes back to the previous images once, and warns you."
+}
+
+// cmdStackAuto: pkr stack auto-update <name> on|off.
+func cmdStackAuto(c *client, out *printer, args []string) error {
+	if len(args) != 2 || args[1] != "on" && args[1] != "off" {
+		return fmt.Errorf("usage: pkr stack auto-update <name> on|off")
+	}
+	name, on := args[0], args[1] == "on"
+	var res map[string]any
+	if err := c.post("/api/v1/docker/updates/auto", map[string]any{"name": name, "on": on}, &res); err != nil {
+		return err
+	}
+	if out.json {
+		b, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Println(string(b))
+		return nil
+	}
+	if !on {
+		fmt.Println(name + " doesn't update by itself. Update it with: pkr stack redeploy " + name)
+		return nil
+	}
+	ov, _, err := getDocker(c)
+	if err != nil {
+		return err
+	}
+	for _, s := range ov.Stacks {
+		if s.Name == name {
+			fmt.Println(name + " " + autoLine(ov, s))
+		}
+	}
+	return nil
+}
+
+// cmdStackCheck: pkr stack check [daily on|off].
+func cmdStackCheck(c *client, out *printer, args []string) error {
+	switch a := strings.Join(args, " "); a {
+	case "":
+	case "daily on", "daily off":
+		daily := args[1]
+		if err := c.post("/api/v1/docker/updates/daily", map[string]bool{"on": daily == "on"}, nil); err != nil {
+			return err
+		}
+		fmt.Println("The daily check for newer images is " + daily + ".")
+		return nil
+	default:
+		return fmt.Errorf("usage: pkr stack check [daily on|off]")
+	}
+	var ov docker.Overview
+	if err := c.post("/api/v1/docker/updates/check", map[string]any{}, &ov); err != nil {
+		return err
+	}
+	if out.json {
+		b, _ := json.MarshalIndent(ov, "", "  ")
+		fmt.Println(string(b))
+		return nil
+	}
+	rows := [][]string{{"STACK", "IMAGE", "REGISTRY"}}
+	var notes []string
+	for _, s := range ov.Stacks {
+		if !s.Managed {
+			continue
+		}
+		for _, ct := range s.Containers {
+			rows = append(rows, []string{s.Name, ct.Image, imageWord(ct.Update)})
+			if ct.UpdateNote != "" {
+				notes = append(notes, ct.Image+": "+ct.UpdateNote)
+			}
+		}
+	}
+	if len(rows) == 1 {
+		fmt.Println("Packrat manages no stacks with containers, so there's nothing to check.")
+		return nil
+	}
+	out.table(rows)
+	for _, n := range notes {
+		fmt.Println("\n" + n)
+	}
+	if ov.Updates != nil && ov.Updates.Stacks > 0 {
+		fmt.Println("\nUpdate a stack with: pkr stack redeploy <name>, or all of them with: pkr stack update --all")
+	}
+	return nil
+}
+
+func cmdDocker(c *client, out *printer) error {
+	ov, body, err := getDocker(c)
+	if err != nil || out.raw(body) {
+		return err
+	}
+	switch {
+	case !ov.Installed:
+		fmt.Println("Docker isn't installed. Install it with: pkr system tools install docker")
+		return nil
+	case !ov.Running:
+		fmt.Println("Docker: " + ov.Error + "\nStart it with: pkr docker start")
+		return nil
+	}
+	fmt.Printf("Docker %s · Compose %s · data root %s · %d stacks · %d containers\n\n", ov.Engine, ov.Compose, ov.DataRoot, len(ov.Stacks), ov.Containers)
+	rows := [][]string{{"STACK", "STATE", "PACKRAT", "IMAGES", "FOLDER"}}
+	for _, s := range ov.Stacks {
+		rows = append(rows, []string{s.Name, stackState(s), map[bool]string{true: "managed", false: "found"}[s.Managed], imageWord(s.Update), s.Dir})
+	}
+	out.table(rows)
+	if u := ov.Updates; u != nil {
+		fmt.Println("\n" + updatesLine(u))
+	}
+	for _, s := range ov.Stacks {
+		for _, w := range s.Warnings {
+			fmt.Fprintln(os.Stderr, "\nWarning ("+s.Name+"): "+w)
+		}
+	}
+	return nil
+}
+
+func cmdStackShow(c *client, out *printer, name string) error {
+	if name == "" {
+		return fmt.Errorf("usage: pkr stack show <name>")
+	}
+	ov, _, err := getDocker(c)
+	if err != nil {
+		return err
+	}
+	for _, s := range ov.Stacks {
+		if s.Name != name {
+			continue
+		}
+		if out.json {
+			b, _ := json.MarshalIndent(s, "", "  ")
+			fmt.Println(string(b))
+			return nil
+		}
+		out.table([][]string{{"Stack", s.Name}, {"Files", strings.Join(s.Files, ", ")}, {"State", stackState(s)},
+			{"Packrat", map[bool]string{true: "managed", false: "found (pkr stack adopt " + s.Name + " to manage it)"}[s.Managed]}})
+		if s.Job != nil {
+			fmt.Printf("\n%s: job %d (pkr job show %d)\n", s.Job.Title, s.Job.ID, s.Job.ID)
+		}
+		if s.MovedFrom != "" {
+			fmt.Printf("\nMoved from %s, which is still there (pkr stack delete-old %s deletes it)\n", s.MovedFrom, s.Name)
+		}
+		if len(s.Containers) > 0 {
+			fmt.Println()
+			rows := [][]string{{"CONTAINER", "IMAGE", "REGISTRY", "STATE", "CPU", "MEMORY", "PORTS"}}
+			for _, ct := range s.Containers {
+				rows = append(rows, []string{ct.Name, ct.Image, imageWord(ct.Update), ct.State, dash(ct.CPU), dash(ct.Memory), dash(ct.Ports)})
+			}
+			out.table(rows)
+			for _, ct := range s.Containers {
+				if ct.UpdateNote != "" {
+					fmt.Printf("\n%s can't be checked: %s\n", ct.Image, ct.UpdateNote)
+				}
+			}
+			if s.AutoUpdate {
+				fmt.Println("\n" + s.Name + " " + autoLine(ov, s))
+			}
+			if u := s.Updated; u != nil {
+				fmt.Println("\n" + updatedLine(s.Name, u))
+			}
+			if s.Update == "newer" {
+				fmt.Println("\nUpdate it with: pkr stack redeploy " + s.Name)
+			}
+		}
+		if len(s.Mounts) > 0 {
+			fmt.Println("\nStorage:")
+			rows := [][]string{}
+			for _, m := range s.Mounts {
+				rows = append(rows, []string{"  " + m.Host, map[bool]string{true: "read only", false: "read / write"}[m.ReadOnly], m.Where})
+			}
+			out.table(rows)
+		}
+		for _, d := range s.Devices {
+			fmt.Printf("\nDevice: %s → %s%s\n", d.Host, d.Service, map[bool]string{true: " (GPU)"}[d.GPU])
+		}
+		if s.ConfigError != "" {
+			fmt.Fprintln(os.Stderr, "\nThe compose file can't be read: "+s.ConfigError)
+		}
+		for _, w := range s.Warnings {
+			fmt.Fprintln(os.Stderr, "\nWarning: "+w)
+		}
+		var urls []string
+		for _, ct := range s.Containers {
+			for _, w := range ct.Web {
+				urls = append(urls, fmt.Sprintf("%s://%s  (%s)", w.Scheme, net.JoinHostPort(c.nasHost(), strconv.Itoa(w.Port)), ct.Service))
+			}
+		}
+		if len(urls) > 0 {
+			fmt.Println("\nOpen: " + strings.Join(urls, "\n      "))
+		}
+		if len(s.Containers) > 0 {
+			fmt.Println("\nShell: " + s.Containers[0].Shell)
+		}
+		return nil
+	}
+	return fmt.Errorf("no stack %s (pkr docker lists them)", name)
+}
+
+func cmdStackLogs(c *client, stack, service string, tail int) error {
+	if stack == "" || service == "" {
+		return fmt.Errorf("usage: pkr stack logs <stack> <service> [--tail N]")
+	}
+	var r struct {
+		Log string `json:"log"`
+	}
+	q := url.Values{"stack": {stack}, "service": {service}}
+	if tail > 0 {
+		q.Set("tail", fmt.Sprint(tail))
+	}
+	if _, err := c.get("/api/v1/docker/logs?"+q.Encode(), &r); err != nil {
+		return err
+	}
+	fmt.Print(r.Log)
+	return nil
+}
+
+// stackFlags: pkr stack create (#128).
+type stackFlags struct {
+	file, env, template, newDataset, newSubvolume, stacksDir *string
+	openPort                                                 *bool
+}
+
+func (f stackFlags) request(name, dir string, port int) (docker.Request, error) {
+	q := docker.Request{Action: "create", Name: name, Dir: dir, Template: *f.template, Port: port, StacksDir: *f.stacksDir,
+		NewDataset: *f.newDataset, NewSubvolume: *f.newSubvolume, OpenPort: *f.openPort}
+	if name == "" || dir == "" || (*f.file == "") == (*f.template == "") {
+		return q, fmt.Errorf("usage: pkr stack create <name> --dir DIR (--file compose.yaml | --template dockge|dockhand)")
+	}
+	read := func(p string) (string, error) {
+		var b []byte
+		var err error
+		if p == "-" {
+			b, err = io.ReadAll(os.Stdin)
+		} else {
+			b, err = os.ReadFile(p)
+		}
+		return string(b), err
+	}
+	var err error
+	if *f.file != "" {
+		if q.Compose, err = read(*f.file); err != nil {
+			return q, err
+		}
+	}
+	if *f.env != "" {
+		if q.Env, err = read(*f.env); err != nil {
+			return q, err
+		}
+	}
+	return q, nil
+}
+
+func cmdStackChange(c *client, out *printer, q docker.Request, f poolFlags, wait bool) error {
+	action, name := q.Action, q.Name
+	if name == "" && !(action == "adopt" && q.Dir != "") {
+		return fmt.Errorf("usage: pkr stack %s <name>", action)
+	}
+	var pl docker.Plan
+	if err := c.post("/api/v1/docker/plan", q, &pl); err != nil {
+		return err
+	}
+	if out.json && *f.dryRun {
+		b, _ := json.MarshalIndent(pl, "", "  ")
+		fmt.Println(string(b))
+		return nil
+	}
+	unmute, err := jsonChange(out, *f.yes)
+	if err != nil {
+		return err
+	}
+	defer unmute()
+	title := map[string]string{"edit": "Edit the compose file of", "create": "New stack", "adopt": "Adopt stack", "unmanage": "Stop managing stack", "start": "Start", "stop": "Stop", "restart": "Restart", "redeploy": "Update stack", "rollback": "Go back to the previous images of", "move": "Move stack", "delete-old": "Delete the old folder of", "delete": "Delete stack"}[action]
+	fmt.Printf("%s %s\n", title, pl.Name)
+	if mv := pl.Move; mv != nil {
+		printMove(mv)
+	}
+	if d := pl.Delete; d != nil {
+		printDelete(d, q)
+	}
+	if u := pl.Update; u != nil {
+		fmt.Println()
+		out.table(updateRows(u))
+	}
+	if len(pl.Commands) > 0 {
+		fmt.Println("\nWhat Packrat will run:")
+		for _, cmd := range pl.Commands {
+			fmt.Println("  " + cmd)
+		}
+	}
+	if len(pl.Diff) > 0 {
+		fmt.Println("\nThe change:")
+		for _, l := range pl.Diff {
+			fmt.Println("  " + l)
+		}
+	}
+	if ck := pl.Check; ck != nil {
+		fmt.Println("\nChecked with docker compose config:")
+		for _, s := range ck.Services {
+			fmt.Printf("  %-14s %s  %s\n", s.Name, s.Image, strings.Join(s.Ports, ", "))
+		}
+		for _, m := range ck.Mounts {
+			fmt.Printf("  %-14s %s → %s   %s\n", m.Service, m.Host, m.Target, m.Where)
+		}
+	}
+	for _, n := range pl.Notes {
+		fmt.Println("\nNote: " + n)
+	}
+	for _, w := range pl.Warnings {
+		fmt.Fprintln(os.Stderr, "\nWarning: "+w)
+	}
+	if *f.dryRun {
+		fmt.Println("\n(dry run: nothing was changed)")
+		return nil
+	}
+	// an old folder that is gone already runs no commands: it's only forgotten
+	if action == "delete" || (action == "delete-old" && len(pl.Commands) > 0) {
+		// the name, typed or given with --confirm; --yes alone isn't enough
+		if q.Confirm == "" && !*f.yes {
+			fmt.Printf("\nType %s to delete it: ", pl.Name)
+			q.Confirm = strings.TrimSpace(readLine())
+		}
+		if q.Confirm != pl.Name {
+			if *f.yes && q.Confirm == "" {
+				what := "a stack"
+				if action == "delete-old" {
+					what = "a stack's old folder"
+				}
+				return fmt.Errorf("deleting %s needs its name: add --confirm %s", what, pl.Name)
+			}
+			return errNotConfirmed
+		}
+	} else if !*f.yes {
+		fmt.Print("\nApply this plan? [y/N] ")
+		if a := strings.ToLower(strings.TrimSpace(readLine())); a != "y" && a != "yes" {
+			return errNotConfirmed
+		}
+	}
+	q.Revision = pl.Revision
+	var res docker.Result
+	if err := c.post("/api/v1/docker/apply", q, &res); err != nil {
+		return err
+	}
+	unmute()
+	if out.json {
+		b, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Println(string(b))
+	} else {
+		fmt.Println()
+		for _, l := range res.Log {
+			fmt.Println("  " + l)
+		}
+	}
+	if !res.OK {
+		return fmt.Errorf("failed: %s", res.Error)
+	}
+	if res.Job != nil {
+		if !out.json {
+			fmt.Printf("Started job %d (%s). Follow it with: pkr job show %d\n", res.Job.ID, res.Job.Title, res.Job.ID)
+		}
+		if wait {
+			return waitJob(c, out, res.Job.ID)
+		}
+		return nil
+	}
+	if !out.json {
+		fmt.Println("\nDone.")
+	}
+	return nil
+}
+
+// printMove shows a move's folders, size and changed lines (or what a
+// delete-old deletes).
+func printMove(mv *docker.MovePlan) {
+	if mv.To == "" {
+		if mv.Files > 0 {
+			fmt.Printf("\n%s: %s in %d files\n", mv.From, bytes(mv.Bytes), mv.Files)
+		}
+		return
+	}
+	more := ""
+	if mv.Partial {
+		more = "more than "
+	}
+	fmt.Printf("\n%s → %s\n", mv.From, mv.To)
+	fmt.Printf("  %-10s %s%s in %d files (%s free there)\n", "Copies", more, bytes(mv.Bytes), mv.Files, bytes(mv.Free))
+	for _, l := range []struct {
+		name string
+		list []string
+	}{{"Stacks", mv.Stacks}, {"Stops", mv.Stopped}, {"Stays", mv.Stays}, {"Volumes", mv.Volumes}} {
+		if len(l.list) > 0 {
+			fmt.Printf("  %-10s %s\n", l.name, strings.Join(l.list, ", "))
+		}
+	}
+	if len(mv.Changes) == 0 {
+		fmt.Println("\nNo file changes: the compose files use no full paths in the old folder.")
+	}
+	for _, ch := range mv.Changes {
+		fmt.Printf("\nChanges in %s:\n", ch.File)
+		for _, d := range ch.Diff {
+			fmt.Println("  " + d)
+		}
+	}
+}
+
+// cmdDockerStart starts the Docker engine (#124).
+func cmdDockerStart(c *client) error {
+	var r map[string]any
+	if err := c.post("/api/v1/docker/start", nil, &r); err != nil {
+		return err
+	}
+	fmt.Println("The Docker engine is running, and starts at boot.")
+	return nil
+}
+
+// nasHost is the name to open a stack's web port at: the host of a remote
+// Packrat URL, else the NAS's hostname.
+func (c *client) nasHost() string {
+	if h := c.remoteHost(); h != "" {
+		return h
+	}
+	var sys struct {
+		Hostname string `json:"hostname"`
+	}
+	if _, err := c.get("/api/v1/system", &sys); err == nil && sys.Hostname != "" {
+		return sys.Hostname
+	}
+	return "localhost"
+}
+
+// remoteHost: the host of --addr (a Packrat reached over the network), or "".
+func (c *client) remoteHost() string {
+	u, err := url.Parse(c.base)
+	if err != nil || u.Hostname() == "" || u.Hostname() == "packratd" {
+		return ""
+	}
+	return u.Hostname()
+}
+
+// cmdStackEdit: pkr stack edit <name> --file FILE [--redeploy]: the stack's
+// first compose file becomes FILE's text, after a review; refused if the
+// file on the NAS changes between the look and the save.
+func cmdStackEdit(c *client, out *printer, name, file string, redeploy bool, f poolFlags) error {
+	if name == "" || file == "" {
+		return fmt.Errorf("usage: pkr stack edit <name> --file compose.yaml [--redeploy]")
+	}
+	b, err := os.ReadFile(file)
+	if file == "-" {
+		b, err = io.ReadAll(os.Stdin)
+	}
+	if err != nil {
+		return err
+	}
+	ov, _, err := getDocker(c)
+	if err != nil {
+		return err
+	}
+	q := docker.Request{Action: "edit", Name: name, Compose: string(b), Redeploy: redeploy}
+	for _, s := range ov.Stacks {
+		if s.Name == name {
+			q.Base = s.ComposeHash
+		}
+	}
+	return cmdStackChange(c, out, q, f, false)
+}
+
+// printDelete says what goes with a stack and what stays.
+func printDelete(d *docker.DeletePlan, q docker.Request) {
+	fate := func(goes bool, why, flag string) string {
+		switch {
+		case goes:
+			return "deleted"
+		case why != "":
+			return "stays (" + why + ")"
+		}
+		return "stays (" + flag + " deletes it)"
+	}
+	fmt.Println()
+	fmt.Printf("  %-11s %s\n", "Containers", dash(strings.Join(d.Containers, ", ")))
+	size := ""
+	if d.Files > 0 {
+		size = fmt.Sprintf(", %s in %d files", bytes(d.Bytes), d.Files)
+		if d.Partial {
+			size = strings.Replace(size, ", ", ", more than ", 1)
+		}
+	}
+	fmt.Printf("  %-11s %s%s: %s\n", "Folder", d.Dir, size, fate(q.Folder, d.NoFolder, "--folder"))
+	if len(d.Volumes) == 0 && d.NoVolumes != "" { // they couldn't be listed
+		fmt.Printf("  %-11s %s\n", "Volumes", fate(false, d.NoVolumes, ""))
+	}
+	for _, v := range d.Volumes {
+		size := ""
+		if v.Bytes >= 0 {
+			size = ", " + bytes(v.Bytes)
+		}
+		fmt.Printf("  %-11s %s%s: %s\n", "Volume", v.Name, size, fate(q.Volumes, d.NoVolumes, "--volumes"))
+	}
+}

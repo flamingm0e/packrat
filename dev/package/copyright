@@ -1,0 +1,15 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: packrat
+Source: https://github.com/flamingm0e/packrat
+
+Files: *
+Copyright: 2026 the Packrat authors
+License: GPL-3+
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+ .
+ The full text is in /usr/share/doc/packrat/LICENSE (and, on Debian,
+ /usr/share/common-licenses/GPL-3). The software Packrat includes, under
+ its own licenses, is listed in /usr/share/doc/packrat/third-party-notices.txt.

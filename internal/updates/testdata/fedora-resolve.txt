@@ -1,0 +1,25 @@
+Package                    Arch   Version          Repository            Size
+Upgrading:
+ c-ares                    x86_64 0:1.34.9-1.fc45  updates          306.2 KiB
+   replacing c-ares        x86_64 0:1.34.8-2.fc45  fedora           293.2 KiB
+ curl                      x86_64 0:8.21.0-13.fc45 updates          487.9 KiB
+   replacing curl          x86_64 0:8.21.0-6.fc45  fedora           487.9 KiB
+ docker-ce-cli             x86_64 1:29.10.2-1.fc45 docker-ce-stable  36.4 MiB
+   replacing docker-ce-cli x86_64 1:29.10.1-1.fc45 docker-ce-stable  36.3 MiB
+ libcurl                   x86_64 0:8.21.0-13.fc45 updates            1.1 MiB
+   replacing libcurl       x86_64 0:8.21.0-6.fc45  fedora             1.1 MiB
+ sqlite-libs               x86_64 0:3.54.1-2.fc45  updates            1.6 MiB
+   replacing sqlite-libs   x86_64 0:3.53.4-1.fc45  fedora             1.6 MiB
+Installing:
+ kernel-core               x86_64 0:7.3.9-300.fc45 pkrtest            0.0   B
+ pkrdemo-new               noarch 0:2.0-300.fc45   pkrtest            0.0   B
+   replacing pkrdemo-old   noarch 0:1.0-300.fc45   @commandline       0.0   B
+Skipping packages with conflicts:
+ kernel-core               x86_64 7.4.1-300.fc45   pkrtest            0.0   B
+
+Transaction Summary:
+ Installing:         2 packages
+ Upgrading:          5 packages
+ Replacing:          6 packages
+ Skipping:           1 package
+

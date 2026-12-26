@@ -1,0 +1,3 @@
+UUID=0a1b2c3d-1111-2222-3333-444455556666 / xfs defaults 0 0
+UUID=0a1b2c3d-1111-2222-3333-444455550000 /boot xfs defaults 0 0
+PARTUUID=6f1e0d2c-0000-4000-8000-000000000060 /mnt/disk/photos xfs defaults,nofail,x-systemd.device-timeout=10s 0 0

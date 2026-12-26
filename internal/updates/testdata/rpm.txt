@@ -1,0 +1,12 @@
+docker-ce|x86_64|3:29.0.1-1.el10
+epel-release|noarch|10-9.el10
+glibc|x86_64|2.39-147.el10_3.alma.1
+kernel-core|x86_64|6.12.0-264.16.1.el10_3
+kernel-core|x86_64|6.12.0-264.22.1.el10_3
+kernel|x86_64|6.12.0-264.22.1.el10_3
+kernel|x86_64|6.12.0-264.16.1.el10_3
+openssl|x86_64|1:3.5.9-1.el10_3.alma.1
+python3-some-very-long-package-name-for-wrapping|noarch|2.1-3.el10_3
+samba|x86_64|4.21.3-2.el10_3
+zfs|x86_64|2.2.12-1.el10
+zfs-dkms|noarch|2.2.12-1.el10

@@ -1,0 +1,47 @@
+Last metadata expiration check: 0:00:03 ago on Sat 05 Dec 2026 02:10:11 PM CST.
+Dependencies resolved.
+================================================================================
+ Package             Arch     Version                     Repository       Size
+================================================================================
+Installing:
+ kernel              x86_64   6.12.0-264.30.1.el10_3      baseos          1.6 M
+Upgrading:
+ openssl             x86_64   1:3.2.2-19.el10_3           baseos          1.4 M
+ samba               x86_64   4.21.3-5.el10_3             appstream       1.0 M
+
+Transaction Summary
+================================================================================
+Install  1 Package
+Upgrade  2 Packages
+
+Total download size: 4.0 M
+Downloading Packages:
+(1/3): openssl-3.2.2-19.el10_3.x86_64.rpm       2.1 MB/s | 1.4 MB     00:00
+(2/3): samba-4.21.3-5.el10_3.x86_64.rpm         1.9 MB/s | 1.0 MB     00:00
+(3/3): kernel-6.12.0-264.30.1.el10_3.x86_64.rpm 2.4 MB/s | 1.6 MB     00:00
+--------------------------------------------------------------------------------
+Total                                           3.1 MB/s | 4.0 MB     00:01
+Running transaction check
+Transaction check succeeded.
+Running transaction test
+Transaction test succeeded.
+Running transaction
+  Preparing        :                                                        1/1
+  Upgrading        : openssl-1:3.2.2-19.el10_3.x86_64                       1/5
+  Upgrading        : samba-4.21.3-5.el10_3.x86_64                           2/5
+  Installing       : kernel-6.12.0-264.30.1.el10_3.x86_64                   3/5
+  Cleanup          : samba-4.21.3-2.el10_3.x86_64                           4/5
+  Cleanup          : openssl-1:3.2.2-16.el10_3.x86_64                       5/5
+  Running scriptlet: kernel-6.12.0-264.30.1.el10_3.x86_64                   5/5
+  Verifying        : kernel-6.12.0-264.30.1.el10_3.x86_64                   1/5
+  Verifying        : openssl-1:3.2.2-19.el10_3.x86_64                       2/5
+  Verifying        : openssl-1:3.2.2-16.el10_3.x86_64                       3/5
+  Verifying        : samba-4.21.3-5.el10_3.x86_64                           4/5
+  Verifying        : samba-4.21.3-2.el10_3.x86_64                           5/5
+
+Upgraded:
+  openssl-1:3.2.2-19.el10_3.x86_64          samba-4.21.3-5.el10_3.x86_64
+Installed:
+  kernel-6.12.0-264.30.1.el10_3.x86_64
+
+Complete!

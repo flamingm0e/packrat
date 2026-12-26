@@ -1,0 +1,323 @@
+/* Themes (design: Appearance › Themes). Aurora is the default.
+   Components read only these tokens; a theme is one block below.
+   Chart series --c1/--c2 are validated per theme (CVD separation,
+   contrast against the theme's surfaces). */
+:root, [data-theme='aurora'] {
+	--bg: #07080D; --sf: rgba(255,255,255,.055); --bd: rgba(255,255,255,.12); --sb: rgba(255,255,255,.07);
+	--tx: #F3F4F8; --t2: #D3D6E0; --mu: #A4A9B8;
+	--ok: #5BC883; --os: rgba(91,200,131,.15); --wn: #F0B85A; --ws: rgba(240,184,90,.15);
+	--er: #FF8A80; --es: rgba(255,138,128,.15); --pa: rgba(255,255,255,.28); --hole: #15161D;
+	--glow-o: .32; --blur: blur(18px) saturate(140%); --popover: #15161D;
+	--login-base: radial-gradient(ellipse at 50% 40%, #11131C 0%, #07080D 70%);
+	--login-card: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.03)); --login-border: rgba(255,255,255,.26);
+	--login-shadow: 0 30px 80px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.18);
+	--login-field: rgba(255,255,255,.07); --login-field-b: rgba(255,255,255,.18);
+	--login-text: #FFFFFF; --login-text-2: rgba(255,255,255,.84);
+	--login-code: rgba(0,0,0,.45); --login-note: rgba(255,255,255,.04); --login-glow-o: .5; --login-btn-shadow: 0 10px 30px rgba(0,0,0,.45);
+	/* The same in every theme unless a theme sets its own (the approved
+	   designs use these values throughout): text on the login page's
+	   command box and its error colors, text on a filled error button,
+	   and what dims the page behind dialogs and the phone menu. */
+	--login-code-text: #E7EAEE; --login-bad: #FF8A80; --login-err-bg: #FDE8E6; --login-err-text: #8A1C12;
+	--on-er: #FFFFFF; --scrim: rgba(0,0,0,.45); --drawer-scrim: rgba(10,12,16,.5); --drawer-shadow: 8px 0 30px rgba(0,0,0,.25);
+	--dialog-shadow: 0 20px 50px rgba(0,0,0,.25); --popover-shadow: 0 12px 40px rgba(0,0,0,.35); --knob-shadow: 0 1px 2px rgba(0,0,0,.25);
+	--swatch-ring: rgba(127,127,127,.45);
+	color-scheme: dark;
+	--ac: #A78BFA; --on: #14092E; --as: rgba(167,139,250,.16); --at: #DCD0FF; --c1: #9B87F5; --c2: #E8702A;
+	--glow-1: #14B8A6; --glow-2: #7C3AED; --glow-3: #DB2777;
+	--login-btn: linear-gradient(90deg, #6D4AFF, #9B3CF0); --login-btn-text: #FFFFFF; --login-word: #C9B8FF;
+}
+[data-theme='ocean'] {
+	--bg: #07080D; --sf: rgba(255,255,255,.055); --bd: rgba(255,255,255,.12); --sb: rgba(255,255,255,.07);
+	--tx: #F3F4F8; --t2: #D3D6E0; --mu: #A4A9B8;
+	--ok: #5BC883; --os: rgba(91,200,131,.15); --wn: #F0B85A; --ws: rgba(240,184,90,.15);
+	--er: #FF8A80; --es: rgba(255,138,128,.15); --pa: rgba(255,255,255,.28); --hole: #15161D;
+	--glow-o: .32; --blur: blur(18px) saturate(140%); --popover: #15161D;
+	--login-base: radial-gradient(ellipse at 50% 40%, #11131C 0%, #07080D 70%);
+	--login-card: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.03)); --login-border: rgba(255,255,255,.26);
+	--login-shadow: 0 30px 80px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.18);
+	--login-field: rgba(255,255,255,.07); --login-field-b: rgba(255,255,255,.18);
+	--login-text: #FFFFFF; --login-text-2: rgba(255,255,255,.84);
+	--login-code: rgba(0,0,0,.45); --login-note: rgba(255,255,255,.04); --login-glow-o: .5; --login-btn-shadow: 0 10px 30px rgba(0,0,0,.45);
+	color-scheme: dark;
+	--ac: #5BC8E3; --on: #04161D; --as: rgba(91,200,227,.15); --at: #C2F0FA; --c1: #2F95D8; --c2: #E8702A;
+	--glow-1: #06B6D4; --glow-2: #2563EB; --glow-3: #0EA5E9;
+	--login-btn: linear-gradient(90deg, #22D3EE, #60A5FA); --login-btn-text: #06121A; --login-word: #A5F3FC;
+}
+[data-theme='ember'] {
+	--bg: #07080D; --sf: rgba(255,255,255,.055); --bd: rgba(255,255,255,.12); --sb: rgba(255,255,255,.07);
+	--tx: #F3F4F8; --t2: #D3D6E0; --mu: #A4A9B8;
+	--ok: #5BC883; --os: rgba(91,200,131,.15); --wn: #F0B85A; --ws: rgba(240,184,90,.15);
+	--er: #FF8A80; --es: rgba(255,138,128,.15); --pa: rgba(255,255,255,.28); --hole: #15161D;
+	--glow-o: .32; --blur: blur(18px) saturate(140%); --popover: #15161D;
+	--login-base: radial-gradient(ellipse at 50% 40%, #11131C 0%, #07080D 70%);
+	--login-card: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.03)); --login-border: rgba(255,255,255,.26);
+	--login-shadow: 0 30px 80px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.18);
+	--login-field: rgba(255,255,255,.07); --login-field-b: rgba(255,255,255,.18);
+	--login-text: #FFFFFF; --login-text-2: rgba(255,255,255,.84);
+	--login-code: rgba(0,0,0,.45); --login-note: rgba(255,255,255,.04); --login-glow-o: .5; --login-btn-shadow: 0 10px 30px rgba(0,0,0,.45);
+	color-scheme: dark;
+	--ac: #FDBA74; --on: #1A0A05; --as: rgba(253,186,116,.15); --at: #FFE2C4; --c1: #E0782C; --c2: #C95A9A;
+	--glow-1: #F97316; --glow-2: #E11D48; --glow-3: #A21CAF;
+	--login-btn: linear-gradient(90deg, #FB923C, #F472B6); --login-btn-text: #1A0A05; --login-word: #FED7AA;
+}
+[data-theme='forest'] {
+	--bg: #07080D; --sf: rgba(255,255,255,.055); --bd: rgba(255,255,255,.12); --sb: rgba(255,255,255,.07);
+	--tx: #F3F4F8; --t2: #D3D6E0; --mu: #A4A9B8;
+	--ok: #5BC883; --os: rgba(91,200,131,.15); --wn: #F0B85A; --ws: rgba(240,184,90,.15);
+	--er: #FF8A80; --es: rgba(255,138,128,.15); --pa: rgba(255,255,255,.28); --hole: #15161D;
+	--glow-o: .32; --blur: blur(18px) saturate(140%); --popover: #15161D;
+	--login-base: radial-gradient(ellipse at 50% 40%, #11131C 0%, #07080D 70%);
+	--login-card: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.03)); --login-border: rgba(255,255,255,.26);
+	--login-shadow: 0 30px 80px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.18);
+	--login-field: rgba(255,255,255,.07); --login-field-b: rgba(255,255,255,.18);
+	--login-text: #FFFFFF; --login-text-2: rgba(255,255,255,.84);
+	--login-code: rgba(0,0,0,.45); --login-note: rgba(255,255,255,.04); --login-glow-o: .5; --login-btn-shadow: 0 10px 30px rgba(0,0,0,.45);
+	color-scheme: dark;
+	--ac: #6EE7B7; --on: #04140E; --as: rgba(110,231,183,.14); --at: #C9F7E3; --c1: #2FB57A; --c2: #E8702A;
+	--glow-1: #10B981; --glow-2: #0D9488; --glow-3: #65A30D;
+	--login-btn: linear-gradient(90deg, #34D399, #2DD4BF); --login-btn-text: #04140E; --login-word: #A7F3D0;
+}
+[data-theme='midnight'] {
+	--bg: #07080D; --sf: rgba(255,255,255,.055); --bd: rgba(255,255,255,.12); --sb: rgba(255,255,255,.07);
+	--tx: #F3F4F8; --t2: #D3D6E0; --mu: #A4A9B8;
+	--ok: #5BC883; --os: rgba(91,200,131,.15); --wn: #F0B85A; --ws: rgba(240,184,90,.15);
+	--er: #FF8A80; --es: rgba(255,138,128,.15); --pa: rgba(255,255,255,.28); --hole: #15161D;
+	--glow-o: .32; --blur: blur(18px) saturate(140%); --popover: #15161D;
+	--login-base: radial-gradient(ellipse at 50% 40%, #11131C 0%, #07080D 70%);
+	--login-card: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.03)); --login-border: rgba(255,255,255,.26);
+	--login-shadow: 0 30px 80px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.18);
+	--login-field: rgba(255,255,255,.07); --login-field-b: rgba(255,255,255,.18);
+	--login-text: #FFFFFF; --login-text-2: rgba(255,255,255,.84);
+	--login-code: rgba(0,0,0,.45); --login-note: rgba(255,255,255,.04); --login-glow-o: .5; --login-btn-shadow: 0 10px 30px rgba(0,0,0,.45);
+	color-scheme: dark;
+	--ac: #8DB0FF; --on: #0B1020; --as: rgba(141,176,255,.15); --at: #D3E0FF; --c1: #6693F8; --c2: #E8702A;
+	--glow-1: #2457D6; --glow-2: #4338CA; --glow-3: #0F766E;
+	--login-btn: linear-gradient(90deg, #2457D6, #4F7BF0); --login-btn-text: #FFFFFF; --login-word: #BFD0FF;
+}
+[data-theme='light'] {
+	--bg: #F5F6F8; --sf: #FFFFFF; --bd: #E2E5EA; --sb: #EEF0F3;
+	--tx: #14171C; --t2: #3A424E; --mu: #5E6775;
+	--ac: #2563EB; --on: #FFFFFF; --as: #E6EDFC; --at: #163A99;
+	--ok: #1F7A3E; --os: #E3F3E8; --wn: #8A5A00; --ws: #FFF3DC;
+	--er: #B42318; --es: #FDE8E6; --pa: #A3ABB6; --hole: #FFFFFF;
+	--c1: #2563EB; --c2: #E8702A;
+	--glow-o: 0; --blur: none; --popover: #FFFFFF;
+	--login-base: #F5F6F8; --login-card: #FFFFFF; --login-border: #E2E5EA; --login-shadow: 0 20px 50px rgba(20,23,28,.10);
+	--login-field: #FFFFFF; --login-field-b: #CDD2D9; --login-text: #14171C; --login-text-2: #3A424E;
+	--login-code: #14171C; --login-note: #FFFFFF; --login-glow-o: 0; --login-btn-shadow: none;
+	--login-btn: #2563EB; --login-btn-text: #FFFFFF; --login-word: #1E293B;
+	color-scheme: light;
+}
+[data-theme='dark'] {
+	--bg: #0F1216; --sf: #171B21; --bd: #262C35; --sb: #1F242C;
+	--tx: #E7EAEE; --t2: #C3CAD3; --mu: #98A2B0;
+	--ac: #60A5FA; --on: #0B1020; --as: #1A2540; --at: #B3C8FF;
+	--ok: #5BC883; --os: #15261B; --wn: #F0B85A; --ws: #2A2213;
+	--er: #FF8A80; --es: #2D1715; --pa: #4A5361; --hole: #171B21;
+	--c1: #3B82F6; --c2: #E8702A;
+	--glow-o: 0; --blur: none; --popover: #1F242C;
+	--login-base: #0F1216; --login-card: #171B21; --login-border: #262C35; --login-shadow: 0 20px 50px rgba(0,0,0,.45);
+	--login-field: #1F242C; --login-field-b: #333A45; --login-text: #E7EAEE; --login-text-2: #C3CAD3;
+	--login-code: #0B0E12; --login-note: #171B21; --login-glow-o: 0; --login-btn-shadow: none;
+	--login-btn: #60A5FA; --login-btn-text: #0B1020; --login-word: #E7EAEE;
+	color-scheme: dark;
+}
+
+/* Phase 10 (owner, 2026-12-11; design SystemAppearance.dc.html): Dusk
+   (glow), Sand (light, warm) and High contrast (text 7:1 or more). */
+[data-theme='dusk'] {
+	--bg: #07080D; --sf: rgba(255,255,255,.055); --bd: rgba(255,255,255,.12); --sb: rgba(255,255,255,.07);
+	--tx: #F3F4F8; --t2: #D3D6E0; --mu: #A4A9B8;
+	--ok: #5BC883; --os: rgba(91,200,131,.15); --wn: #F0B85A; --ws: rgba(240,184,90,.15);
+	--er: #FF8A80; --es: rgba(255,138,128,.15); --pa: rgba(255,255,255,.28); --hole: #15161D;
+	--glow-o: .32; --blur: blur(18px) saturate(140%); --popover: #15161D;
+	--login-base: radial-gradient(ellipse at 50% 40%, #11131C 0%, #07080D 70%);
+	--login-card: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.03)); --login-border: rgba(255,255,255,.26);
+	--login-shadow: 0 30px 80px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.18);
+	--login-field: rgba(255,255,255,.07); --login-field-b: rgba(255,255,255,.18);
+	--login-text: #FFFFFF; --login-text-2: rgba(255,255,255,.84);
+	--login-code: rgba(0,0,0,.45); --login-note: rgba(255,255,255,.04); --login-glow-o: .5; --login-btn-shadow: 0 10px 30px rgba(0,0,0,.45);
+	color-scheme: dark;
+	--ac: #F9A8D4; --on: #2A0A1C; --as: rgba(249,168,212,.15); --at: #FFD6EC; --c1: #B98AF6; --c2: #E8702A;
+	--glow-1: #EC4899; --glow-2: #8B5CF6; --glow-3: #F43F5E;
+	--login-btn: linear-gradient(90deg, #F472B6, #C084FC); --login-btn-text: #1F0716; --login-word: #FBCFE8;
+}
+[data-theme='sand'] {
+	--bg: #F4EFE6; --sf: #FFFCF6; --bd: #E3D8C6; --sb: #EEE6D8;
+	--tx: #231A10; --t2: #4A3B2A; --mu: #65543F;
+	--ac: #9A4A12; --on: #FFFFFF; --as: #F6E3D2; --at: #6E3209;
+	--ok: #2F6B2F; --os: #E4EFDC; --wn: #7E5200; --ws: #FBEBCB;
+	--er: #A8261B; --es: #F8E0DA; --pa: #B5A893; --hole: #FFFCF6;
+	--c1: #2E6FB7; --c2: #C2641F;
+	--glow-o: 0; --blur: none; --popover: #FFFCF6;
+	--login-base: #F4EFE6; --login-card: #FFFCF6; --login-border: #E3D8C6; --login-shadow: 0 20px 50px rgba(35,26,16,.10);
+	--login-field: #FFFCF6; --login-field-b: #D3C5AE; --login-text: #231A10; --login-text-2: #4A3B2A;
+	--login-code: #231A10; --login-note: #FFFCF6; --login-glow-o: 0; --login-btn-shadow: none;
+	--login-btn: #9A4A12; --login-btn-text: #FFFFFF; --login-word: #3A2A18;
+	color-scheme: light;
+}
+[data-theme='contrast'] {
+	--bg: #000000; --sf: #000000; --bd: #FFFFFF; --sb: #1A1A1A;
+	--tx: #FFFFFF; --t2: #FFFFFF; --mu: #D9D9D9;
+	--ac: #FFD60A; --on: #000000; --as: #332B00; --at: #FFE766;
+	--ok: #4ADE80; --os: #0B2A14; --wn: #FFB020; --ws: #332300;
+	--er: #FF8A8A; --es: #3A0E0E; --pa: #FFFFFF; --hole: #000000;
+	--c1: #4DA3FF; --c2: #FF9F1C;
+	--glow-o: 0; --blur: none; --popover: #000000;
+	--login-base: #000000; --login-card: #000000; --login-border: #FFFFFF; --login-shadow: none;
+	--login-field: #000000; --login-field-b: #FFFFFF; --login-text: #FFFFFF; --login-text-2: #FFFFFF;
+	--login-code: #000000; --login-note: #000000; --login-glow-o: 0; --login-btn-shadow: none;
+	--login-btn: #FFD60A; --login-btn-text: #000000; --login-word: #FFFFFF;
+	--scrim: rgba(0,0,0,.8); --swatch-ring: #FFFFFF;
+	color-scheme: dark;
+}
+
+/* The Packrat mark (brand pack v4; web/src/lib/Mark.svelte): the pack's
+   dark colors in every theme but Light, which takes its light colors. */
+/* Linked systems (owner, 2026-12-14): one color per system, on its windows,
+   chips and lists. --sys1 is this NAS's own (the accent). */
+:root { --sys1: var(--ac); --sys2: #2DD4BF; --sys3: #FB923C; --sys4: #60A5FA; --sys5: #F472B6; --sys6: #FACC15; }
+/* Glass windows on the desktop (owner, 2026-12-15): the glow themes'
+   windows and dock are see-through like their cards, over the wallpaper.
+   The plain themes set none of these, so their windows stay solid. */
+:root:not([data-theme]), [data-theme='aurora'], [data-theme='ocean'], [data-theme='ember'], [data-theme='forest'], [data-theme='midnight'], [data-theme='dusk'] {
+	--glass: rgba(12,13,20,.72); --glass-bar: rgba(255,255,255,.07); --glass-fill: transparent;
+}
+/* A screen shown in a desktop window paints no background of its own:
+   the window's surface shows instead. */
+html[data-framed], html[data-framed] body { background: transparent; }
+/* A desktop window lists Storage's screens in its side list: the page's own row of them goes. */
+html[data-framed] nav.tabs { display: none; }
+[data-theme='light'], [data-theme='sand'] { --sys2: #0F766E; --sys3: #C2410C; --sys4: #1D4ED8; --sys5: #BE185D; --sys6: #A16207; }
+:root { --mark-ink: #F8FAFC; --mark-blue: #3B82F6; --mark-amber: #F59E0B; --mark-paper: var(--hole); }
+[data-theme='light'], [data-theme='sand'] { --mark-ink: #1E293B; --mark-blue: #2563EB; }
+
+/* Font pairs for everyone (System › Appearance; owner, 2026-12-11). */
+:root { --font-sans: Inter; --font-mono: 'JetBrains Mono'; }
+[data-fonts='plex'] { --font-sans: 'IBM Plex Sans'; --font-mono: 'IBM Plex Mono'; }
+[data-fonts='atkinson'] { --font-sans: 'Atkinson Hyperlegible'; --font-mono: 'JetBrains Mono'; }
+[data-fonts='source'] { --font-sans: 'Source Sans 3'; --font-mono: 'Source Code Pro'; }
+
+/* Code panels ("What Packrat will run") stay dark in every theme. */
+:root { --code: #0B0E12; --code-tx: #C9D1DB; }
+
+/* The glow layer behind glow themes (hidden in Light and Dark). */
+.glows { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; opacity: var(--glow-o); }
+.glows i { position: absolute; border-radius: 50%; filter: blur(120px); }
+.glows i:nth-child(1) { width: 620px; height: 620px; left: 120px; top: -200px; background: var(--glow-1); }
+.glows i:nth-child(2) { width: 560px; height: 560px; right: -160px; top: 30%; background: var(--glow-2); }
+.glows i:nth-child(3) { width: 680px; height: 680px; left: 35%; bottom: -360px; background: var(--glow-3); }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--tx); }
+body { font: 14px/1.45 var(--font-sans), system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+.mono, code { font-family: var(--font-mono), ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
+a { color: var(--ac); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
+h2 { margin: 0; font-size: 16px; font-weight: 600; }
+h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.muted { color: var(--mu); }
+.small { font-size: 12px; }
+
+/* Layout */
+.page { display: flex; flex-direction: column; gap: 20px; padding: 28px 32px 48px; min-width: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.card { background: var(--sf); border: 1px solid var(--bd); border-radius: 12px; padding: 18px 20px; -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+.spacer { margin-left: auto; }
+/* A details panel's head (Network, Backups, Jobs: list and details): the
+   kind small, the name, its status on the right */
+.dhead { display: flex; align-items: flex-start; gap: 12px; }
+.dhead > div { min-width: 0; flex: 1; }
+.dhead .kind { font-size: 12px; color: var(--mu); }
+.dhead h2 { margin: 2px 0 0; font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+
+/* Tiles */
+.tile .k { font-size: 12px; font-weight: 500; color: var(--mu); }
+.tile .v { font-size: 22px; font-weight: 700; margin: 6px 0 4px; letter-spacing: -0.01em; }
+.tile .s { font-size: 12px; color: var(--mu); }
+
+/* Pills and tags */
+.pill { display: inline-block; font-size: 12px; font-weight: 500; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+.pill.ok { color: var(--ok); background: var(--os); }
+.pill.warn { color: var(--wn); background: var(--ws); }
+.pill.err { color: var(--er); background: var(--es); }
+.pill.info { color: var(--at); background: var(--as); }
+.pill.idle { color: var(--mu); background: var(--sb); }
+.tag { display: inline-block; font-size: 11px; padding: 3px 7px; border-radius: 4px; background: var(--sb); color: var(--t2); }
+
+/* Banners */
+.banner { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border-radius: 10px; }
+.banner.warn { background: var(--ws); color: var(--wn); }
+.banner.err { background: var(--es); color: var(--er); }
+.banner.info { background: var(--as); color: var(--at); }
+
+/* Bars */
+.bar { height: 8px; border-radius: 4px; background: var(--sb); overflow: hidden; }
+.bar > i { display: block; height: 100%; border-radius: inherit; background: var(--ac); }
+.bar.thin { height: 6px; }
+.bar > i.warn { background: var(--wn); }
+
+/* Disk squares (link to the disk page) */
+.disks { display: flex; gap: 6px; flex-wrap: wrap; }
+.sq { display: block; width: 22px; height: 30px; border-radius: 4px; background: var(--ac); }
+.sq.parity { background: var(--pa); }
+.sq.watch { box-shadow: 0 0 0 2px var(--sf), 0 0 0 4px var(--wn); }
+.sq.failing { box-shadow: 0 0 0 2px var(--sf), 0 0 0 4px var(--er); }
+.sq.standby { opacity: 0.55; }
+
+/* Tables */
+.tablewrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; color: var(--mu); font-size: 12px; font-weight: 500; padding: 8px; }
+td { padding: 9px 8px; border-top: 1px solid var(--bd); }
+th:first-child, td:first-child { padding-left: 0; }
+td.num, th.num { text-align: right; }
+
+/* Facts */
+dl.facts { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12px; }
+dl.facts dt { color: var(--mu); }
+dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Buttons and segmented controls */
+.btn { min-height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--bd); background: var(--sf); color: var(--tx); font: inherit; cursor: pointer; }
+.btn:hover { border-color: var(--pa); }
+.seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--sb); }
+.seg button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer; background: transparent; color: var(--mu); }
+.seg button[aria-selected='true'],
+.seg button[aria-pressed='true'] { background: var(--sf); color: var(--tx); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { min-height: 32px; padding: 0 12px; border-radius: 999px; font: inherit; font-size: 12px; cursor: pointer; background: var(--sf); color: var(--t2); border: 1px solid var(--bd); }
+.chips button[aria-pressed='true'] { background: var(--tx); color: var(--bg); border-color: var(--tx); }
+
+/* Phone layout (approved phone design). */
+/* !important: these must beat component display rules (e.g. .rows). */
+.only-phone { display: none !important; }
+@media (max-width: 760px) {
+	.only-phone { display: block !important; }
+	.rows.only-phone { display: flex !important; }
+	.only-desk { display: none !important; }
+	.page { padding: 14px 16px 32px; gap: 14px; }
+	h1 { font-size: 26px; }
+	.grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px; }
+	.grid.one { grid-template-columns: minmax(0, 1fr) !important; }
+	.card { padding: 14px; }
+	.tile .v { font-size: 19px; }
+	.chips { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px; padding: 0 16px 2px; }
+	.chips button { flex: none; min-height: 36px; font-size: 13px; }
+	.seg button { min-height: 36px; }
+}
+
+/* Stacked list rows used instead of wide tables on phones. */
+.rows { display: flex; flex-direction: column; gap: 8px; }
+.rowcard { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 12px 14px; border-radius: 12px; background: var(--sf); border: 1px solid var(--bd); color: var(--tx); text-decoration: none; -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+.rowcard:hover { text-decoration: none; border-color: var(--pa); }
+.rowcard .main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.rowcard .sub { color: var(--mu); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Page tabs as links (Storage: Pools & disks | Remotes) */
+.tabs { align-self: flex-start; margin-top: 16px; }
+.seg .segl { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border-radius: 6px; font-size: 13px; color: var(--mu); text-decoration: none; }
+.seg .segl[aria-current='page'] { background: var(--sf); color: var(--tx); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }

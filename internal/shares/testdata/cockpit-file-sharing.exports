@@ -1,0 +1,2 @@
+/NASPool/photos *(rw,sync,no_subtree_check,insecure,root_squash)
+/mnt/media/tv 192.0.2.0/24(rw,sync,no_subtree_check,insecure,no_root_squash)

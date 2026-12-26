@@ -1,0 +1,25 @@
+{
+  "_comment": "SYNTHETIC fixture in smartctl 7.4 JSON format, modelled on a WD 10 TB disk. Replace with real output from the reference NAS.",
+  "json_format_version": [1, 0],
+  "smartctl": {"version": [7, 4], "exit_status": 0},
+  "device": {"name": "/dev/sdf", "type": "sat", "protocol": "ATA"},
+  "model_name": "WDC WD101EMAZ-11G7DA0",
+  "serial_number": "SYNTH0001",
+  "smart_support": {"available": true, "enabled": true},
+  "smart_status": {"passed": true},
+  "temperature": {"current": 41},
+  "power_on_time": {"hours": 31482},
+  "power_cycle_count": 87,
+  "ata_smart_attributes": {"table": [
+    {"id": 1, "name": "Raw_Read_Error_Rate", "value": 100, "worst": 100, "thresh": 16, "when_failed": "", "raw": {"value": 0, "string": "0"}},
+    {"id": 5, "name": "Reallocated_Sector_Ct", "value": 100, "worst": 100, "thresh": 5, "when_failed": "", "raw": {"value": 0, "string": "0"}},
+    {"id": 9, "name": "Power_On_Hours", "value": 96, "worst": 96, "thresh": 0, "when_failed": "", "raw": {"value": 31482, "string": "31482"}},
+    {"id": 194, "name": "Temperature_Celsius", "value": 43, "worst": 34, "thresh": 0, "when_failed": "", "raw": {"value": 41, "string": "41 (Min/Max 22/47)"}},
+    {"id": 197, "name": "Current_Pending_Sector", "value": 100, "worst": 100, "thresh": 0, "when_failed": "", "raw": {"value": 8, "string": "8"}},
+    {"id": 199, "name": "UDMA_CRC_Error_Count", "value": 200, "worst": 200, "thresh": 0, "when_failed": "", "raw": {"value": 2, "string": "2"}}
+  ]},
+  "ata_smart_self_test_log": {"standard": {"table": [
+    {"type": {"value": 1, "string": "Short offline"}, "status": {"value": 0, "string": "Completed without error", "passed": true}, "lifetime_hours": 31470},
+    {"type": {"value": 2, "string": "Extended offline"}, "status": {"value": 0, "string": "Completed without error", "passed": true}, "lifetime_hours": 30700}
+  ]}}
+}

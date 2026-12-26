@@ -1,0 +1,2 @@
+NASPool/photos	/NASPool/photos	yes
+NASPool/photos/2026	/NASPool/photos/2026	yes

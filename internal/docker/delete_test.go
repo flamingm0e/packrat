@@ -1,0 +1,289 @@
+package docker
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"packrat/internal/jobs"
+	"packrat/internal/sys"
+)
+
+func deleteSetup(t *testing.T) (*Manager, *sys.Fake, *fakeJobs) {
+	m, f, j := moveSetup(t)
+	f.Commands["docker system df -v --format json"] = "move/df.json"
+	f.Commands["docker network ls --no-trunc --format json"] = ""
+	f.Commands["docker volume inspect app_cache"] = "move/volume.json"
+	f.Commands["docker container inspect "+strings.Repeat("a", 64)+" "+strings.Repeat("b", 64)+" "+strings.Repeat("c", 64)] = "move/inspect-all.json"
+	return m, f, j
+}
+
+func TestDeleteStack(t *testing.T) {
+	m, f, j := deleteSetup(t)
+	ctx := context.Background()
+	q := Request{Action: "delete", Name: "app"}
+	pl, err := m.Plan(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := pl.Delete
+	// the external volume isn't its own; its folder and /mnt/media are named
+	if len(d.Volumes) != 1 || d.Volumes[0].Name != "app_cache" || d.Volumes[0].Bytes != 5e6 || d.NoFolder != "" || !slices.Equal(d.Stays, []string{"/mnt/media"}) {
+		t.Fatalf("%+v", d)
+	}
+	if c := strings.Join(pl.Commands, "\n"); strings.Contains(c, "rm ") || strings.Contains(c, "volume rm") || !strings.Contains(c, "docker compose -p app -f /opt/stacks/app/compose.yaml down\n") {
+		t.Errorf("by default only the containers go:\n%s", c)
+	}
+	all := q
+	all.Folder, all.Volumes = true, true
+	pa, err := m.Plan(ctx, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the review without the folder can't be applied with it
+	all.Revision, all.Confirm = pl.Revision, "app"
+	if _, err := m.Apply(ctx, all, ""); err != ErrStale {
+		t.Errorf("another review's revision: %v", err)
+	}
+	all.Revision, all.Confirm = pa.Revision, "ap"
+	if _, err := m.Apply(ctx, all, ""); err == nil || j.got != nil {
+		t.Errorf("deleted without its name: %v", err)
+	}
+	all.Confirm = "app"
+	if _, err := m.Apply(ctx, all, ""); err != nil {
+		t.Fatal(err)
+	}
+	var cmds []string
+	for _, s := range j.got.Steps {
+		cmds = append(cmds, strings.Join(s.Cmd, " "))
+	}
+	if !slices.Equal(cmds, []string{"", "docker compose -p app -f /opt/stacks/app/compose.yaml down", "docker volume rm app_cache", "rm -rf --one-file-system -- /opt/stacks/app", ""}) || !slices.Equal(j.got.Steps[4].Record.Drop, []string{"app"}) {
+		t.Errorf("%q", cmds)
+	}
+	// its own dataset is emptied, not removed
+	f.Written["/proc/self/mountinfo"] = "30 25 0:30 / /opt/stacks/app rw - zfs x rw\n"
+	if pa, err = m.Plan(ctx, all); err != nil || !strings.Contains(strings.Join(pa.Commands, "\n"), "find /opt/stacks/app -xdev -mindepth 1 -delete") {
+		t.Errorf("a mount point: %v %v", err, pa)
+	}
+}
+
+func TestDeleteKeepsWhatOthersUse(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		do   func(*Manager, *sys.Fake)
+		want string
+	}{
+		"another stack": {func(_ *Manager, f *sys.Fake) {
+			f.Commands["docker compose -p web -f /opt/stacks/web/compose.yaml config --format json"] = "move/app.json"
+		}, "web uses /opt/stacks/app/data"},
+		"a share": {func(m *Manager, _ *sys.Fake) {
+			m.Shared = func(context.Context, string) []string { return []string{"docs"} }
+		}, "shared (docs)"},
+		"another job": {func(m *Manager, _ *sys.Fake) {
+			m.Jobs.(*fakeJobs).dirs = map[string]*jobs.Job{"/opt/stacks/app/x": {ID: 7, Title: "Move y"}}
+		}, "job 7 is working in"},
+		"a mount inside": {func(_ *Manager, f *sys.Fake) { f.Written["/proc/self/mountinfo"] = "1 2 3 / /opt/stacks/app/nfs rw\n" }, "mounted at /opt/stacks/app/nfs"},
+	} {
+		m, f, _ := deleteSetup(t)
+		c.do(m, f)
+		pl, err := m.Plan(ctx, Request{Action: "delete", Name: "app"})
+		if err != nil || !strings.Contains(pl.Delete.NoFolder, c.want) {
+			t.Errorf("%s: %v %+v", name, err, pl)
+		}
+		if _, err := m.Plan(ctx, Request{Action: "delete", Name: "app", Folder: true}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s, with the folder: %v", name, err)
+		}
+	}
+	// a container of another stack on its volume
+	m, f, _ := deleteSetup(t)
+	f.Commands["docker container inspect "+strings.Repeat("a", 64)+" "+strings.Repeat("b", 64)+" "+strings.Repeat("c", 64)] = "move/inspect-shared.json"
+	if _, err := m.Plan(ctx, Request{Action: "delete", Name: "app", Volumes: true}); err == nil || !strings.Contains(err.Error(), "uses the volume app_cache too") {
+		t.Errorf("a shared volume: %v", err)
+	}
+	// #395: a stack that is down, so has no container on it, names it as external
+	m, f, j := deleteSetup(t)
+	const webConfig = "docker compose -p web -f /opt/stacks/web/compose.yaml config --format json"
+	const webAll = "docker compose -p web -f /opt/stacks/web/compose.yaml --profile * config --format json"
+	volumes := Request{Action: "delete", Name: "app", Volumes: true}
+	pl, err := m.Plan(ctx, volumes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	volumes.Revision, volumes.Confirm = pl.Revision, "app"
+	f.Commands[webConfig], f.Commands[webAll] = "move/web-external.json", "move/web-external.json"
+	if _, err := m.Apply(ctx, volumes, ""); err == nil || !strings.Contains(err.Error(), "the stack web uses the volume app_cache too") || j.got != nil {
+		t.Errorf("a stack that is down: %v", err)
+	}
+	if pl, err := m.Plan(ctx, Request{Action: "delete", Name: "app"}); err != nil || len(pl.Delete.Volumes) != 1 || pl.Delete.NoVolumes == "" {
+		t.Errorf("keeping them: %v %+v", err, pl)
+	}
+	// one whose file can't be read may use it
+	f.Exit = map[string]int{webConfig: 1}
+	if _, err := m.Plan(ctx, volumes); err == nil || !strings.Contains(err.Error(), "can't tell whether it uses them") {
+		t.Errorf("an unreadable stack: %v", err)
+	}
+	f.Exit = nil
+	f.Commands[webConfig], f.Commands[webAll] = "move/web.json", "move/web.json" // it no longer names it
+	if _, err := m.Apply(ctx, volumes, ""); err != nil || j.got == nil {
+		t.Errorf("after the reference is gone: %v", err)
+	}
+	if _, err := m.Plan(ctx, Request{Action: "delete", Name: "web"}); err == nil || !strings.Contains(err.Error(), "adopt it first") {
+		t.Errorf("not managed: %v", err)
+	}
+}
+
+// #394: volumes that can't be listed are not no volumes.
+func TestDeleteWithoutVolumeList(t *testing.T) {
+	ctx := context.Background()
+	inspect := "docker container inspect " + strings.Repeat("a", 64) + " " + strings.Repeat("b", 64) + " " + strings.Repeat("c", 64)
+	for _, fails := range []string{"docker system df -v --format json", inspect} {
+		m, f, j := deleteSetup(t)
+		q := Request{Action: "delete", Name: "app", Volumes: true, Confirm: "app"}
+		pl, err := m.Plan(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q.Revision = pl.Revision
+		f.Exit = map[string]int{fails: 1}
+		if _, err := m.Plan(ctx, q); err == nil || !strings.Contains(err.Error(), "can't be listed") {
+			t.Errorf("planned without %q: %v", fails, err)
+		}
+		if _, err := m.Apply(ctx, q, ""); err == nil || j.got != nil {
+			t.Errorf("deleted without %q: %v", fails, err)
+		}
+		// keeping them still works
+		q.Volumes = false
+		if pl, err = m.Plan(ctx, q); err != nil || pl.Delete.NoVolumes == "" || strings.Contains(strings.Join(pl.Commands, " "), "volume rm") {
+			t.Fatalf("keeping them without %q: %v %+v", fails, err, pl)
+		}
+		q.Revision = pl.Revision
+		if _, err := m.Apply(ctx, q, ""); err != nil || j.got == nil {
+			t.Errorf("keeping them without %q: %v", fails, err)
+		}
+	}
+}
+
+// #391: the volumes that go are the reviewed ones: more, fewer, or another
+// one under the same name is another review, for Apply and for a job that
+// waited.
+func TestDeleteVolumesAsReviewed(t *testing.T) {
+	ctx := context.Background()
+	const config = "docker compose -p app -f /opt/stacks/app/compose.yaml config --format json"
+	const all = "docker compose -p app -f /opt/stacks/app/compose.yaml --profile * config --format json"
+	for name, change := range map[string]func(*sys.Fake){
+		"one more":               func(f *sys.Fake) { f.Commands[config], f.Commands[all] = "move/app-both.json", "move/app-both.json" },
+		"one fewer":              func(f *sys.Fake) { f.Commands[config], f.Commands[all] = "move/app-none.json", "move/app-none.json" },
+		"made again since":       func(f *sys.Fake) { f.Commands["docker volume inspect app_cache"] = "move/volume-again.json" },
+		"can't be looked at":     func(f *sys.Fake) { f.Exit = map[string]int{"docker volume inspect app_cache": 1} },
+		"its file is unreadable": func(f *sys.Fake) { f.Exit = map[string]int{config: 1} },
+	} {
+		m, f, j := deleteSetup(t)
+		f.Commands["docker volume inspect shared_ext"] = "move/volume-ext.json"
+		q := Request{Action: "delete", Name: "app", Volumes: true, Confirm: "app"}
+		pl, err := m.Plan(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q.Revision = pl.Revision
+		if _, err := m.Apply(ctx, q, ""); err != nil {
+			t.Fatal(err)
+		}
+		review := j.got.Steps[0].Review
+		j.holding(9)
+		if err := m.Recheck(ctx, 9, review); err != nil {
+			t.Errorf("%s: nothing changed yet: %v", name, err)
+		}
+		change(f)
+		if err := m.Recheck(ctx, 9, review); err == nil {
+			t.Errorf("%s: the job went on", name)
+		}
+		j.got, j.held, j.dirs = nil, nil, nil
+		if _, err := m.Apply(ctx, q, ""); err == nil || j.got != nil {
+			t.Errorf("%s: applied", name)
+		}
+	}
+	// the unnamed volumes of its containers are its own too
+	m, f, _ := deleteSetup(t)
+	f.Commands["docker system df -v --format json"] = "move/df-unnamed.json"
+	f.Commands["docker container inspect "+strings.Repeat("a", 64)+" "+strings.Repeat("b", 64)+" "+strings.Repeat("c", 64)] = "move/inspect-unnamed.json"
+	if pl, err := m.Plan(ctx, Request{Action: "delete", Name: "app"}); err != nil || len(pl.Delete.Volumes) != 2 {
+		t.Errorf("unnamed volumes: %v %+v", err, pl)
+	}
+}
+
+// What Compose labeled as the stack's is its own, whether or not its file
+// still names it, and exactly what is listed goes.
+func TestDeleteListsLabeledVolumes(t *testing.T) {
+	m, f, _ := deleteSetup(t)
+	f.Commands["docker system df -v --format json"] = "move/df-labels.json"
+	f.Commands["docker volume inspect app_old"] = "move/volume-old.json"
+	pl, err := m.Plan(context.Background(), Request{Action: "delete", Name: "app", Volumes: true})
+	if err != nil || len(pl.Delete.Volumes) != 2 || pl.Delete.Volumes[1].Name != "app_old" ||
+		!strings.Contains(strings.Join(pl.Commands, "\n"), "down\ndocker volume rm app_cache\ndocker volume rm app_old\n") {
+		t.Fatalf("%v %+v", err, pl)
+	}
+}
+
+// The Volumes tab: a stack with no container on a volume still needs it.
+func TestVolumeOfAStackThatIsDown(t *testing.T) {
+	ctx := context.Background()
+	const web = "docker compose -p web -f /opt/stacks/web/compose.yaml config --format json"
+	const webAll = "docker compose -p web -f /opt/stacks/web/compose.yaml --profile * config --format json"
+	q := ResourceRequest{Action: "volume-rm", Name: "shared_ext"}
+	rig := func() (*Manager, *sys.Fake) {
+		m, f, _ := deleteSetup(t)
+		f.Commands["docker volume inspect shared_ext"] = "move/volume-ext.json"
+		f.Commands["docker ps -a --no-trunc --format json"] = "move/ps-web-down.json"
+		f.Commands["docker container inspect "+strings.Repeat("a", 64)+" "+strings.Repeat("c", 64)] = "move/inspect-web-down.json"
+		// (app no longer names it)
+		for _, p := range []string{"", "--profile * "} {
+			f.Commands["docker compose -p app -f /opt/stacks/app/compose.yaml "+p+"config --format json"] = "move/web.json"
+		}
+		return m, f
+	}
+	m, f := rig()
+	pl, err := m.PlanResource(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Revision, q.Confirm = pl.Revision, q.Name
+	// named since the review, and only by a service whose profile is off
+	f.Commands[webAll] = "move/web-profile.json"
+	if _, err := m.ApplyResource(ctx, q); err == nil || !strings.Contains(err.Error(), "the stack web uses shared_ext") {
+		t.Errorf("a stack that is down: %v", err)
+	}
+	res, err := m.ReadResources(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range res.Volumes {
+		if v.Name == "shared_ext" && !slices.Equal(v.Used, []Use{{Stack: "web", State: noContainer}}) {
+			t.Errorf("used: %+v", v.Used)
+		}
+	}
+	if res.Space.VolumesUnused != 0 {
+		t.Errorf("unused space: %d", res.Space.VolumesUnused)
+	}
+	// a file that can't be read, either way
+	for _, cmd := range []string{web, webAll} {
+		m, f = rig()
+		f.Exit = map[string]int{cmd: 1}
+		if _, err := m.PlanResource(ctx, q); err == nil || !strings.Contains(err.Error(), "can't tell whether it uses shared_ext") {
+			t.Errorf("unreadable %q: %v", cmd, err)
+		}
+	}
+	// with containers, those tell what it uses: a note, not a refusal
+	m, f = rig()
+	f.Exit = map[string]int{"docker compose -p app -f /opt/stacks/app/compose.yaml config --format json": 1}
+	if pl, err := m.PlanResource(ctx, q); err != nil || !strings.Contains(strings.Join(pl.Notes, " "), "app's compose file can't be read") {
+		t.Errorf("unreadable, with containers: %v %+v", err, pl)
+	}
+	// stacks that can't be listed are not no stacks
+	m, f = rig()
+	f.Exit = map[string]int{"docker version --format json": 1}
+	f.Commands["docker version --format json"] = ""
+	if _, err := m.PlanResource(ctx, q); err == nil {
+		t.Error("planned without the stacks")
+	}
+}

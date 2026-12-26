@@ -1,0 +1,5 @@
+UUID=0a1b2c3d-1111-2222-3333-444455556666 / xfs defaults 0 0
+/dev/disk/by-id/wwn-0x5000dec0de000001-part1 /mnt/data/disk1 xfs defaults,nofail 0 0
+/dev/disk/by-id/wwn-0x5000dec0de000002-part1 /mnt/data/disk2 xfs defaults,nofail 0 0
+/dev/disk/by-id/wwn-0x5000dec0de000011-part1 /mnt/parity/1-parity xfs defaults,nofail 0 0
+/mnt/data/disk1:/mnt/data/disk2 /mnt/media mergerfs category.create=epmfs,fsname=media 0 0

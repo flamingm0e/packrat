@@ -1,0 +1,18 @@
+{
+ "Version": "1.106.5-t051131ddb-g8132bfeb0",
+ "BackendState": "NeedsLogin",
+ "AuthURL": "https://login.tailscale.com/a/0123456789abcdef",
+ "TailscaleIPs": null,
+ "Self": {
+  "DNSName": "",
+  "TailscaleIPs": null,
+  "Online": false,
+  "HostName": "vault-dev"
+ },
+ "Health": [
+  "You are logged out."
+ ],
+ "MagicDNSSuffix": "",
+ "CurrentTailnet": null,
+ "Peer": null
+}

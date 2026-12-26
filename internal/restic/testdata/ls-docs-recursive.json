@@ -1,0 +1,4 @@
+{"time":"2026-12-17T04:00:00Z","tree":"aa","paths":["/NASPool/photos"],"id":"a41f9c02aa11223344556677889900aabbccddeeff00112233445566778899aa","short_id":"a41f9c02","message_type":"snapshot","struct_type":"snapshot"}
+{"name":"Christmas","type":"dir","path":"/NASPool/family/2024/Christmas","size":0,"message_type":"node","struct_type":"node"}
+{"name":"IMG_1.jpg","type":"file","path":"/NASPool/family/2024/Christmas/IMG_1.jpg","size":1000000,"message_type":"node","struct_type":"node"}
+{"name":"IMG_2.jpg","type":"file","path":"/NASPool/family/2024/Christmas/IMG_2.jpg","size":2000000,"message_type":"node","struct_type":"node"}

@@ -1,0 +1,11 @@
+scan:remove:d1:photos/2019/img_20000.jpg
+msg:status:    80 equal
+summary:equal:80
+summary:added:3
+summary:removed:20000
+summary:updated:1
+summary:moved:0
+summary:copied:0
+summary:restored:0
+msg:status: There are differences!
+summary:exit:diff

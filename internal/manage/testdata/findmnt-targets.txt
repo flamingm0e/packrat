@@ -1,0 +1,4 @@
+/	/dev/vda3
+/boot	/dev/vda2
+/srv/files	NASPool/files
+/mnt/backup	/dev/sdz1

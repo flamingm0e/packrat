@@ -1,0 +1,28 @@
+[
+ {
+  "allowDNS": false,
+  "allowDefault": false,
+  "allowGlobal": false,
+  "allowManaged": true,
+  "assignedAddresses": [],
+  "bridge": false,
+  "broadcastEnabled": false,
+  "dhcp": false,
+  "dns": {
+   "domain": "",
+   "servers": []
+  },
+  "id": "6e515186fb1ff4de",
+  "mac": "de:9a:4e:aa:00:aa",
+  "mtu": 2800,
+  "multicastSubscriptions": [],
+  "name": "",
+  "netconfRevision": 0,
+  "nwid": "6e515186fb1ff4de",
+  "portDeviceName": "zt5cve44rf",
+  "portError": 0,
+  "routes": [],
+  "status": "ACCESS_DENIED",
+  "type": "PRIVATE"
+ }
+]

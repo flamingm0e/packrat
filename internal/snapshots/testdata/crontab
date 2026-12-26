@@ -1,0 +1,2 @@
+MAILTO=root
+*/15 * * * * /usr/sbin/zfs-auto-snapshot --quiet --label=frequent --keep=4 //

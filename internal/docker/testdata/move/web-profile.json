@@ -1,0 +1,1 @@
+{"services": {"web": {"image": "x", "profiles": ["extra"], "volumes": [{"type": "volume", "source": "theirs", "target": "/cache"}]}}, "volumes": {"theirs": {"name": "shared_ext", "external": true}}}

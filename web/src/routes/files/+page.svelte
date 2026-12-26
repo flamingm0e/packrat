@@ -1,0 +1,632 @@
+<script>
+	// Files (#114, the owner's design Files.dc.html): the shares the signed-in
+	// user can read, browsed and changed as that user. Earlier versions and
+	// "view as of" come from ZFS and Btrfs snapshots; deleting moves files to the
+	// share's recycle bin (14 days). Admins also open every mounted pool and
+	// every disk mounted outside a pool, as root (owner, 2026-12-20).
+	import { onMount, untrack } from 'svelte';
+	import { api, filesDownloadURL, filesUpload } from '#lib/api.js';
+	import { bytes } from '#lib/format.js';
+	import Modal from '#lib/Modal.svelte';
+	import CopyReview from '#lib/CopyReview.svelte';
+	import CopyTo from '#lib/CopyTo.svelte';
+	import RecycleBin from '#lib/RecycleBin.svelte';
+
+	let places = $state(null), error = $state('');
+	let share = $state(''), dir = $state(''), snap = $state(''), view = $state('list'), search = $state('');
+	let entries = $state([]), listErr = $state(''), loading = $state(false);
+	let snaps = $state([]), sel = $state(''), checked = $state({}), versions = $state([]);
+	// backups (Phase 13): the share's restic snapshots, for admins; a
+	// restore from one is reviewed first (review), then runs as a job
+	let backups = $state([]), review = $state(null), reviewMsg = $state(''), looked = $state(false), looking = $state(false);
+	const isBackup = $derived(snap.startsWith('restic:'));
+	const backup = $derived(backups.find((b) => b.id === snap));
+	let uploads = $state([]), dialog = $state(''), field = $state(''), busy = $state(false), actErr = $state('');
+	let moveDir = $state(''), moveList = $state([]);
+	// the share's recycle bin, in place of the folder (owner, 2026-12-19)
+	let binOpen = $state(false);
+	let fileInput = $state(), folderInput = $state();
+	// the dialog: open while `dialog` names one; Escape or the backdrop closes it
+	let dlgOpen = $state(false);
+	$effect(() => { dlgOpen = !!dialog; });
+	$effect(() => { if (!dlgOpen) dialog = ''; });
+
+	onMount(async () => {
+		try {
+			places = await api.filesPlaces();
+			const want = new URL(location.href).searchParams.get('share');
+			share = [...places.shares, ...places.remotes, ...(places.pools ?? []), ...(places.disks ?? [])].find((p) => p.id === want || p.name === want)?.id ?? places.shares[0]?.id ?? '';
+		} catch (e) { error = e.message; }
+	});
+
+	const place = $derived([...(places?.shares ?? []), ...(places?.remotes ?? []), ...(places?.pools ?? []), ...(places?.disks ?? [])].find((p) => p.id === share));
+	// share holds the place's id ("remote:NAME" for a remote, #122); names are shown
+	const shareName = $derived(place?.name ?? share);
+	const isRemote = $derived(place?.kind === 'remote');
+	// a pool or a disk (admins): the whole of it, as root
+	const isMount = $derived(place?.kind === 'pool' || place?.kind === 'disk');
+	const ENGINE = { zfs: 'ZFS', snapraid: 'SnapRAID', mergerfs: 'mergerfs', mdadm: 'mdadm', btrfs: 'Btrfs', xfs: 'XFS', ext4: 'ext4', exfat: 'exFAT', vfat: 'FAT' };
+	const eng = (e) => ENGINE[e] ?? e;
+	const mountLine = (p) => `${eng(p.engine)} · ${p.root}${p.mount_read_only ? ' · read-only' : ''}`;
+	const mountSub = (p) => (p.kind === 'disk' ? `${p.pool} · ${eng(p.engine)}` : eng(p.engine)) + (p.mount_read_only ? ' · read-only' : '');
+	// the share a folder of a pool or disk is (its tag), and the share
+	// the open folder is in (where a delete there goes)
+	const absOf = (rel) => (place ? place.root.replace(/\/$/, '') + (rel ? '/' + rel : '') : '');
+	const shareAtPath = (abs) => places?.shares.find((p) => p.root.replace(/\/$/, '') === abs);
+	const inShare = $derived(isMount ? places?.shares.filter((p) => (absOf(dir) + '/').startsWith(p.root.replace(/\/$/, '') + '/')).sort((a, b) => b.root.length - a.root.length)[0] : null);
+	// a share the person can only read offers no writing either (#271)
+	const readOnly = $derived(!!places?.read_only || !!snap || (place && place.can_write === false));
+	const join = (a, b) => (a ? a + '/' + b : b);
+
+	// Listings can overlap: only the newest request's answer is shown, and
+	// only while it is still for the place, folder and snapshot on screen,
+	// so row actions never pair a name with another folder (#148).
+	let loadSeq = 0;
+	async function load() {
+		if (!share) return;
+		const s = share, d = dir, n = snap, seq = ++loadSeq;
+		const current = () => seq === loadSeq && s === share && d === dir && n === snap;
+		loading = true;
+		try { const r = await api.filesList(s, d, n); if (current()) { entries = r.entries; listErr = ''; } }
+		catch (e) { if (current()) { entries = []; listErr = e.message; } }
+		if (seq === loadSeq) loading = false;
+	}
+	// a new place or folder starts empty rather than showing the old rows
+	// ...and nothing picked in one view carries into another (#270): a
+	// selection made on a snapshot isn't the live files
+	$effect(() => { share; dir; snap; entries = []; listErr = ''; sel = ''; checked = {}; if (untrack(() => cp?.step === 'pick' || cp?.step === 'review')) { cp = null; cpPlan = null; } review = null; load(); });
+	// a place starts with no snapshots; inside it they are the open
+	// folder's: a share can span ZFS datasets, each with its own snapshots,
+	// so they're read again for each folder, and the list on screen stays
+	// until the new one is here
+	$effect(() => { share; snaps = []; backups = []; });
+	let snapSeq = 0;
+	$effect(() => {
+		const p = place, d = dir, seq = ++snapSeq;
+		if (p && (p.snapshots || places?.admin) && p.kind !== 'remote') api.filesSnapshots(p.id, d).then((r) => { if (seq === snapSeq) { snaps = p.snapshots ? r.snapshots : []; backups = r.backups ?? []; } }).catch(() => {});
+	});
+	// the snapshot on screen when the open folder is on a dataset without it
+	const strayed = $derived(!!snap && !snap.startsWith('restic:') && !!snaps.length && !snaps.some((s) => s.id === snap));
+	// like listings: only the newest request's answer, and only while it
+	// is still for the place, folder, snapshot and file on screen (#296)
+	let verSeq = 0;
+	$effect(() => {
+		const e = entries.find((x) => x.name === sel);
+		versions = []; looked = false;
+		const seq = ++verSeq;
+		if (e && !e.dir && place?.snapshots && !snap) {
+			const s = share, d = dir, n = snap, name = e.name;
+			api.filesVersions(s, join(d, name)).then((r) => { if (seq === verSeq && share === s && dir === d && snap === n && sel === name) versions = r.versions; }).catch(() => {});
+		}
+	});
+
+	function openShare(p) { share = p.id; dir = ''; snap = ''; sel = ''; checked = {}; binOpen = false; }
+	function go(d) { dir = d; sel = ''; checked = {}; }
+	function open(e) { if (e.dir) go(join(dir, e.name)); else sel = e.name; }
+	const crumbs = $derived([{ label: shareName, to: '' }, ...dir.split('/').filter(Boolean).map((n, i, a) => ({ label: n, to: a.slice(0, i + 1).join('/') }))]);
+	const shown = $derived(search ? entries.filter((e) => e.name.toLowerCase().includes(search.toLowerCase())) : entries);
+	const picked = $derived(Object.keys(checked).filter((k) => checked[k]));
+	// Select all (owner, 2026-12-19): the header's box, the selection bar
+	// and Ctrl/Cmd+A pick every item the folder shows (the filter's)
+	const allPicked = $derived(shown.length > 0 && shown.every((e) => checked[e.name]));
+	function selectAll(on = true) { checked = on ? Object.fromEntries(shown.map((e) => [e.name, true])) : {}; }
+	function keys(ev) {
+		if (binOpen) return;
+		if (!(ev.key === 'a' || ev.key === 'A') || !(ev.ctrlKey || ev.metaKey) || ev.altKey || dialog || !shown.length) return;
+		const t = ev.target;
+		if (t?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t?.tagName)) return; // typing: the field's own select-all
+		ev.preventDefault();
+		selectAll(true);
+	}
+	// one file picked: download it as it is, not in a .zip (#126)
+	const pickedFile = $derived(picked.length === 1 ? entries.find((e) => e.name === picked[0] && !e.dir) : null);
+	const selEntry = $derived(entries.find((x) => x.name === sel));
+	const ext = (n) => (n.includes('.') ? n.split('.').pop().toUpperCase() : '');
+	const isImg = (n) => /\.(jpe?g|png|gif|webp|heic)$/i.test(n);
+	const when = (t) => { const d = new Date(t), now = new Date(); return d.toDateString() === now.toDateString() ? `Today ${d.toTimeString().slice(0, 5)}` : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); };
+	const snapLabel = (s) => `${new Date(s.taken).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${s.id}`;
+	const backupLabel = (b) => `${new Date(b.taken).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${b.plan}`;
+	// the repositories the share's backups are in, for the picker's groups
+	const backupGroups = $derived([...new Set(backups.map((b) => b.repository))].map((r) => ({ repo: r, where: backups.find((b) => b.repository === r).where, items: backups.filter((b) => b.repository === r) })));
+	const ICON = {
+		dir: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+		img: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM4 16l5-5 4 4 2-2 5 5M15.5 8.5h.01',
+		file: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5'
+	};
+	const icon = (e) => (e.dir ? ICON.dir : isImg(e.name) ? ICON.img : ICON.file);
+	const fullPath = $derived(place ? (isRemote ? place.root + dir : place.root + (dir ? '/' + dir : '')) : '');
+	const dl = (paths, zip = false) => filesDownloadURL({ place: share, path: paths, snapshot: snap, zip: zip ? '1' : '' });
+	// shell-quoted, and with the snapshot a file was picked in (#295)
+	const shq = (v) => (/^[A-Za-z0-9_\/.:@%+=,-]+$/.test(v) ? v : `'${v.replaceAll("'", `'\\''`)}'`);
+	const snapArg = $derived(snap ? ' --snapshot ' + shq(snap) : '');
+	const pkr = $derived(selEntry ? `pkr files get ${shq(share + ':' + join(dir, selEntry.name))}${snapArg}` : `pkr files ls ${shq(share + ':' + (dir || '/'))}${snapArg}`);
+
+	async function act(fn) {
+		busy = true; actErr = '';
+		try { await fn(); dialog = ''; checked = {}; await load(); } catch (e) { actErr = e.message; }
+		busy = false;
+	}
+	const mkdir = () => act(() => api.filesMkdir(share, join(dir, field.trim())));
+	const rename = () => act(async () => { await api.filesRename(share, join(dir, sel), join(dir, field.trim())); sel = field.trim(); });
+	const trash = () => act(async () => { await api.filesTrash(share, delTargets.map((n) => join(dir, n))); sel = ''; });
+	const restore = () => (isBackup ? reviewRestore() : act(async () => { await api.filesRestore(share, snap, picked.map((n) => join(dir, n)), dir); snap = ''; }));
+	// a restore from a backup: its review (size, where it comes from, room,
+	// the staging folder), then a job (Phase 13, Q29)
+	async function reviewRestore() {
+		busy = true; actErr = ''; reviewMsg = '';
+		try { review = { paths: picked.map((n) => join(dir, n)), plan: (await api.filesRestorePlan(share, snap, picked.map((n) => join(dir, n)), dir)).plan }; }
+		catch (e) { actErr = e.message; }
+		busy = false;
+	}
+	async function applyRestore() {
+		busy = true; actErr = '';
+		try { const r = await api.filesRestoreApply(share, snap, review.paths, dir, review.plan.revision); reviewMsg = `Started job ${r.job.id}: the files come back where they were when it's done.`; review = null; checked = {}; }
+		catch (e) { actErr = e.message; }
+		busy = false;
+	}
+	// Look in backups: the file in its plans' newest backups, in one go (Q27)
+	async function lookInBackups() {
+		const e = selEntry, s = share, d = dir;
+		if (!e) return;
+		looking = true;
+		try { const r = await api.filesVersions(s, join(d, e.name), true); if (share === s && dir === d && sel === e.name) { versions = [...versions, ...r.versions]; looked = true; } }
+		catch (err) { actErr = err.message; }
+		looking = false;
+	}
+	const move = () => act(async () => { const s = share, d = dir, to = moveDir; for (const n of picked) await api.filesRename(s, join(d, n), join(to, n)); });
+	const delTargets = $derived(dialog === 'delete-one' ? [sel] : picked);
+	// where a delete in a pool or disk goes: the share's bin inside a
+	// share's folder, else the bin at the top of the pool or disk
+	const mountDelNote = $derived(!isMount ? '' : place.mount_read_only ? 'Nothing can change on a disk mounted read-only.'
+		: inShare ? `This folder is in the share ${inShare.name}: deletes go to its recycle bin for 14 days, as they do from the share.`
+		: `Deletes go to a recycle bin at the top of ${place.engine === 'zfs' ? 'the dataset' : place.name} (.recycle, for admins) for 14 days.`);
+	// Copy to… (admins; Phase 16): between shares, pools and disks with a
+	// review first, or to or from a remote, as a job (CopyTo.svelte). It
+	// stays open while its job runs, whatever folder is on screen.
+	let cp = $state(null), cpPlan = $state(null);
+	const canPut = (p) => p.can_write !== false && !p.mount_read_only;
+	const copyTargets = $derived(!places ? [] : (isRemote ? places.shares : [...places.shares, ...(places.pools ?? []), ...(places.disks ?? []), ...places.remotes]).filter(canPut));
+	function openCopy() {
+		cpPlan = null;
+		cp = { step: 'pick', place: share, paths: picked.map((n) => join(dir, n)), to: (copyTargets.find((p) => p.id !== share) ?? copyTargets[0])?.id ?? '', sub: '', job: null, msg: '', error: '' };
+	}
+	// the pick step follows the selection
+	$effect(() => {
+		const p = picked.map((n) => join(dir, n));
+		if (untrack(() => cp?.step) !== 'pick') return;
+		if (p.length) untrack(() => { cp.paths = p; }); else cp = null;
+	});
+	async function reviewCopy() {
+		const c = cp;
+		busy = true; c.error = c.msg = '';
+		try { const pl = await api.filesCopyPlan(c.place, c.paths, c.to, c.sub, c.step === 'done' ? c.replace : ''); if (cp === c) { c.replace = pl.replace ?? ''; cpPlan = pl; c.step = 'review'; } }
+		catch (e) { c.error = e.message; if (c.step === 'done') c.step = 'pick'; }
+		busy = false;
+	}
+	// another answer to "If a file is already there": the review again
+	async function reviewReplace(replace) {
+		const c = cp;
+		busy = true; c.error = '';
+		try { const pl = await api.filesCopyPlan(c.place, c.paths, c.to, c.sub, replace); if (cp === c && c.step === 'review') { cpPlan = pl; c.replace = replace; } }
+		catch (e) { c.error = e.message; }
+		busy = false;
+	}
+	async function startCopy() {
+		busy = true; cp.error = '';
+		try { cp.job = await api.filesCopy(cp.place, cp.paths, cp.to, cp.sub, cpPlan.revision, cpPlan.replace); cp.step = 'copying'; cpPlan = null; }
+		catch (e) { cp.error = e.message; }
+		busy = false;
+	}
+	async function copyRemote() {
+		busy = true; cp.error = '';
+		try { const j = await api.filesCopy(cp.place, cp.paths, cp.to, cp.sub); cp.msg = `Started job ${j.id}: ${j.title}. Follow it on the Jobs page.`; }
+		catch (e) { cp.error = e.message; }
+		busy = false;
+	}
+	async function cancelCopy() {
+		busy = true;
+		try { await api.cancelJob(cp.job.id); } catch (e) { cp.error = e.message; }
+		busy = false;
+	}
+	function closeCopy() { cp = null; cpPlan = null; load(); }
+	function openCopied() {
+		const p = [...places.shares, ...(places.pools ?? []), ...(places.disks ?? [])].find((x) => x.id === cp.to), sub = cp.sub;
+		closeCopy();
+		if (p) { openShare(p); go(sub); }
+	}
+
+	async function openMove() { moveDir = dir; dialog = 'move'; actErr = ''; await loadMove(); }
+	async function loadMove() { try { moveList = (await api.filesList(share, moveDir)).entries.filter((e) => e.dir && !picked.includes(e.name)); } catch { moveList = []; } }
+
+	// Files, or a whole folder (owner, 2026-12-07): a folder's files come
+	// with their path inside it (webkitRelativePath), and its folders are
+	// made first, parents before children; one already there is used as it
+	// is. Each file goes into the folder the upload started in, even if the
+	// user browses elsewhere meanwhile (#147).
+	async function upload(files) {
+		const s = share, d = dir;
+		const rel = (f) => f.webkitRelativePath || f.name;
+		const dirs = new Set();
+		for (const f of files) {
+			const parts = rel(f).split('/').slice(0, -1);
+			parts.forEach((_, k) => dirs.add(parts.slice(0, k + 1).join('/')));
+		}
+		const made = {};
+		for (const sub of [...dirs].sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))) {
+			try { await api.filesMkdir(s, join(d, sub)); }
+			catch (e) { if (e.code !== 'exists') made[sub] = e.message; }
+		}
+		for (const f of files) {
+			const u = { name: rel(f), size: f.size, sent: 0, err: '' };
+			uploads = [...uploads, u];
+			const i = uploads.length - 1;
+			const bad = Object.keys(made).find((sub) => u.name.startsWith(sub + '/'));
+			if (bad) { uploads[i].err = `its folder ${bad} couldn't be made: ${made[bad]}`; continue; }
+			try { await filesUpload(s, join(d, u.name), f, (n) => { uploads[i].sent = n; }); uploads[i].sent = f.size; }
+			catch (e) { uploads[i].err = e.message; }
+		}
+		await load();
+	}
+	const upTotal = $derived(uploads.reduce((a, u) => a + u.size, 0));
+	const upSent = $derived(uploads.reduce((a, u) => a + u.sent, 0));
+	const upDone = $derived(uploads.length > 0 && uploads.every((u) => u.sent >= u.size || u.err));
+</script>
+
+<svelte:window onkeydown={keys} />
+
+<div class="page">
+	<header class="row head">
+		<h1>Files</h1>
+		<label class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+			<span class="sr">Search this folder</span><input type="search" bind:value={search} placeholder="Search {shareName || 'files'}" /></label>
+		<button class="btn" disabled={readOnly || !place} onclick={() => { field = ''; actErr = ''; dialog = 'mkdir'; }}>New folder</button>
+		<button class="btn" disabled={readOnly || !place} onclick={() => folderInput.click()}>Upload folder</button>
+		<button class="primary" disabled={readOnly || !place} onclick={() => fileInput.click()}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16" /></svg>Upload</button>
+		<input type="file" multiple hidden bind:this={fileInput} onchange={(e) => { upload([...e.currentTarget.files]); e.currentTarget.value = ''; }} />
+		<input type="file" webkitdirectory multiple hidden bind:this={folderInput} onchange={(e) => { upload([...e.currentTarget.files]); e.currentTarget.value = ''; }} />
+	</header>
+	{#if error}<div class="banner err" role="alert">{error}</div>{/if}
+	{#if places?.read_only}<p class="note info">Packrat is in read-only mode: you can browse and download, but not change files.</p>{/if}
+
+	{#if places}
+		<div class="cols">
+			<div class="placecol">
+			<nav aria-label="Shares" class="card places">
+				<div class="kicker">Shares</div>
+				{#each places.shares as p (p.name)}
+					<button aria-current={p.id === share ? 'page' : undefined} onclick={() => openShare(p)}>
+						<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d={ICON.dir} /></svg>
+						<span class="col"><span class="mono">{p.name}</span><span class="small muted">{p.pool ? `${p.pool} · ${p.engine === 'zfs' ? 'ZFS' : p.engine === 'snapraid' ? 'SnapRAID' : p.engine}` : p.root}</span></span>
+					</button>
+				{:else}<p class="small muted" style="padding: 6px 10px">No shares you can open.</p>{/each}
+				<p class="small muted foot">{places.admin ? 'As an admin you see every share.' : 'You see the shares your account can read. Changes are made as you, with the share\'s permissions.'}</p>
+			</nav>
+				{#if places.admin}
+				<nav aria-label="Pools and disks" class="card places">
+					<div class="row kickrow"><span class="kicker">Pools and disks</span><span class="adminpill">Admins</span></div>
+					{#each places.pools ?? [] as p (p.id)}
+						<button aria-current={p.id === share ? 'page' : undefined} onclick={() => openShare(p)}>
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3" /><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></svg>
+							<span class="col"><span class="mono">{p.name}</span><span class="small muted">{mountLine(p)}</span></span>
+						</button>
+					{:else}<p class="small muted" style="padding: 0 10px">No mounted pools.</p>{/each}
+					{#if places.disks?.length}
+						<div class="kicker sub">Mounted disks</div>
+						{#each places.disks as p (p.id)}
+							<button aria-current={p.id === share ? 'page' : undefined} onclick={() => openShare(p)}>
+								<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 14h.01M11 14h6" /></svg>
+								<span class="col"><span class="mono">{p.name}</span><span class="small muted">{mountLine(p)}</span></span>
+							</button>
+						{/each}
+					{/if}
+					<p class="small muted foot">Every mounted pool and every disk mounted outside a pool (<a href="/storage#single-h">Storage › Single disks</a>), opened as root. The system disk isn't listed.</p>
+				</nav>
+				<nav aria-label="Remotes" class="card places">
+					<div class="kicker">Remotes</div>
+					{#each places.remotes as p (p.id)}
+						<button aria-current={p.id === share ? 'page' : undefined} onclick={() => openShare(p)}>
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.6-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z" /></svg>
+							<span class="col"><span class="mono">{p.name}</span><span class="small muted">{p.engine}</span></span>
+						</button>
+					{:else}<p class="small muted" style="padding: 0 10px">None yet.</p>{/each}
+					<p class="small muted foot">rclone remotes, for admins. Add and mount them under <a href="/storage/remotes">Storage › Remotes</a>.</p>
+				</nav>
+				{/if}
+			</div>
+
+			<div class="main">
+				<div class="row bar1">
+					<nav aria-label="Path" class="crumbs">
+						{#each crumbs as c, i (c.to)}{#if i}<span class="muted" aria-hidden="true">/</span>{/if}<button class="mono" aria-current={i === crumbs.length - 1 ? 'page' : undefined} onclick={() => go(c.to)}>{c.label}</button>{/each}
+					</nav>
+					<div class="row" style="margin-left: auto; gap: 8px">
+						{#if place && !isRemote}<button class="btn bintoggle" aria-pressed={binOpen} onclick={() => { binOpen = !binOpen; snap = ''; }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg>Recycle bin</button>{/if}
+						<label class="small muted row" style="gap: 8px">View as of
+							<select bind:value={snap} disabled={!place?.snapshots && !backups.length}>
+								<option value="">{place?.snapshots || backups.length ? 'Now (live)' : isRemote ? 'Now · remotes have no snapshots' : `Now · no snapshots on ${place?.engine ?? 'this pool'}`}</option>
+								{#if strayed}<option value={snap}>{snap} · not of this folder</option>{/if}
+								{#if backups.length && snaps.length}<optgroup label="Snapshots">{#each snaps as s (s.id)}<option value={s.id}>{snapLabel(s)}</option>{/each}</optgroup>{:else}{#each snaps as s (s.id)}<option value={s.id}>{snapLabel(s)}</option>{/each}{/if}
+								{#each backupGroups as g (g.repo)}<optgroup label="Backups · {g.repo} ({g.where.split(' · ')[0]})">{#each g.items as b (b.id)}<option value={b.id}>{backupLabel(b)}</option>{/each}</optgroup>{/each}
+							</select>
+						</label>
+						<div class="seg" role="group" aria-label="Layout"><button aria-pressed={view === 'list'} onclick={() => (view = 'list')}>List</button><button aria-pressed={view === 'grid'} onclick={() => (view = 'grid')}>Grid</button></div>
+					</div>
+				</div>
+
+				{#if isMount}
+					<p class="note info rootnote"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z" /></svg><span>The whole {place.kind}, as root: share permissions don't limit you here, and changes are made as root (new files are root's). Folders that are shares are marked; open them under Shares to act as a user.</span></p>
+					{#if place.mount_read_only}<p class="note warn"><strong>{place.name}</strong> is mounted read-only: browse, download and copy off; nothing on the disk changes.{#if place.kind === 'disk'}{' '}To write to it, mount it read-write on <a href="/storage/disks/{place.pool}">its disk page</a>.{/if}</p>{/if}
+				{/if}
+				{#if snap && isBackup}
+					<div class="note info row" role="status" style="gap: 12px">
+						<span>Read-only: <strong>{shareName}</strong> as it was in the backup of {backup ? new Date(backup.taken).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : snap} (plan <span class="mono">{backup?.plan}</span>, in <span class="mono">{backup?.repository}</span>, {backup?.where.split(' · ')[0]}). Folders are read from the backup as you open them. Backups show here for admins only.</span>
+						<button class="btn" style="margin-left: auto" onclick={() => { snap = ''; review = null; }}>Back to now</button>
+					</div>
+				{:else if snap}
+					<div class="note info row" role="status" style="gap: 12px">
+						<span>Read-only: <strong>{shareName}</strong> as it was in {snap}. Pick files and press Restore to copy them back.</span>
+						<button class="btn" style="margin-left: auto" onclick={() => (snap = '')}>Back to now</button>
+					</div>
+				{/if}
+				{#if reviewMsg}<p class="note ok row" role="status" style="gap: 12px"><span>{reviewMsg}</span><a class="btn" style="margin-left: auto" href="/jobs">Jobs</a></p>{/if}
+				{#if review}
+					<section class="card det" aria-labelledby="rv-h">
+						<h3 id="rv-h">Restore {review.plan.paths.length} {review.plan.paths.length === 1 ? 'item' : 'items'} from the backup</h3>
+						<p class="small" style="margin: 0">Into <span class="mono">{review.plan.into[review.plan.paths[0]]}</span>, where {review.plan.paths.length === 1 ? 'it was' : 'they were'}. A name that's taken gets “(restored)”, so nothing is overwritten.</p>
+						{#each review.plan.warnings ?? [] as w, i (i)}<p class="note warn">{w}</p>{/each}
+						{#each review.plan.notes ?? [] as n, i (i)}<p class="note info">{n}</p>{/each}
+						<pre class="mono code">{review.plan.commands.join('\n')}</pre>
+						<div class="mono small muted">Same thing from a terminal: {review.plan.pkr}</div>
+						<div class="row" style="gap: 8px"><button class="btn" onclick={() => (review = null)}>Back</button><button class="primary" disabled={!!places.read_only || busy} onclick={applyRestore}>{busy ? 'Starting…' : 'Restore'}</button></div>
+					</section>
+				{/if}
+				{#if cp?.step === 'review' && cpPlan}
+					<CopyReview plan={cpPlan} toName={copyTargets.find((p) => p.id === cp.to)?.name ?? cp.to} {busy} error={cp.error} onback={() => { cpPlan = null; cp.error = ''; cp.step = 'pick'; }} onreplace={reviewReplace} onstart={startCopy} />
+				{/if}
+				{#if binOpen && place && !isRemote}
+					<RecycleBin {place} admin={places.admin} readOnly={!!places.read_only || place.can_write === false} snapshots={!!place.snapshots} onclose={() => (binOpen = false)} onrestored={load} />
+				{:else}
+				{#if picked.length}
+					<div class="selbar row">
+						<strong>{picked.length} {picked.length === 1 ? 'item' : 'items'} selected</strong>
+						{#if !allPicked}<button class="ghost" onclick={() => selectAll(true)}>Select all {shown.length}</button>{/if}
+						<span style="margin-left: auto"></span>
+						{#if snap && place?.can_write !== false}<button class="primary" disabled={!!places.read_only || busy} onclick={restore}>{isBackup ? 'Restore…' : 'Restore'}</button>{/if}
+						{#if pickedFile}<a class="ghost" href={dl([join(dir, pickedFile.name)])}>Download</a>{:else if isBackup && picked.length > 1}<span class="small muted">From a backup, download one item at a time</span>{:else}<a class="ghost" href={dl(picked.map((n) => join(dir, n)), true)}>Download as .zip</a>{/if}
+						{#if places.admin && !snap && !places.read_only && copyTargets.length}<button class="ghost" disabled={cp?.step === 'copying'} title={cp?.step === 'copying' ? 'A copy is running: it shows beside the list' : undefined} onclick={openCopy}>Copy to…</button>{/if}
+						{#if !readOnly}<button class="ghost" onclick={openMove}>Move to…</button><button class="ghost" onclick={() => { actErr = ''; dialog = 'delete'; }}>Delete</button>{/if}
+						<button class="ghost" aria-label="Clear selection" onclick={() => (checked = {})}>✕</button>
+					</div>
+				{/if}
+				{#if actErr && !dialog}<p class="note err">{actErr}</p>{/if}
+
+				<div class="row content">
+					<section aria-label="Folder contents" class="card listcard">
+						{#if listErr}<p class="note err" style="margin: 12px">{listErr}</p>{/if}
+						{#if view === 'list'}
+							<div class="hscroll"><div class="lrow head"><label class="cb"><span class="sr">{allPicked ? 'Clear the selection' : 'Select all'}</span><input type="checkbox" checked={allPicked} indeterminate={picked.length > 0 && !allPicked} disabled={!shown.length} onchange={(e) => selectAll(e.currentTarget.checked)} /></label><span>Name</span><span class="num">Size</span><span>Modified</span><span>Owner</span><span>Permissions</span></div>
+								{#each shown as e (e.name)}
+									<div class="lrow rowe" class:sel={e.name === sel} class:chk={checked[e.name]}>
+										<label class="cb"><span class="sr">Select {e.name}</span><input type="checkbox" bind:checked={checked[e.name]} /></label>
+										<span class="namecell">
+											<button class="name" onclick={() => open(e)} ondblclick={() => !e.dir && (location.href = dl([join(dir, e.name)]))}>
+												<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" class:dir={e.dir}><path d={icon(e)} /></svg>
+												<span class="ell">{e.name}</span>{#if ext(e.name) && !e.dir}<span class="chip mono">{ext(e.name)}</span>{/if}
+												{#if isMount && e.dir && !snap}{@const sh = shareAtPath(absOf(join(dir, e.name)))}{#if sh}<span class="tag ok" title="The share {sh.name}">share: {sh.name}</span>{:else if e.mount}<span class="tag">{place.engine === 'zfs' ? 'dataset' : 'mount'}</span>{/if}{/if}
+											</button>
+											<!-- #126: the file itself, one click -->
+											{#if !e.dir}<a class="dlbtn" href={dl([join(dir, e.name)])} title="Download {e.name}" aria-label="Download {e.name}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></svg></a>{/if}
+										</span>
+										<span class="num muted2">{e.dir ? (e.items >= 0 ? `${e.items} ${e.items === 1 ? 'item' : 'items'}` : '') : bytes(e.size)}</span>
+										<span class="muted2">{when(e.mtime)}</span>
+										<span class="mono tiny muted2">{e.owner}</span>
+										<span class="mono tiny muted">{e.mode}</span>
+									</div>
+								{/each}
+							</div>
+						{:else}
+							<div class="tiles">
+								{#each shown as e (e.name)}
+									<button class="tile" class:sel={e.name === sel} onclick={() => open(e)}>
+										<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" class:dir={e.dir}><path d={icon(e)} /></svg>
+										<span class="ell">{e.name}</span><span class="small muted">{e.dir ? `${e.items} ${e.items === 1 ? 'item' : 'items'}` : bytes(e.size)}</span>
+									</button>
+								{/each}
+							</div>
+						{/if}
+						{#if !loading && !shown.length && !listErr}<p class="empty muted">{search ? 'Nothing here matches.' : 'This folder is empty.'}</p>{/if}
+						<div class="row foot2 small muted"><span>{entries.length} {entries.length === 1 ? 'item' : 'items'}{snap ? ' · read-only snapshot' : ''}</span><span class="mono" style="margin-left: auto">{fullPath}</span></div>
+					</section>
+
+					<aside aria-label="Details" class="aside">
+						{#if cp && cp.step !== 'review'}<CopyTo bind:cp {places} {busy} engine={eng} onreview={reviewCopy} onremote={copyRemote} oncancel={cancelCopy} onclose={closeCopy} onopen={openCopied} />{/if}
+						<section class="card det">
+							<div class="row" style="gap: 12px">
+								<span class="bigicon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" class:dir={!selEntry}><path d={selEntry ? icon(selEntry) : ICON.dir} /></svg></span>
+								<div style="min-width: 0"><h2 class="wrap">{selEntry?.name ?? crumbs[crumbs.length - 1].label}</h2><div class="small muted">{selEntry ? (ext(selEntry.name) ? `${ext(selEntry.name)} file` : 'File') : isRemote ? `Folder on remote ${shareName}` : isMount && !dir ? (place.kind === 'disk' ? 'Mounted disk' : 'Pool') : `Folder in ${shareName}`}</div></div>
+							</div>
+							<dl>
+								{#if selEntry}
+									<dt>Size</dt><dd>{bytes(selEntry.size)}</dd>
+									<dt>Modified</dt><dd>{new Date(selEntry.mtime).toLocaleString()}</dd>
+									<dt>Owner</dt><dd class="mono tiny">{selEntry.owner}</dd>
+									<dt>Permissions</dt><dd class="mono tiny">{selEntry.mode}</dd>
+									<dt>Path</dt><dd class="mono tiny wrap">{fullPath}/{selEntry.name}</dd>
+								{:else}
+									<dt>Contains</dt><dd>{entries.length} {entries.length === 1 ? 'item' : 'items'}</dd>
+									{#if isRemote}<dt>Type</dt><dd>{place?.engine}</dd>{:else if isMount}<dt>{place.kind === 'disk' ? 'Disk' : 'Pool'}</dt><dd>{place.kind === 'disk' ? mountSub(place) : `${place.name} · ${mountSub(place)}`}</dd><dt>Shared as</dt><dd>{inShare ? inShare.name : 'Not shared'}</dd>{:else}<dt>Pool</dt><dd>{place?.pool ?? '–'}</dd>{/if}
+									<dt>Path</dt><dd class="mono tiny wrap">{fullPath}</dd>
+								{/if}
+							</dl>
+							{#if selEntry}
+								<div class="row" style="gap: 8px">
+									<a class="btn grow" href={dl([join(dir, selEntry.name)])}>Download</a>
+									<button class="btn grow" disabled={readOnly} onclick={() => { field = sel; actErr = ''; dialog = 'rename'; }}>Rename</button>
+									<button class="btn grow danger" disabled={readOnly} onclick={() => { actErr = ''; dialog = 'delete-one'; }}>Delete</button>
+								</div>
+							{/if}
+							<p class="small muted" style="margin: 0">{selEntry ? (isRemote ? 'Deleting on a remote is permanent, unless the provider keeps old versions itself.' : isMount ? mountDelNote : place?.snapshots ? "Deleted files go to the share's recycle bin for 14 days, and stay in older snapshots." : "Deleted files go to the share's recycle bin for 14 days. This pool has no snapshots.") : 'Select a file to see its details and earlier versions.'}</p>
+						</section>
+						{#if versions.length || (backups.length && selEntry && !selEntry.dir && !snap)}
+							<section class="card det">
+								<h3>Earlier versions</h3>
+								{#each versions as v (v.snapshot)}
+									<div class="row ver"><div style="min-width: 0"><div>{new Date(v.taken).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div><div class="mono tiny muted ell">{v.snapshot.startsWith('restic:') ? 'backup · ' + v.snapshot.split(':')[1] + ' · ' + v.snapshot.split(':')[2] : v.snapshot}</div></div>
+										<span class="pill {v.state === 'changed' ? 'info' : 'idle'}">{v.state === 'same' ? 'Same as now' : v.state === 'changed' ? 'Different' : 'Not there yet'}</span></div>
+								{/each}
+								{#if backups.length && !looked}
+									<button class="ghost" disabled={looking} onclick={lookInBackups}>{looking ? 'Looking…' : 'Look in backups'}</button>
+									<p class="small muted" style="margin: 0">Searches the share's 12 newest backups of each plan for this file, in one go (a few seconds from the cloud).</p>
+								{:else if looked}
+									<p class="small muted" style="margin: 0">{versions.some((v) => v.snapshot.startsWith('restic:')) ? 'Backups found. Pick one in View as of, then Restore…: a restore from a backup never overwrites.' : 'Not in the newest backups.'}</p>
+								{/if}
+								{#if versions.some((v) => !v.snapshot.startsWith('restic:'))}<p class="small muted" style="margin: 0">From this folder's snapshots: pick one in View as of, then Restore. Restore writes a copy next to the file (“name (restored)”).</p>{/if}
+							</section>
+						{/if}
+						{#if uploads.length}
+							<section class="card det">
+								<div class="row"><strong>{upDone ? 'Uploaded' : 'Uploading'} {uploads.length} {uploads.length === 1 ? 'file' : 'files'}</strong><span class="muted" style="margin-left: auto">{Math.round((upSent / Math.max(upTotal, 1)) * 100)}%</span></div>
+								<div class="bar thin"><i style="width: {(upSent / Math.max(upTotal, 1)) * 100}%"></i></div>
+								{#each uploads.filter((u) => u.err) as u, i (i)}<p class="note err">{u.name}: {u.err}</p>{/each}
+								<div class="small muted">{bytes(upSent)} of {bytes(upTotal)} to {shareName}{upDone ? '' : ''}</div>
+								{#if upDone}<button class="linkish small" onclick={() => (uploads = [])}>Clear</button>{/if}
+							</section>
+						{/if}
+						<div class="mono pkr">$ {pkr}</div>
+					</aside>
+				</div>
+				{/if}
+			</div>
+		</div>
+	{/if}
+</div>
+
+<Modal bind:open={dlgOpen} labelledby="fd-h">
+	<div class="card dlg">
+		{#if dialog === 'mkdir' || dialog === 'rename'}
+			<h2 id="fd-h">{dialog === 'mkdir' ? `New folder in ${crumbs[crumbs.length - 1].label}` : `Rename ${sel}`}</h2>
+			<input class="mono" bind:value={field} aria-label="Name" spellcheck="false" />
+			{#if actErr}<p class="note err">{actErr}</p>{/if}
+			<div class="row" style="gap: 8px"><button class="btn grow" onclick={() => (dialog = '')}>Cancel</button><button class="primary grow" disabled={busy || !field.trim() || field.includes('/')} onclick={dialog === 'mkdir' ? mkdir : rename}>{dialog === 'mkdir' ? 'Create' : 'Rename'}</button></div>
+		{:else if dialog === 'delete' || dialog === 'delete-one'}
+			<h2 id="fd-h">Delete {delTargets.length === 1 ? delTargets[0] : `${delTargets.length} items`}?</h2>
+			<ul class="small">{#each delTargets.slice(0, 8) as n (n)}<li class="mono">{join(dir, n)}</li>{/each}{#if delTargets.length > 8}<li>… and {delTargets.length - 8} more</li>{/if}</ul>
+			<p class="small muted" style="margin: 0">{isRemote ? `Deleting on ${shareName} is permanent: remotes have no recycle bin, unless the provider keeps old versions itself.` : isMount ? mountDelNote : `They go to ${shareName}'s recycle bin and are kept for 14 days.${place?.snapshots ? ' Older snapshots keep them too.' : ''}`}</p>
+			{#if actErr}<p class="note err">{actErr}</p>{/if}
+			<div class="row" style="gap: 8px"><button class="btn grow" onclick={() => (dialog = '')}>Keep them</button><button class="primary grow danger-fill" disabled={busy} onclick={trash}>Delete</button></div>
+		{:else if dialog === 'move'}
+			<h2 id="fd-h">Move {picked.length} {picked.length === 1 ? 'item' : 'items'} to…</h2>
+			<div class="crumbs small"><button class="mono" onclick={() => { moveDir = ''; loadMove(); }}>{shareName}</button>{#each moveDir.split('/').filter(Boolean) as n, i (i)}<span class="muted">/</span><button class="mono" onclick={() => { moveDir = moveDir.split('/').slice(0, i + 1).join('/'); loadMove(); }}>{n}</button>{/each}</div>
+			<div class="movelist">{#each moveList as f (f.name)}<button class="name" onclick={() => { moveDir = join(moveDir, f.name); loadMove(); }}><span class="muted">▸</span> <span class="mono">{f.name}</span></button>{:else}<p class="small muted" style="margin: 8px">No folders here.</p>{/each}</div>
+			{#if actErr}<p class="note err">{actErr}</p>{/if}
+			<div class="row" style="gap: 8px"><button class="btn grow" onclick={() => (dialog = '')}>Cancel</button><button class="primary grow" disabled={busy || moveDir === dir} onclick={move}>Move here</button></div>
+		{/if}
+	</div>
+</Modal>
+
+<style>
+	.head { gap: 12px; flex-wrap: wrap; }
+	h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
+	.search { margin-left: auto; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border: 1px solid var(--bd); border-radius: 8px; background: var(--sf); min-width: 240px; color: var(--mu); }
+	.search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--tx); font: inherit; }
+	.sr { position: absolute; left: -9999px; }
+	.primary { min-height: 40px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--ac); color: var(--on); font: inherit; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+	.primary:disabled, .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+	.cols { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; margin-top: 20px; }
+	.placecol { flex: 0 1 230px; min-width: 190px; display: flex; flex-direction: column; gap: 12px; }
+	.places { padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+	.kickrow { gap: 8px; padding-right: 10px; }
+	.adminpill { margin-left: auto; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--ws); color: var(--wn); }
+	.kicker.sub { padding-top: 10px; padding-bottom: 4px; font-size: 11px; }
+	.rootnote { display: flex; align-items: flex-start; gap: 10px; }
+	.rootnote svg { flex: none; margin-top: 1px; }
+	.tag { flex: 0 3 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--sb); color: var(--mu); }
+	.tag.ok { background: var(--os); color: var(--ok); }
+	.kicker { padding: 6px 10px 8px; font-size: 12px; font-weight: 600; color: var(--mu); text-transform: uppercase; letter-spacing: 0.06em; }
+	.places button { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 10px; border: 0; border-radius: 8px; font: inherit; color: var(--tx); cursor: pointer; background: transparent; text-align: left; }
+	.places button svg { flex: none; color: var(--ac); }
+	.places button[aria-current='page'] { background: var(--as); box-shadow: inset 3px 0 0 var(--ac); }
+	/* a long name or mount point wraps inside the card, at any character
+	   (a path has no spaces), not past it */
+	.col { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+	.foot { margin: 8px 10px 4px; padding-top: 10px; border-top: 1px solid var(--bd); line-height: 1.5; }
+	.main { flex: 4 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+	.bar1 { flex-wrap: wrap; gap: 12px; }
+	.bintoggle { display: inline-flex; align-items: center; gap: 6px; }
+	.bintoggle[aria-pressed='true'] { background: var(--as); border-color: var(--ac); color: var(--at); }
+	.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+	.crumbs button { min-height: 36px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; font: inherit; font-size: 15px; cursor: pointer; color: var(--ac); }
+	.crumbs button[aria-current='page'] { color: var(--tx); font-weight: 500; }
+	select { min-height: 36px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--bd); background: var(--sf); color: var(--tx); font: inherit; font-size: 13px; }
+	.selbar { flex-wrap: wrap; gap: 8px; padding: 8px 8px 8px 16px; border-radius: 12px; background: var(--tx); color: var(--bg); }
+	.ghost { min-height: 36px; padding: 0 12px; border-radius: 8px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; display: inline-flex; align-items: center; text-decoration: none; }
+	.content { flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+	.listcard { flex: 3 1 480px; min-width: 0; padding: 0; overflow: hidden; }
+	.hscroll { overflow-x: auto; }
+	.listcard { container-type: inline-size; }
+	.lrow { display: grid; grid-template-columns: 40px minmax(150px, 1fr) 76px 104px 108px 92px; align-items: center; min-height: 44px; padding-right: 10px; border-bottom: 1px solid var(--bd); min-width: 580px; font-size: 13px; }
+	.lrow.head { min-height: 40px; background: var(--sb); font-size: 12px; font-weight: 600; color: var(--mu); }
+	/* a narrow list leaves Permissions to the details pane, a phone's Owner too */
+	@container (max-width: 640px) {
+		.lrow { grid-template-columns: 40px minmax(150px, 1fr) 76px 104px 108px; min-width: 0; }
+		.lrow > :nth-child(6) { display: none; }
+	}
+	@container (max-width: 480px) {
+		.lrow { grid-template-columns: 40px minmax(0, 1fr) 72px 96px; }
+		.lrow > :nth-child(5) { display: none; }
+	}
+	.rowe.sel { background: var(--as); box-shadow: inset 3px 0 0 var(--ac); }
+	.rowe.chk { background: var(--sb); }
+	.cb { display: flex; justify-content: center; align-items: center; min-height: 44px; }
+	.cb input { width: 16px; height: 16px; accent-color: var(--ac); }
+	.name { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--tx); font: inherit; text-align: left; cursor: pointer; }
+	.name .ell { flex: 0 1 auto; min-width: 3em; }
+	.name svg, .tile svg, .bigicon svg { flex: none; color: var(--mu); }
+	svg.dir { color: var(--ac); }
+	.ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.chip { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--sb); color: var(--mu); }
+	.num { text-align: right; padding-right: 12px; }
+	.muted2 { color: var(--t2); }
+	.tiny { font-size: 12px; }
+	.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; padding: 12px; }
+	.tile { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 16px 8px 12px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--tx); font: inherit; font-size: 13px; cursor: pointer; }
+	.tile.sel { border-color: var(--ac); background: var(--as); }
+	.empty { padding: 48px 24px; text-align: center; margin: 0; }
+	.foot2 { flex-wrap: wrap; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--bd); }
+	.aside { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+	.det { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+	.det h2 { margin: 0; font-size: 16px; font-weight: 600; }
+	.det h3 { margin: 0; font-size: 14px; font-weight: 600; }
+	.wrap { overflow-wrap: anywhere; }
+	.bigicon { width: 48px; height: 48px; flex: none; border-radius: 12px; background: var(--sb); display: flex; align-items: center; justify-content: center; }
+	dl { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; font-size: 13px; }
+	dt { color: var(--mu); }
+	dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+	.grow { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+	.danger { color: var(--er); }
+	.danger-fill { background: var(--er); color: var(--on-er); }
+	.ver { gap: 10px; min-height: 40px; border-top: 1px solid var(--bd); padding-top: 8px; justify-content: space-between; }
+	.pkr { padding: 10px 12px; border-radius: 8px; background: var(--sb); color: var(--t2); font-size: 12px; overflow-wrap: anywhere; }
+	.note { margin: 0; padding: 10px 12px; border-radius: 8px; font-size: 13px; line-height: 1.45; }
+	.note.info { background: var(--as); color: var(--at); }
+	.note.err { background: var(--es); color: var(--er); }
+	.note.ok { background: var(--os); color: var(--ok); }
+	.note.warn { background: var(--ws); color: var(--wn); }
+	.code { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--code); color: var(--code-tx); font-size: 12px; line-height: 1.6; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+	.linkish { padding: 0; border: 0; background: transparent; color: var(--ac); font: inherit; cursor: pointer; align-self: flex-start; }
+	.fl { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--mu); }
+	.fl input, .fl select { min-height: 40px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; border: 1px solid var(--bd); background: var(--sf); color: var(--tx); font-size: 13px; }
+	.dlg { width: min(460px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 14px; padding: 20px; }
+	.dlg h2 { margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+	.dlg input { min-height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--bd); background: var(--sf); color: var(--tx); font-size: 14px; }
+	.dlg ul { margin: 0; padding-left: 18px; line-height: 1.6; }
+	.movelist { max-height: 280px; overflow: auto; border: 1px solid var(--bd); border-radius: 8px; }
+	.movelist .name { width: 100%; padding: 0 12px; border-bottom: 1px solid var(--bd); }
+	.namecell { display: flex; align-items: center; gap: 4px; min-width: 0; }
+	.namecell .name { flex: 1 1 auto; min-width: 0; }
+	/* shown on the row under the pointer, the selected row and on focus; always on touch screens */
+	.dlbtn { flex: none; display: none; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; color: var(--mu); }
+	.rowe:hover .dlbtn, .rowe.sel .dlbtn, .rowe.chk .dlbtn, .dlbtn:focus-visible { display: inline-flex; }
+	@media (hover: none) { .dlbtn { display: inline-flex; } }
+	.dlbtn:hover, .dlbtn:focus-visible { background: var(--sb); color: var(--tx); }
+</style>

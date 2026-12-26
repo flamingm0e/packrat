@@ -1,0 +1,2 @@
+ID 259 gen 9 cgen 9 top level 5 otime 2026-12-05 03:00:00 path .snapshots/photos/initial
+ID 261 gen 9 cgen 9 top level 5 otime 2026-12-06 10:15:00 path .snapshots/photos/before-cleanup

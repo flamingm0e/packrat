@@ -1,0 +1,3 @@
+LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*    users:(("sshd",pid=812,fd=3))
+LISTEN 0      4096               *:8484             *:*    users:(("packratd",pid=903,fd=7))
+LISTEN 0      4096         0.0.0.0:8096       0.0.0.0:*    users:(("docker-proxy",pid=1402,fd=4))

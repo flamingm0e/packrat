@@ -1,0 +1,1 @@
+[{"dst":"default","gateway":"192.168.122.1","dev":"eth1","protocol":"dhcp","prefsrc":"192.168.122.137","metric":101,"flags":[]},{"dst":"default","gateway":"192.168.122.1","dev":"eth2","protocol":"dhcp","prefsrc":"192.168.122.138","metric":102,"flags":[]},{"dst":"default","gateway":"192.168.122.1","dev":"eth0","protocol":"dhcp","prefsrc":"192.168.122.55","metric":100,"flags":[]}]

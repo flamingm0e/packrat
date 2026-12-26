@@ -1,0 +1,4 @@
+ID     | Command line             | Date and time    | Action(s)      | Altered
+-------------------------------------------------------------------------------
+    13 | install -y ledmon        | 2026-12-05 08:30 | Install        |    1   
+    12 | -y -q remove restic      | 2026-12-05 05:48 | Removed        |    2   

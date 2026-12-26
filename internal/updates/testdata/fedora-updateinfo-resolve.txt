@@ -1,0 +1,5 @@
+Name                   Type     Severity                           Package              Issued
+FEDORA-2026-1d60977d78 security Moderate       c-ares-1.34.9-1.fc45.x86_64 2026-11-19 20:50:29
+FEDORA-2026-37b304a832 security Low             curl-8.21.0-13.fc45.x86_64 2026-12-10 01:45:40
+FEDORA-2026-37b304a832 security Low          libcurl-8.21.0-13.fc45.x86_64 2026-12-10 01:45:40
+FEDORA-2026-4a1f77f0d2 security Important sqlite-libs-3.54.1-2.fc45.x86_64 2026-11-21 00:58:50

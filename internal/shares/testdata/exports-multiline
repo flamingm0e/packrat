@@ -1,0 +1,4 @@
+# hand-written
+/srv/photos 192.0.2.1(ro)
+/srv/photos 192.0.2.2(rw)
+/srv/other 192.0.2.9(ro)

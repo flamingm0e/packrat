@@ -1,0 +1,38 @@
+{
+ "name": "media",
+ "services": {
+  "jellyfin": {
+   "image": "jellyfin/jellyfin:10.10",
+   "devices": [
+    {
+     "source": "/dev/dri",
+     "target": "/dev/dri",
+     "permissions": "rwm"
+    }
+   ],
+   "volumes": [
+    {
+     "type": "bind",
+     "source": "/NASPool/apps/dockge/stacks/media/config",
+     "target": "/config"
+    },
+    {
+     "type": "bind",
+     "source": "/mnt/media",
+     "target": "/media",
+     "read_only": true
+    },
+    {
+     "type": "bind",
+     "source": "/mnt/media/downloads",
+     "target": "/downloads"
+    },
+    {
+     "type": "volume",
+     "source": "media_cache",
+     "target": "/cache"
+    }
+   ]
+  }
+ }
+}

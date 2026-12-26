@@ -1,0 +1,3 @@
+zfs-dkms|noarch|2.2.12-1.el10
+package kmod-zfs is not installed
+zfs|x86_64|2.2.12-1.el10

@@ -1,0 +1,6 @@
+{
+  "accept-dns": false,
+  "advertise-exit-node": true,
+  "advertise-routes": "10.0.5.0/24,192.168.1.0/24",
+  "hostname": "vault-01"
+}

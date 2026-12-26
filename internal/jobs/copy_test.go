@@ -1,0 +1,332 @@
+package jobs
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"packrat/internal/files"
+	"packrat/internal/sys"
+)
+
+const giB = int64(1) << 30
+
+func copyRig(t *testing.T) (*rig, CopyFiles) {
+	g := setup(t)
+	g.r.CopyCheck = func(files.CopyJob) error { return nil }
+	g.f.OK = []string{"systemd-run ", "systemctl stop ", "systemctl reset-failed ", "journalctl "}
+	return g, CopyFiles{Title: "Copy 1 item from pool/tank to pool/media", Key: "k1", Cmd: "rsync …", Uses: []string{"zfs-tank", "snapraid-media"}, SnapRAID: []string{"snapraid-media"},
+		Job: files.CopyJob{Mode: sys.CopyKeep, Srcs: []string{"/tank/old $x"}, Dst: "/mnt/media/in", Root: "/mnt/media", Bytes: 214 * giB}}
+}
+
+func (g *rig) unit(id int64, state string) {
+	g.f.Commands["systemctl show "+sys.JobUnit(id, "copy")+" -p ActiveState,SubState,ExecMainStatus"] = state + ".txt"
+}
+
+func (g *rig) out(id int64, text string) {
+	if g.f.Written == nil {
+		g.f.Written = map[string]string{}
+	}
+	g.f.Written[sys.JobOut(sys.JobUnit(id, "copy"))] = text
+}
+
+func TestCopyJob(t *testing.T) {
+	g, c := copyRig(t)
+	ctx := context.Background()
+	j, err := g.r.SubmitCopy(ctx, c, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.r.SubmitCopy(ctx, c, "admin"); err == nil {
+		t.Error("the same copy is queued twice")
+	}
+	g.unit(j.ID, "unit-running")
+	g.tick(t, "")
+	run := ""
+	for _, call := range g.f.Calls {
+		if strings.HasPrefix(call, "systemd-run ") {
+			run = call
+		}
+	}
+	for _, want := range []string{"ProtectSystem=strict", `ReadWritePaths="/mnt/media"`, "--ignore-existing", "/tank/old $$x /mnt/media/in/"} {
+		if !strings.Contains(run, want) {
+			t.Errorf("no %q in %q", want, run)
+		}
+	}
+	// both pools are in use, by name in what refuses to change them
+	for _, p := range []string{"zfs-tank", "snapraid-media"} {
+		if b := g.r.Busy(p); !strings.Contains(b, "Copy 1 item") {
+			t.Errorf("%s: %q", p, b)
+		}
+	}
+	if g.r.Busy("zfs-other") != "" {
+		t.Error("another pool is busy")
+	}
+	// progress is of the review's size, not of rsync's percentage so far
+	g.out(j.ID, "\r  1,073,741,824  90%  100.00MB/s    0:00:01  \r 86,973,087,744  91%  182.00MB/s    0:12:00  ")
+	g.tick(t, "")
+	j, _ = g.r.Get(j.ID)
+	if j.ProgressText != "81 GiB of 214 GiB · 182 MiB/s" || int(j.Progress) != 37 || j.ETA != "about 12 min left" {
+		t.Errorf("%q %v %q", j.ProgressText, j.Progress, j.ETA)
+	}
+	// canceled: says what is there
+	j, err = g.r.Cancel(ctx, j.ID, "admin")
+	if err != nil || j.State != Canceled || !strings.Contains(j.Result, "81 GiB is in /mnt/media/in, every file complete") {
+		t.Errorf("%v %+v", err, j)
+	}
+	if g.r.Busy("zfs-tank") != "" {
+		t.Error("still busy after the cancel")
+	}
+}
+
+// A copy onto a SnapRAID array waits for its sync, and a sync for a copy;
+// a scrub of the ZFS pool it reads doesn't matter.
+func TestCopyWaitsForSync(t *testing.T) {
+	sync := &Job{Kind: "sync", Engine: "snapraid", Pool: "snapraid-media", Disks: []string{"sda"}}
+	fix := &Job{Kind: "disk", Engine: "snapraid", Pool: "snapraid-media", Disks: []string{"sda"}}
+	scrub := &Job{Kind: "scrub", Engine: "snapraid", Pool: "snapraid-media", Disks: []string{"sda"}}
+	cp := &Job{Kind: "copy", Params: map[string]string{"snapraid": "snapraid-media"}}
+	busy := func(j *Job) map[string]string {
+		m := map[string]string{}
+		for _, d := range j.reservations() {
+			m[d] = j.Kind
+		}
+		return m
+	}
+	for _, x := range []*Job{sync, fix} {
+		if cp.overlaps(busy(x)) == "" || x.overlaps(busy(cp)) == "" {
+			t.Errorf("a %s and a copy run side by side", x.Kind)
+		}
+	}
+	if cp.overlaps(busy(scrub)) != "" || scrub.overlaps(busy(cp)) != "" {
+		t.Error("a copy waits for a scrub")
+	}
+	if (&Job{Kind: "copy", Params: map[string]string{}}).overlaps(busy(sync)) != "" {
+		t.Error("a copy elsewhere waits for the sync")
+	}
+}
+
+func TestCopyEnds(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	write := func(p, s string) {
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(src+"/d", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dst+"/d", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(src+"/d/same", "x")
+	write(dst+"/d/same", "x")
+	write(src+"/d/taken", "mine")
+	write(dst+"/d/taken", "theirs")
+	for _, x := range []struct {
+		exit, extra    string
+		state, outcome string
+		want           string
+	}{
+		{"unit-exited-0", "", Done, "ok", "1 file copied, 1 B; 1 file not copied: a different file has the name"},
+		{"unit-exited-0", "lost", Done, "warn", "1 file couldn't be copied"},
+		{"unit-exited-11", "", Failed, "error", "copy again to carry on"},
+	} {
+		t.Run(x.exit+x.extra, func(t *testing.T) {
+			g, c := copyRig(t)
+			if x.extra != "" {
+				write(src+"/d/"+x.extra, "l")
+			}
+			g.now = time.Now().Add(time.Hour)
+			c.Job.Srcs, c.Job.Dst = []string{src + "/d"}, dst
+			b, _ := json.Marshal(c.Job)
+			now := g.now
+			j := &Job{Kind: "copy", Task: "copy-files", Pool: "copy-k", State: Running, Started: &now, Step: "copy", Disks: []string{}, Params: map[string]string{"copy": string(b)}}
+			if err := g.r.Store.Save(j); err != nil {
+				t.Fatal(err)
+			}
+			j.Unit = sys.JobUnit(j.ID, "copy")
+			if err := g.r.Store.Save(j); err != nil {
+				t.Fatal(err)
+			}
+			g.unit(j.ID, x.exit)
+			g.out(j.ID, fmt.Sprintf("  %d 100%%  10.00MB/s 0:00:00 (xfr#1, to-chk=0/3)", 2*giB))
+			for range 20 {
+				g.tick(t, "")
+				if j, _ = g.r.Get(j.ID); !j.Active() {
+					break
+				}
+			}
+			if j.State != x.state || j.Outcome != x.outcome || !strings.Contains(j.Result, x.want) {
+				t.Errorf("%s %s %q", j.State, j.Outcome, j.Result)
+			}
+			if x.state == Done && !strings.Contains(strings.Join(j.Log, "\n"), filepath.Join("d", "taken")) {
+				t.Errorf("the log doesn't name the file: %q", j.Log)
+			}
+		})
+	}
+}
+
+// Quick follow-ups are for hurried jobs only: a scrub counts its checks.
+func TestQuickFollow(t *testing.T) {
+	g, _ := copyRig(t)
+	now := g.now
+	j := &Job{Kind: "scrub", Task: "scrub", Engine: "zfs", Pool: "zfs-tank", PoolName: "tank", State: Running, Started: &now, Disks: []string{}, Params: map[string]string{}}
+	if err := g.r.Store.Save(j); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.r.follow(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if j, _ = g.r.Get(j.ID); j.Polls != 0 {
+		t.Errorf("checked %d times", j.Polls)
+	}
+}
+
+// A sync job shows rsync's progress while it runs, from its own file (the
+// journal holds it back), and keeps what else rsync said there.
+func TestRsyncProgressFile(t *testing.T) {
+	g, _ := copyRig(t)
+	now := g.now
+	j := &Job{Kind: "rsync", Task: "rsync", Pool: "rsync-x", State: Running, Started: &now, Step: "rsync", Disks: []string{}, Params: map[string]string{}}
+	if err := g.r.Store.Save(j); err != nil {
+		t.Fatal(err)
+	}
+	j.Unit = sys.JobUnit(j.ID, "rsync")
+	g.f.Commands["systemctl show "+j.Unit+" -p ActiveState,SubState,ExecMainStatus"] = "unit-running.txt"
+	g.f.Written = map[string]string{sys.JobOut(j.Unit): "skipping non-regular file \"sock\"\n\r  1,000  10%  1.00MB/s  0:00:09  \r  4,200  42%  12.34MB/s  0:00:05  "}
+	if err := g.r.rsyncPoll(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	if j.Progress != 42 || j.ProgressText != "Copying · 42% · 12.34MB/s" {
+		t.Errorf("%v %q", j.Progress, j.ProgressText)
+	}
+	if m := g.r.rsyncMessages(j.Unit); len(m) != 1 || m[0] != `skipping non-regular file "sock"` {
+		t.Errorf("%q", m)
+	}
+	cmd := []string{"env", "rsync", "-a", "--info=progress2", "--mkpath", "/tank/a/", "rsync://nas/b/"}
+	a := sys.JobUnitArgsOut(j.Unit, "Packrat job 1: rsync · x", cmd)
+	if err := sys.AllowedWrite("systemd-run", a); err != nil {
+		t.Error(err)
+	}
+	a[3] = "StandardOutput=truncate:/etc/passwd"
+	if sys.AllowedWrite("systemd-run", a) == nil {
+		t.Error("a sync's output may go anywhere")
+	}
+}
+
+// A copy that replaces: after the copy, a second unit replaces the files
+// reviewed, and the result counts both.
+func TestCopyReplaces(t *testing.T) {
+	// not in /tmp: copies never go there
+	box, err := os.MkdirTemp(".", "copybox-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(box) })
+	box, _ = filepath.Abs(box)
+	if !sys.CopyRoot(box) {
+		t.Skip("the source isn't in a folder copies may use")
+	}
+	src, dst := box+"/src", box+"/dst"
+	for _, d := range []string{src, dst} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(p, s string, age time.Duration) {
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, end := range []string{"done", "canceled", "failed", "restarted"} {
+		t.Run(end, func(t *testing.T) {
+			g, c := copyRig(t)
+			g.r.CopyLists = t.TempDir()
+			top := filepath.Join(dst, end)
+			if err := os.Mkdir(top, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			write(src+"/a", "mine", time.Hour)
+			write(top+"/a", "theirs", 2*time.Hour)
+			step := files.CopyReplace{Top: top, Base: top, Count: 1, Names: []string{strings.TrimPrefix(src, "/") + "/./a"}}
+			c.Cmd = "rsync copy\n# then\nrsync replace"
+			c.Job = files.CopyJob{Mode: sys.CopyKeep, Srcs: []string{src + "/a"}, Dst: top, Root: top, Bytes: 4, Replace: files.ReplaceDiffer, BinUser: "admin-alex", Steps: []files.CopyReplace{step}}
+			ctx := context.Background()
+			j, err := g.r.SubmitCopy(ctx, c, "admin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			list := g.r.copyList(j.ID, 0)
+			if b, _ := os.ReadFile(list); string(b) != step.Names[0]+"\x00" {
+				t.Fatalf("list %q", b)
+			}
+			unit := "systemctl show " + sys.JobUnit(j.ID, "replace") + " -p ActiveState,SubState,ExecMainStatus"
+			g.f.Commands[unit] = "unit-running.txt"
+			g.unit(j.ID, "unit-exited-0")
+			for range 5 {
+				g.tick(t, "")
+			}
+			j, _ = g.r.Get(j.ID)
+			bin := j.Params["bin0"]
+			run := strings.Join(g.f.Calls, "\n")
+			if j.Step != "replace" || !strings.HasPrefix(bin, top+"/.recycle/admin-alex/") || !strings.Contains(run, "--backup-dir="+bin+" --from0 --files-from="+sys.CopyList(j.ID, 0)+" -- / "+top+"/") {
+				t.Fatalf("%s %q %q\n%s", j.Step, bin, j.Log, run)
+			}
+			if end == "restarted" { // before the unit was started: the same bin again
+				j.Launching = j.Unit
+				g.f.Calls = nil
+				if err := g.r.copyStart(ctx, j); err != nil || j.Params["bin0"] != bin || j.Step != "replace" {
+					t.Errorf("%v %s %q", err, j.Step, j.Params["bin0"])
+				}
+				return
+			}
+			// what rsync does
+			if err := os.Rename(top+"/a", bin+"/a"); err != nil {
+				t.Fatal(err)
+			}
+			write(top+"/a", "mine", time.Hour)
+			state, want := Done, "0 files copied and 1 replaced"
+			switch end {
+			case "canceled":
+				state, want = Canceled, "1 file was replaced: the old ones are in the recycle bin"
+				if _, err := g.r.Cancel(ctx, j.ID, "admin"); err != nil {
+					t.Fatal(err)
+				}
+			case "failed":
+				state, want = Failed, "1 file was replaced"
+				g.f.Commands[unit] = "unit-exited-11.txt"
+			default:
+				g.f.Commands[unit] = "unit-exited-0.txt"
+			}
+			for range 20 {
+				g.tick(t, "")
+				if j, _ = g.r.Get(j.ID); !j.Active() {
+					break
+				}
+			}
+			if j.State != state || !strings.Contains(j.Result, want) {
+				t.Errorf("%s %q", j.State, j.Result)
+			}
+			if !strings.Contains(strings.Join(j.Log, "\n"), bin) {
+				t.Errorf("the log doesn't say where the old files are: %q", j.Log)
+			}
+			if _, err := os.Stat(list); !os.IsNotExist(err) {
+				t.Error("the list is left behind")
+			}
+		})
+	}
+}

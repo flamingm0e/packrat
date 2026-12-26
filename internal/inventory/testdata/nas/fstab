@@ -1,0 +1,9 @@
+/dev/disk/by-id/wwn-0x5000aaaa00000003-part1 /mnt/data/disk1 xfs defaults 0 2
+/dev/disk/by-id/wwn-0x5000aaaa00000004-part1 /mnt/data/disk2 xfs defaults 0 2
+/dev/disk/by-id/wwn-0x5000aaaa00000005-part1 /mnt/data/disk3 xfs defaults 0 2
+/dev/disk/by-id/wwn-0x5000aaaa00000001-part1 /mnt/data/disk4 xfs defaults 0 2
+/dev/disk/by-id/wwn-0x5000aaaa00000006-part1 /mnt/data/disk5 xfs defaults 0 2
+/dev/disk/by-id/wwn-0x5000aaaa00000002-part1 /mnt/data/disk6 xfs defaults 0 2
+/dev/disk/by-id/wwn-0x5000aaaa00000007-part1 /mnt/parity/1-parity xfs defaults 0 2
+/dev/disk/by-id/wwn-0x5000aaaa00000008-part1 /mnt/parity/2-parity xfs defaults 0 2
+/mnt/data/* /mnt/media mergerfs direct_io,category.create=lfs,moveonenospc=true,minfreespace=20G,fsname=mediaPool 0 0

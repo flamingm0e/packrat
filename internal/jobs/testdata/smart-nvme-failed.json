@@ -1,0 +1,1 @@
+{"nvme_self_test_log":{"current_self_test_operation":{"value":0,"string":"No self-test in progress"},"table":[{"self_test_result":{"value":7,"string":"Completed: failed segments"}},{"self_test_result":{"value":0,"string":"Completed without error"}}]}}

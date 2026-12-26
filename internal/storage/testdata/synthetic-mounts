@@ -1,0 +1,2 @@
+/dev/sda2 / xfs rw 0 0
+/dev/md0 /srv/fast\040disk ext4 rw 0 0

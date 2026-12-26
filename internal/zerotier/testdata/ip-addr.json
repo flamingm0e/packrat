@@ -1,0 +1,46 @@
+[
+ {
+  "ifname": "lo",
+  "addr_info": [
+   {
+    "family": "inet",
+    "local": "127.0.0.1",
+    "prefixlen": 8,
+    "scope": "host"
+   }
+  ]
+ },
+ {
+  "ifname": "eth0",
+  "addr_info": [
+   {
+    "family": "inet",
+    "local": "192.168.50.10",
+    "prefixlen": 24,
+    "scope": "global"
+   }
+  ]
+ },
+ {
+  "ifname": "docker0",
+  "addr_info": [
+   {
+    "family": "inet",
+    "local": "172.17.0.1",
+    "prefixlen": 16,
+    "scope": "global"
+   }
+  ]
+ },
+ {
+  "ifname": "zt5cve44rf",
+  "addr_info": [
+   {
+    "family": "inet",
+    "local": "10.147.17.28",
+    "prefixlen": 24,
+    "scope": "global"
+   }
+  ]
+ }
+]

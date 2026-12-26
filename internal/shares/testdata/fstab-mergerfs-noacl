@@ -1,0 +1,2 @@
+# the reference NAS line (Packrat keeps it as written)
+/mnt/data/* /mnt/media mergerfs direct_io,category.create=lfs,moveonenospc=true,minfreespace=20G,fsname=mediaPool 0 0

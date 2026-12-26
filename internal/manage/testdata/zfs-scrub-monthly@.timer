@@ -1,0 +1,3 @@
+[Timer]
+OnCalendar=monthly
+Unit=zfs-scrub@%i.service

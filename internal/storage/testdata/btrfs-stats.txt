@@ -1,0 +1,10 @@
+[/dev/sdw1].write_io_errs    0
+[/dev/sdw1].read_io_errs     0
+[/dev/sdw1].flush_io_errs    0
+[/dev/sdw1].corruption_errs  0
+[/dev/sdw1].generation_errs  0
+[/dev/sdx1].write_io_errs    0
+[/dev/sdx1].read_io_errs     0
+[/dev/sdx1].flush_io_errs    0
+[/dev/sdx1].corruption_errs  0
+[/dev/sdx1].generation_errs  0

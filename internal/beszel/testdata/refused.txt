@@ -1,0 +1,4 @@
+2026-12-26T08:12:02+00:00 vault packrat-beszel-agent[4242]: 2026/12/26 08:12:02 INFO WebSocket connected host=localhost:8090
+2026-12-26T08:12:29+00:00 vault packrat-beszel-agent[4242]: 2026/12/26 08:12:29 WARN Connection closed err=EOF
+2026-12-26T08:12:29+00:00 vault packrat-beszel-agent[4242]: 2026/12/26 08:12:29 WARN Disconnected from hub
+2026-12-26T08:12:39+00:00 vault packrat-beszel-agent[4242]: 2026/12/26 08:12:39 WARN WebSocket connection failed err="dial tcp [::1]:8090: connect: connection refused"

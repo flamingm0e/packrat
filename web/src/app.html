@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<link rel="icon" href="%sveltekit.assets%/favicon.ico" />
+		<!-- the home-screen app (Phase 10): manifest named after this NAS, icons from the brand pack -->
+		<link rel="manifest" href="/manifest.webmanifest" />
+		<link rel="apple-touch-icon" href="%sveltekit.assets%/icons/apple-touch-icon.png" />
+		<meta name="theme-color" content="#1E293B" />
+		<meta name="mobile-web-app-capable" content="yes" />
+		<meta name="apple-mobile-web-app-capable" content="yes" />
+		<title>Packrat</title>
+		<script>
+			// Apply the browser's theme (or the default, Aurora), and the fonts
+			// the NAS last said, before first paint.
+			(() => {
+				const ok = ['aurora', 'ocean', 'ember', 'forest', 'midnight', 'light', 'dark', 'dusk', 'sand', 'contrast'];
+				const t = localStorage.getItem('packrat-theme');
+				document.documentElement.dataset.theme = ok.includes(t) ? t : 'aurora';
+				const f = localStorage.getItem('packrat-fonts');
+				if (['plex', 'atkinson', 'source'].includes(f)) document.documentElement.dataset.fonts = f;
+			})();
+		</script>
+		%sveltekit.head%
+	</head>
+	<body data-sveltekit-preload-data="hover">
+		<div style="display: contents">%sveltekit.body%</div>
+	</body>
+</html>

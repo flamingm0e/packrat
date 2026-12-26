@@ -1,0 +1,2 @@
+/mnt/data/disk1 /dev/sda1 data
+/mnt/parity/1-parity /dev/sdb1 parity

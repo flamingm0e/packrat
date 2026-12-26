@@ -1,0 +1,36 @@
+{
+ "address": "6e515186fb",
+ "clock": 1797229815252,
+ "config": {
+  "settings": {
+   "allowTcpFallbackRelay": true,
+   "forceTcpRelay": false,
+   "homeDir": "/var/lib/zerotier-one",
+   "listeningOn": [
+    "10.8.0.1/9993",
+    "192.168.122.137/9993",
+    "10.8.0.1/48159",
+    "192.168.122.137/48159",
+    "10.8.0.1/56804",
+    "192.168.122.137/56804"
+   ],
+   "portMappingEnabled": true,
+   "primaryPort": 9993,
+   "secondaryPort": 48159,
+   "surfaceAddresses": [
+    "203.0.113.7/37249"
+   ],
+   "tertiaryPort": 56804
+  }
+ },
+ "online": true,
+ "planetWorldId": 149604618,
+ "planetWorldTimestamp": 1738848951118,
+ "publicIdentity": "6e515186fb:0:00c361c028c3e1b0a3220df509291f4588b3c5e9e62d180bb7b8efa78102061fa8e75d896f53368c2d5f79f4c9c3f2b5b6d55c1cf8dd7314ee25e9a974d8781a",
+ "tcpFallbackActive": false,
+ "version": "1.16.2",
+ "versionBuild": 0,
+ "versionMajor": 1,
+ "versionMinor": 16,
+ "versionRev": 2
+}

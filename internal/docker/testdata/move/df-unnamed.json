@@ -1,0 +1,1 @@
+{"Images": [], "Containers": [], "Volumes": [{"Name": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "Driver": "local", "Mountpoint": "/z", "Size": "2MB"}, {"Name": "app_cache", "Driver": "local", "Mountpoint": "/x", "Size": "5MB"}, {"Name": "shared_ext", "Driver": "local", "Mountpoint": "/y", "Size": "1GB"}], "BuildCache": []}

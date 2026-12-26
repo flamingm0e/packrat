@@ -1,0 +1,5 @@
+NAME="Fedora Linux"
+VERSION="45 (Cloud Edition)"
+ID=fedora
+VERSION_ID=45
+PRETTY_NAME="Fedora Linux 45 (Cloud Edition)"

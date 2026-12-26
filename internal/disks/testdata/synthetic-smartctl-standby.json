@@ -1,0 +1,6 @@
+{
+  "_comment": "SYNTHETIC fixture: smartctl -n standby,0 on a spun-down disk.",
+  "json_format_version": [1, 0],
+  "smartctl": {"version": [7, 4], "exit_status": 0, "messages": [{"string": "Device is in STANDBY mode, exit(0)", "severity": "information"}]},
+  "device": {"name": "/dev/sdd", "type": "sat", "protocol": "ATA"}
+}

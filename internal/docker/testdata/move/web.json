@@ -1,0 +1,1 @@
+{"services":{"web":{"image":"x","volumes":[{"type":"bind","source":"/opt/stacks/web/html","target":"/html"}]}}}

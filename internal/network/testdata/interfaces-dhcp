@@ -1,0 +1,8 @@
+# The primary network interface
+source /etc/network/interfaces.d/*
+
+auto lo
+iface lo inet loopback
+
+allow-hotplug enp3s0
+iface enp3s0 inet dhcp
