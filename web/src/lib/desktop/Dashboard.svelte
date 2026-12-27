@@ -357,7 +357,7 @@
 								<div class="v">{Math.round(cpu.user + cpu.system + cpu.iowait)}%</div>
 								<div class="sbar"><i style="width: {cpu.user}%; background: var(--c1)"></i><i style="width: {cpu.system}%; background: var(--c2)"></i><i style="width: {cpu.iowait}%; background: var(--wn)"></i></div>
 							{:else if d.status}<div class="v">{d.status.load[0].toFixed(2)}</div>{/if}
-							{#if d.status}<div class="s mono">load {d.status.load[0].toFixed(2)} · {d.status.cpus} threads</div>{/if}
+							{#if d.status}<div class="s mono">load {d.status.load[0].toFixed(2)} · {d.status.cpus} threads{d.mon?.cpu?.temp_c ? ` · ${Math.round(d.mon.cpu.temp_c)} °C` : ''}</div>{/if}
 						{:else if w.type === 'memory'}
 							{#if mem}
 								<div class="v">{bytes(mem.apps)} <span class="unit">in use</span></div>

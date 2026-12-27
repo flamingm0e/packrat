@@ -105,7 +105,7 @@
 					<span class="v">{status.load[0].toFixed(2)}</span>
 					<span class="cpubar"><i style="width: {Math.min(100, (status.load[0] / status.cpus) * 100)}%; background: var(--c1)"></i></span>
 				{/if}
-				<span class="s mono" style="margin-top: 8px">load {status.load[0].toFixed(2)} · {status.cpus} threads</span>
+				<span class="s mono" style="margin-top: 8px">load {status.load[0].toFixed(2)} · {status.cpus} threads{mon?.cpu.temp_c ? ` · ${Math.round(mon.cpu.temp_c)} °C` : ''}</span>
 			</button>
 			<button class="card tile cputile" class:open={panel === 'mem'} aria-expanded={panel === 'mem'} aria-controls="mem-panel" onclick={() => toggle('mem')}>
 				<span class="k row" style="width: 100%">Memory<span style="margin-left: auto">{panel === 'mem' ? '▴' : '▾'}</span></span>

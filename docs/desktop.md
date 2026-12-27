@@ -86,7 +86,7 @@ The widgets:
 | Widget | Shows |
 |---|---|
 | Health | Pools and disks to look at, or "All good" |
-| CPU, Memory, Network | Use now: CPU and load, memory with ZFS's ARC, throughput |
+| CPU, Memory, Network | Use now: CPU, load and temperature (where the hardware reports it), memory with ZFS's ARC, throughput |
 | Hottest disk, Disk temperatures | The warmest drive, and every drive with a reading |
 | Pools | Health and space of each pool |
 | Open alerts, Jobs, Containers | What needs attention, what's running and coming up, the Docker stacks |

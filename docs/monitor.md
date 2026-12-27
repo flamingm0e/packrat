@@ -8,7 +8,7 @@ It's read-only: it reads `/proc` and `/sys` and runs nothing. It works the same 
 
 ## What it shows
 
-- **CPU:** the share of all threads in use, split into **user**, **system** and **iowait** (waiting for disks; not real work), over time; the load average, temperature and clock speed where the hardware reports them. **Live** updates every 2 seconds and shows the last 4 minutes; **1 h**, **24 h** and **7 d** show minute averages (kept 7 days, also across restarts).
+- **CPU:** the share of all threads in use, split into **user**, **system** and **iowait** (waiting for disks; not real work), over time; the load average, temperature and clock speed where the hardware reports them. **Live** updates every 2 seconds and shows the last 4 minutes; **1 h**, **24 h** and **7 d** show minute averages (kept 7 days, also across restarts). The temperature is also on Overview's CPU tile and the desktop's CPU widget.
 - **Per thread:** each hardware thread's use. Threads above 60% are drawn in the second chart color.
 - **Memory:** apps, the **ZFS ARC** (ZFS's read cache, which gives memory back when apps need it), the page cache and free memory; swap and the ARC hit rate.
 - **Disks and network:** read and write speed per pool (its disks added up) and for the system disk, with how busy the busiest disk is; the network interfaces, with their link speed.
