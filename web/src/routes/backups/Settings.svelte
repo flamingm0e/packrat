@@ -19,8 +19,13 @@
 	let opened = false; // the link's form opens once: not again after Cancel or Turn on
 	$effect(() => { if (start === 'setup' && !opened) { opened = true; setup(); } });
 
-	const names = $derived(view.repositories.join(', '));
-	const picked = $derived(view.repos.filter((r) => r.picked));
+	// the places it goes to: linked systems, then repositories
+	const picked = $derived([...view.systems.filter((r) => r.picked).map((r) => ({ ...r, linked: true })), ...view.repos.filter((r) => r.picked)]);
+	const names = $derived(picked.map((r) => r.name).join(', '));
+	const linkedNames = $derived(picked.filter((r) => r.linked).map((r) => r.name).join(' or '));
+	const helps = { nas: 'The whole NAS is lost', system: 'The system disk fails', unknown: 'Its disk survives (a server on this NAS)', nothing: 'Never: it’s on the system disk' };
+	const copiesOf = (r) => view.copies.filter((c) => (r.linked ? c.system === r.name : c.repository === r.name)).length;
+	const room = (r) => (r.limit ? `${bytes(r.free_bytes)} free of the ${r.limit.replace(/([KMGTP])$/, ' $1iB')} it allows this NAS` : `${bytes(r.free_bytes)} free`);
 	const survives = (r) => ({ nas: 'Away from this NAS: helps if the whole machine is lost', system: 'On a pool here: helps if the system disk fails', unknown: 'A server on this NAS: helps only if the disk it keeps the copy on survives', nothing: 'On the system disk: lost with the settings if that disk fails' })[r.survives];
 	const KINDS = { local: 'Folder', s3: 'S3', b2: 'B2', rclone: 'rclone', rest: 'REST server' };
 	const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -30,9 +35,10 @@
 	const day = (s) => new Date(s + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 	function setup() {
-		form = { repositories: [...view.repositories], time: view.time, daily: view.keep.daily, monthly: view.keep.monthly };
+		form = { repositories: [...view.repositories], systems: view.systems.filter((x) => x.picked).map((x) => x.name), time: view.time, daily: view.keep.daily, monthly: view.keep.monthly };
 		msg = ''; err = ''; addingRepo = false; turningOff = false; step = 'setup';
 	}
+	function pickSystem(n) { form.systems = form.systems.includes(n) ? form.systems.filter((x) => x !== n) : [...form.systems, n]; }
 	function pick(n) { form.repositories = form.repositories.includes(n) ? form.repositories.filter((x) => x !== n) : [...form.repositories, n]; }
 	// a repository in a folder on a pool, ready to be made in one step
 	async function addRepo() {
@@ -47,9 +53,9 @@
 	}
 	function request() {
 		if (turningOff) return { action: 'off' };
-		if (step !== 'setup' || !form?.repositories.length) return null;
+		if (step !== 'setup' || !(form?.repositories.length || form?.systems.length)) return null;
 		const n = (v) => Math.max(0, parseInt(v) || 0);
-		return { action: 'set', repositories: [...form.repositories], time: form.time, keep: { ...view.keep, daily: n(form.daily), monthly: n(form.monthly) } };
+		return { action: 'set', repositories: [...form.repositories], systems: [...form.systems], time: form.time, keep: { ...view.keep, daily: n(form.daily), monthly: n(form.monthly) } };
 	}
 	let timer, seq = 0;
 	$effect(() => {
@@ -82,11 +88,11 @@
 		} catch (e) { err = e.message; }
 		busy = false;
 	}
-	// a run is a job for each repository
+	// a run is a job for each place
 	async function run() {
 		msg = ''; err = '';
 		const v = await api.settingsBackup(), started = [], failed = [];
-		for (const r of v.repos.filter((x) => x.picked)) {
+		for (const r of [...v.systems, ...v.repos].filter((x) => x.picked)) {
 			try { started.push((await api.runJob({ task: 'restic', pool: r.run, revision: r.revision })).id); }
 			catch (e) { failed.push(`${r.name}: ${e.message}`); }
 		}
@@ -114,7 +120,7 @@
 		const l = [`${sheet.hostname} - recovery sheet`, `${day(sheet.date)} - Packrat ${sheet.packrat} - ${sheet.distribution}`, '', 'Whoever has this sheet can read every secret in the backup. Keep it somewhere', "that isn't this NAS."];
 		for (const r of sheet.repos) {
 			l.push('', r.name);
-			for (const x of r.lines) l.push(...(x.value.includes('\n') ? [`  ${x.label}:`, ...x.value.split('\n').map((v) => '    ' + v)] : [`  ${x.label.padEnd(13)} ${x.value}`]));
+			for (const x of r.lines) l.push(...(x.value.includes('\n') ? [`  ${x.label}:`, ...x.value.split('\n').map((v) => '    ' + v)] : [`  ${x.label.padEnd(15)} ${x.value}`]));
 		}
 		return [...l, '', 'To bring this NAS back', ...sheet.steps.map((s, i) => `  ${i + 1}. ${s}`), ''].join('\n');
 	}
@@ -131,10 +137,19 @@
 {#if step === 'setup' && form}
 	<section class="card stack" aria-labelledby="sb-h">
 		<h2 id="sb-h">Back up the settings</h2>
-		<div>
-			<h3>Where they go</h3>
-			<p class="small muted" style="margin: 0">Pick one or more. One away from this NAS also helps if the whole machine is lost.</p>
-		</div>
+		<p class="small muted" style="margin: 0">Pick one or more. One away from this NAS also helps if the whole machine is lost.</p>
+		{#if view.systems.length}
+			<h3 class="group">Linked systems</h3>
+			{#each view.systems as r (r.name)}
+				{@const off = !r.ok && !form.systems.includes(r.name)}
+				<label class="place" class:on={form.systems.includes(r.name)} class:off>
+					<input type="checkbox" checked={form.systems.includes(r.name)} disabled={off} onchange={() => pickSystem(r.name)} />
+					<span class="what"><span><strong class="mono">{r.name}</strong> <span class="small muted">{[r.access === 'watch' ? 'Watch only' : 'Full control', r.how].filter(Boolean).join(' · ')}</span></span><span class="small">{r.ok ? room(r) : r.reason}</span>
+						{#if r.ok}<span class="small muted">Another machine: helps if this whole NAS is lost</span>{/if}</span>
+				</label>
+			{/each}
+			<h3 class="group">Repositories</h3>
+		{/if}
 		{#each view.repos as r (r.name)}
 			<label class="place" class:on={form.repositories.includes(r.name)}>
 				<input type="checkbox" checked={form.repositories.includes(r.name)} onchange={() => pick(r.name)} />
@@ -151,9 +166,12 @@
 		{/if}
 		<div class="fields">
 			<label class="fld">Every day at<input class="mono" type="time" bind:value={form.time} /></label>
-			<label class="fld num">Keep daily<input inputmode="numeric" bind:value={form.daily} /></label>
-			<label class="fld num">Keep monthly<input inputmode="numeric" bind:value={form.monthly} /></label>
+			{#if form.repositories.length || !form.systems.length}
+				<label class="fld num">Keep daily<input inputmode="numeric" bind:value={form.daily} /></label>
+				<label class="fld num">Keep monthly<input inputmode="numeric" bind:value={form.monthly} /></label>
+			{/if}
 		</div>
+		{#if form.repositories.length && form.systems.length}<p class="small muted" style="margin: 0">These numbers are for the repositories. {form.systems.join(', ')} {form.systems.length === 1 ? 'keeps' : 'keep'} every copy.</p>{/if}
 		{#if planErr}<p class="note err" role="alert">{planErr}</p>{/if}
 		{#if plan}
 			{#each plan.warnings as w, i (i)}<p class="note warn">{w}</p>{/each}
@@ -172,7 +190,7 @@
 	<section class="card stack" aria-labelledby="rs-h">
 		<h2 id="rs-h">Recovery sheet</h2>
 		{#if !sheet}
-			<p class="t2" style="margin: 0">It shows the password of each repository that holds this NAS's settings, so Packrat asks who you are first. The log notes that it was shown.</p>
+			<p class="t2" style="margin: 0">It shows the password of each place that holds this NAS's settings, so Packrat asks who you are first. The log notes that it was shown.</p>
 			<form class="stack" onsubmit={show}>
 				<div class="fields">
 					<label class="fld grow">Your admin password<input type="password" bind:value={password} autocomplete="current-password" required /></label>
@@ -182,7 +200,7 @@
 				<div class="row" style="gap: 8px"><button type="button" class="btn tall" onclick={closeSheet}>Cancel</button><button class="primary" disabled={busy || !password}>{busy ? 'Checking…' : 'Show the sheet'}</button></div>
 			</form>
 		{:else}
-			<p class="note warn">Print it or save it somewhere that isn't this NAS. Whoever has it can read every secret in the backup.</p>
+			<p class="note warn">Print it or save it somewhere that isn't this NAS{linkedNames ? `, and not on ${linkedNames}` : ''}. Whoever has it can read every secret in the backup.</p>
 			<div class="sheet" id="recovery-sheet">
 				<div><strong class="title">{sheet.hostname} · recovery sheet</strong><div class="small muted" style="margin-top: 4px">{day(sheet.date)} · Packrat {sheet.packrat} · {sheet.distribution}</div></div>
 				{#each sheet.repos as r (r.name)}
@@ -200,7 +218,7 @@
 {:else if !view.on}
 	<section class="card stack" aria-labelledby="so-h">
 		<h2 id="so-h">Back up this NAS's settings</h2>
-		<p class="t2" style="margin: 0">If the system disk fails, your pools can be imported again. Users, shares, backup plans, notifications, keys and passwords can't: they are only on that disk. Packrat can keep a copy in a restic repository and bring them back on a fresh install.</p>
+		<p class="t2" style="margin: 0">If the system disk fails, your pools can be imported again. Users, shares, backup plans, notifications, keys and passwords can't: they are only on that disk. Packrat can keep a copy in a restic repository or on a linked system, and bring them back on a fresh install.</p>
 		<div><h3>In it</h3><p class="t2">Packrat's settings, secrets and dataset keys · SMB passwords · WireGuard's and the reverse proxy's files · compose files kept on the system disk</p></div>
 		<div><h3>Not in it</h3><p class="t2">The operating system, home folders, job history, and apps' data</p></div>
 		{#if msg}<p class="note info" role="status">{msg}</p>{/if}
@@ -214,16 +232,29 @@
 		</div>
 		{#if !view.sheet.saved || !view.sheet.current}
 			<div class="note warn">
-				<strong class="title-line">{view.sheet.saved ? 'Save the recovery sheet again' : 'Save the recovery sheet'}</strong>
-				{view.sheet.saved ? `The one saved ${day(view.sheet.saved)} no longer matches: a repository, its login or its password changed since.` : "Without it, this backup can't be opened when the system disk is gone: the repository's password is in the settings themselves."}
+				<strong class="title-line">{view.sheet.saved ? 'Save a new recovery sheet' : 'Save the recovery sheet'}</strong>
+				{view.sheet.saved ? `The one saved ${day(view.sheet.saved)} no longer matches: a place, its login or its password changed since. Without the right password, the copies can’t be opened when the system disk is gone.` : "Without it, this backup can't be opened when the system disk is gone: its password is in the settings themselves."}
 				<div style="margin-top: 10px"><button class="btn tall" onclick={openSheet}>Recovery sheet…</button></div>
 			</div>
 		{/if}
+		<div>
+			<h3 id="st-w">Where they go</h3>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="tbl" role="region" aria-labelledby="st-w" tabindex="0">
+				<table>
+					<thead><tr><th scope="col">Place</th><th scope="col">Helps if</th><th scope="col">Last run</th><th scope="col">Copies</th></tr></thead>
+					<tbody>
+						{#each picked as r (r.run)}
+							<tr><th scope="row">{#if r.linked}<span class="mono">{r.name}</span> (linked){:else}<a class="mono" href="/backups?repo={encodeURIComponent(r.name)}" title={r.where}>{r.name}</a>{/if}</th><td>{helps[r.survives]}</td>
+								<td>{r.last ? `${when(r.last.finished)} · ${r.last.result || r.last.state}` : 'Not run yet'}</td><td class="nowrap">{r.error || r.reading ? '—' : `${copiesOf(r)}${r.linked ? ', all kept' : ''}`}</td></tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		</div>
 		<dl class="facts big">
-			<dt>Goes to</dt><dd>{#each picked as r, i (r.name)}{i ? ', ' : ''}<a class="mono" href="/backups?repo={encodeURIComponent(r.name)}">{r.name}</a> <span class="muted">({r.where})</span>{/each}</dd>
 			<dt>Schedule</dt><dd>{view.schedule}{view.next ? ` · next ${when(view.next)}` : ''}</dd>
-			<dt>Keep</dt><dd>{view.keep_text}</dd>
-			<dt>Last run</dt><dd>{#each picked as r (r.name)}<div>{picked.length > 1 ? r.name + ': ' : ''}{r.last ? `${when(r.last.finished)} · ${r.last.result || r.last.state}` : 'Not run yet'}</div>{/each}</dd>
+			{#if view.repositories.length}<dt>Keep</dt><dd>{view.keep_text}{picked.some((r) => r.linked) ? ', in the repositories' : ''}</dd>{/if}
 			<dt>In it</dt><dd>{inIt}</dd>
 			<dt>Not in it</dt><dd>The operating system, home folders, job history, and apps' data</dd>
 			<dt>Recovery sheet</dt><dd>{view.sheet.saved ? `Saved ${day(view.sheet.saved)} · ${view.sheet.current ? 'still right' : 'no longer matches'}` : 'Not saved yet'}</dd>
@@ -232,13 +263,14 @@
 		<div>
 			<h3>Copies</h3>
 			{#each picked.filter((r) => r.error || r.reading) as r (r.name)}<p class="note {r.error ? 'err' : 'info'}" style="margin-bottom: 8px">{r.error ? `${r.name} can't be read: ${r.error}` : `Reading ${r.name}…`}</p>{/each}
-			{#each view.copies.slice(0, 20) as c (c.repository + c.id)}
-				<div class="point"><span class="at">{when(c.time)}</span><span class="mono small muted">{c.repository}</span><span class="small muted spacer">{c.size_bytes ? bytes(c.size_bytes) : ''}</span></div>
+			{#each view.copies.slice(0, 20) as c ((c.system ?? c.repository) + c.id)}
+				<div class="point"><span class="at">{when(c.time)}</span><span class="mono small muted">{c.system ?? c.repository}</span><span class="small muted spacer">{c.size_bytes ? bytes(c.size_bytes) : ''}</span></div>
 			{:else}
 				<p class="small muted" style="margin: 0">No copies yet.</p>
 			{/each}
 			{#if view.copies.length > 20}<p class="small muted" style="margin: 8px 0 0">The newest 20 of {view.copies.length}: <span class="mono">pkr settings list</span> shows them all.</p>{/if}
 		</div>
+		<p class="small muted" style="margin: 0">To bring settings back on this NAS: <a href="/setup?restore=new">Restore settings…</a> On a fresh install, first-run setup offers it.</p>
 		{#if msg}<p class="note info" role="status">{msg}</p>{/if}
 		{#if err}<p class="note err" role="alert">{err}</p>{/if}
 		{#if turningOff}
@@ -270,6 +302,15 @@
 	.place { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid var(--bd); border-radius: 10px; cursor: pointer; }
 	.place.on { border-color: var(--ac); background: var(--as); }
 	.place input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ac); flex: none; }
+	.place.off { cursor: default; background: var(--sb); }
+	.group { margin: 4px 0 0; }
+	.tbl { overflow-x: auto; }
+	table { width: 100%; min-width: 440px; border-collapse: collapse; font-size: 13px; }
+	thead th { text-align: left; font-size: 12px; font-weight: 500; color: var(--mu); padding: 8px; }
+	tbody th { text-align: left; font-weight: 500; padding: 11px 8px; vertical-align: top; }
+	tbody tr { border-top: 1px solid var(--bd); }
+	td { padding: 11px 8px; vertical-align: top; overflow-wrap: anywhere; }
+	.nowrap { white-space: nowrap; }
 	.what { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 	.what strong { font-size: 14px; font-weight: 500; }
 	.warn-t { color: var(--wn); }

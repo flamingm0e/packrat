@@ -1,6 +1,6 @@
 # Restore a NAS's settings
 
-The system disk failed, or you moved your disks to a new machine. Your pools are still on their disks; users, shares, backup plans, keys and passwords come back from the [settings backup](backups.md#this-nass-settings). You need its **recovery sheet**, which has the repository's address, login and password.
+The system disk failed, or you moved your disks to a new machine. Your pools are still on their disks; users, shares, backup plans, keys and passwords come back from the [settings backup](backups.md#this-nass-settings). You need its **recovery sheet**, which has the address, login and password of the place it's in.
 
 The new system doesn't have to be the same distribution: Packrat makes each thing anew with its usual commands, and doesn't copy the old system's files over the new one. A backup from a newer Packrat is refused, with the version to install.
 
@@ -23,6 +23,7 @@ Enter the [setup code](setup.md#the-setup-code), then choose **Restore from a ba
 Pick the kind of place and fill in what the sheet says:
 
 - **Pool here:** the backup is on one of this machine's own disks. Packrat mounts the pool read-only for just as long as it takes to read the backup, and writes nothing to it. A pool the old NAS never let go of asks you first to confirm that the old NAS is off. Not for SnapRAID: its folders are spread over several disks, so import the pool under Storage first.
+- **Linked system:** the backup is on another Packrat this NAS was linked to. See [below](#from-a-linked-system).
 - **REST server**, **S3**, **B2** or **rclone:** the address and keys. For rclone, paste the remote's lines from the sheet.
 
 ![Where the backup is](images/restore-connect.png)
@@ -30,6 +31,22 @@ Pick the kind of place and fill in what the sheet says:
 To read the backup, Packrat needs restic, and to see your pools it needs their tools (OpenZFS, for example). If something is missing, the page lists it with the exact commands. **Install** installs only that, and switches Packrat from read-only to managing.
 
 **Look for backups** lists the copies by date. With a SnapRAID pool in the backup, Packrat also looks into the unmounted disks read-only to find the pool's, which wakes them.
+
+### From a linked system
+
+The other NAS can't open the backup, and doesn't give it to anyone who knows this NAS's name. So its admin has to say yes.
+
+1. On the other system, make a [link code](systems.md): System › **Systems** › **Make a link code**, **Watch only**.
+2. Here, pick **Linked system** and enter its address, the code and **This NAS's old name**, as on the sheet. **Check the system** shows its certificate: compare it with the sheet's. **Link and ask for the backup** links the two, which switches Packrat from read-only to managing.
+   ![Linked system: its address, a link code, and the certificate to compare](images/restore-linked.png)
+3. The page waits. On the other system, open Backups › **Copies from other systems** › this NAS's old name, compare the certificate of **The one that asks** with the one on the waiting page, and pick [Hand the copies over](backups.md#hand-copies-to-a-reinstalled-system). You can close the page here and come back.
+   ![Waiting for the other system's admin](images/restore-linked-waiting.png)
+4. Enter the backup's password from the sheet, and pick a date. The rest is as with any other place.
+   ![The backup, and the datasets the other system keeps too](images/restore-linked-found.png)
+
+Afterwards the page also lists the datasets the other system keeps, with **Bring back…**: with their pool gone, make a new one with the same name first. The link itself stays, and the settings backup goes on there once you resume it.
+
+![After the restore: pools that are missing, and the datasets vault-deb keeps](images/restore-linked-done.png)
 
 ### What comes back
 
@@ -54,7 +71,7 @@ Untick a group to leave it out. **Show the commands** lists every command and fi
 - **Stacks** are listed with their compose files, not started. A stack with a file that can't be written isn't listed yet, and the restore names the file: make room or put the file there yourself, then restore again. Files that are there already are never overwritten.
 - **Remote access** (dynamic DNS, the WireGuard server and connections, Pangolin, the reverse proxy) comes back turned off, and so do replication and two-way syncs: they must not run on two systems at once.
 - **The network isn't changed.** A wrong address would cut you off. The old settings are shown at the end.
-- **Tailscale** can't be restored: sign in again. Linked systems have to be linked again too, and the [Beszel agent](beszel.md) connected again.
+- **Tailscale** can't be restored: sign in again. Linked systems have to be linked again too (except the one the backup came from), and the [Beszel agent](beszel.md) connected again.
 
 ### The run
 
@@ -115,6 +132,29 @@ Backup plans and sync jobs (jobs)       hourly               restored           
 (dry run: nothing was changed)
 ```
 
+From a linked system, `pkr` asks for the link code, waits for the other admin's yes, then asks for the password:
+
+```console
+$ sudo pkr settings restore --from-system 192.0.2.40:8484 --name vault-dev
+Link code from the other system (System › Systems there, or pkr systems code --watch-only):
+
+vault-deb answered (Debian GNU/Linux 13 (trixie) · Packrat v1.12.2). Its certificate is
+  7E:8C:9F:…:47:B6
+Check that it's the one on your recovery sheet.
+
+Note: Links this NAS to vault-deb as vault-dev, watch only.
+
+Apply this plan? [y/N] y
+
+Waiting for vault-deb: its admin has to confirm that this is the same NAS as before.
+There, open Backups › Copies from other systems › vault-dev, or run: pkr systems copies vault-dev   (it shows the command for your yes)
+This NAS's certificate, to compare:
+  79:25:57:…:34:C2
+If you press Ctrl+C, go on later with: pkr settings restore --from-system vault-deb
+vault-deb also keeps 3 datasets of vault-dev. To bring them back after the settings: pkr replication copies vault-deb
+Password (on the recovery sheet):
+```
+
 Without `--dry-run`, `pkr` asks the review's questions and then restores. Give answers beforehand with `--answer`, as the review shows them. After the restore:
 
 ```console
@@ -160,4 +200,11 @@ All of it is in the [command line reference](cli.md#pkr-settings).
 ```sh
 PACKRAT_URL=https://VM:8484 PACKRAT_SETUP_CODE=CODE PACKRAT_RESTORE_REPO=http://SERVER/PATH/ PACKRAT_RESTORE_PASS=PASSWORD \
   node dev/docs/screenshots.mjs restore-start restore-connect restore-review restore-running restore-done
+```
+
+`restore-linked*` come from another fresh VM, named as the dev VM, with a watch-only code from the Debian dev VM that keeps its copies. `restore-linked-waiting` links; hand the copies over there before `restore-linked-found`, which needs `PACKRAT_RESTORE_PASS`. `restore-linked-done` is after the restore, with the restored admin's password in `PACKRAT_PASS`:
+
+```sh
+PACKRAT_URL=https://VM:8484 PACKRAT_SETUP_CODE=CODE PACKRAT_LINK_URL=HOST:8484 PACKRAT_LINK_CODE=CODE PACKRAT_RESTORE_NAME=vault-dev \
+  node dev/docs/screenshots.mjs restore-linked restore-linked-waiting
 ```

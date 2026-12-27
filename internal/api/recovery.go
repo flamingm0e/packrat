@@ -188,6 +188,43 @@ func (s *Server) recoveryPools(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"pools": ps})
 }
 
+// recoveryLinked lists the linked systems the backup could be on. The
+// certificate is this NAS's: the other system's admin compares it.
+func (s *Server) recoveryLinked(w http.ResponseWriter, r *http.Request) {
+	ls, err := s.Recovery.LinkedSources(r.Context())
+	if err != nil {
+		writeRecoveryError(w, err)
+		return
+	}
+	fp := ""
+	if s.Systems != nil {
+		fp = s.Systems.Fingerprint
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"systems": ls, "certificate": fp})
+}
+
+func (s *Server) recoveryLinkedCheck(ctx context.Context, q recovery.LinkedRequest, _ string) (any, error) {
+	return s.Recovery.CheckLinked(ctx, q.Address, q.Code)
+}
+
+// RecoveryLink is POST /api/v1/recovery/linked.
+type RecoveryLink struct {
+	recovery.LinkedRequest
+	Managing bool `json:"managing,omitempty"` // the person was told it switches modes
+}
+
+func (s *Server) recoveryLink(ctx context.Context, q RecoveryLink, user string) (any, error) {
+	if err := s.recoveryManage(q.Managing, user); err != nil {
+		return nil, err // reading the copies there needs an SSH key here
+	}
+	l, err := s.Recovery.LinkOld(ctx, q.LinkedRequest)
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("system linked to restore from", "name", l.Name, "as", l.As, "user", user)
+	return l, nil
+}
+
 func (s *Server) recoveryNeeds(w http.ResponseWriter, r *http.Request) {
 	n, err := s.Recovery.Needs(r.Context(), r.URL.Query().Get("kind"))
 	if err != nil {

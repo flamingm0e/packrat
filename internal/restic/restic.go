@@ -77,7 +77,9 @@ type Manager struct {
 	// AppData lists the managed stacks and what a plan can take of them
 	// (package docker; nil: plans take folders only).
 	AppData func(ctx context.Context, plan string, sizes bool) ([]appdata.Stack, error)
-	mu      sync.Mutex
+	// Linked: the linked systems, for the settings backup (Phase 21).
+	Linked Linked
+	mu     sync.Mutex
 
 	// plans: each plan's snapshots, by plan name
 	plans   stale.Cache[cached]
@@ -121,6 +123,8 @@ func RepoArg(r config.Repo) string {
 		return "rclone:" + r.Remote + ":" + strings.Trim(r.Path, "/")
 	case "rest":
 		return "rest:" + r.URL
+	case "linked":
+		return "rclone:" + r.System + ":"
 	}
 	return r.Path
 }
@@ -136,6 +140,8 @@ func Where(r config.Repo) string {
 		return "rclone remote · " + r.Remote + ":" + strings.Trim(r.Path, "/")
 	case "rest":
 		return "REST server · " + r.URL
+	case "linked":
+		return "Linked system · " + r.System
 	}
 	return r.Path
 }
@@ -601,6 +607,9 @@ var (
 	ErrStale = errors.New("the plan changed since you reviewed it; review the new plan and apply again")
 )
 
+// Message is an error without ErrInput's prefix.
+func Message(err error) string { return strings.TrimPrefix(err.Error(), ErrInput.Error()+": ") }
+
 func inputErr(f string, a ...any) error { return fmt.Errorf("%w: %s", ErrInput, fmt.Sprintf(f, a...)) }
 
 // Plan works out a change. Allowed in read-only mode.
@@ -635,7 +644,7 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 			return nil, inputErr("choose the repository the plan backs up to (Backups › restic repositories, or pkr restic repo add)")
 		}
 		repo, ok := cfg.Repo(p.Repository)
-		if !ok {
+		if !ok || repo.Repo.Kind == "linked" { // the settings backup's own
 			return nil, inputErr("there is no restic repository %s: add it first (pkr restic repo add %s --repo …)", p.Repository, p.Repository)
 		}
 		p.Repo = repo.Repo
@@ -1347,9 +1356,12 @@ func (m *Manager) Prepare(name string, check bool) (string, []string, error) {
 		cmds = stackCommands(p, cmds[0])
 	}
 	if isSettings(p) {
-		title = "Backup · this NAS's settings to " + p.Repository
+		title = "Backup · this NAS's settings to " + PlaceName(p.Repository)
 		cmds = append([]string{"write machine.json and the compose files on the system disk to " + sys.SettingsStage + " (root only)",
 			strings.Join(sys.SambaExport("<user>"), " ") + "   (each of Samba's users, if Samba is installed)"}, cmds...)
+		if p.Repo.Kind == "linked" {
+			cmds = append([]string{"ask " + p.Repo.System + " whether it still stores this NAS's settings, try the connection, and make the repository there again if its admin removed it"}, cmds...)
+		}
 	}
 	if p.Repo.AppendOnly {
 		return title, cmds, nil

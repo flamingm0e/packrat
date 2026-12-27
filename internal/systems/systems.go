@@ -615,6 +615,8 @@ type LinkRequest struct {
 	Fingerprint string `json:"fingerprint"` // the one the person checked
 	Access      string `json:"access"`      // full (default) or watch
 	Color       int    `json:"color,omitempty"`
+	// As: link under this name, not this NAS's own (a restore, as the old NAS).
+	As string `json:"-"`
 }
 
 // Link uses the link code and keeps the token the other system gives.
@@ -658,8 +660,12 @@ func (m *Manager) Link(ctx context.Context, q LinkRequest) (Link, error) {
 			return Link{}, inputErr("that system is already linked, as %s (%s)", l.Name, l.URL)
 		}
 	}
+	as := q.As
+	if as == "" {
+		as = m.Name()
+	}
 	var j Joined
-	err = call(ctx, cl, "POST", u+"/api/v1/systems/join", "", map[string]string{"code": q.Code, "name": m.Name(), "access": q.Access}, &j)
+	err = call(ctx, cl, "POST", u+"/api/v1/systems/join", "", map[string]string{"code": q.Code, "name": as, "access": q.Access}, &j)
 	if err != nil {
 		return Link{}, reachErr(u, err)
 	}
@@ -673,7 +679,7 @@ func (m *Manager) Link(ctx context.Context, q LinkRequest) (Link, error) {
 	if color == 0 {
 		color = freeColor(c.Links, j.Name)
 	}
-	l := config.SystemLink{Name: j.Name, URL: u, Fingerprint: q.Fingerprint, Token: j.Token, Access: j.Access, Color: color, LinkedAt: m.now().UTC()}
+	l := config.SystemLink{Name: j.Name, URL: u, Fingerprint: q.Fingerprint, Token: j.Token, Access: j.Access, Color: color, LinkedAt: m.now().UTC(), As: as}
 	err = m.Store.UpdateSystems(func(c *config.Systems) error {
 		c.Links = slices.DeleteFunc(c.Links, func(x config.SystemLink) bool { return strings.EqualFold(x.Name, l.Name) })
 		c.Links = append(c.Links, l)
@@ -723,11 +729,12 @@ type Link struct {
 	Access      string    `json:"access"`
 	Color       int       `json:"color"`
 	LinkedAt    time.Time `json:"linked_at"`
+	As          string    `json:"as,omitempty"` // this NAS's name there
 	Status
 }
 
 func (m *Manager) view(l config.SystemLink) Link {
-	v := Link{Name: l.Name, URL: l.URL, Fingerprint: l.Fingerprint, Access: l.Access, Color: l.Color, LinkedAt: l.LinkedAt, Status: Status{State: "unknown"}}
+	v := Link{Name: l.Name, URL: l.URL, Fingerprint: l.Fingerprint, Access: l.Access, Color: l.Color, LinkedAt: l.LinkedAt, As: l.As, Status: Status{State: "unknown"}}
 	m.mu.Lock()
 	if s := m.state[l.Name]; s != nil {
 		v.Status = *s

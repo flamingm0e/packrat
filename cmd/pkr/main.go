@@ -65,7 +65,7 @@ Commands:
   systems allow-copies NAME --pool POOL [--limit 12T|none] [--always-keep daily=7]
                        Let a linked system store its copies here (also changes the limit and what's kept)
   systems stop-copies NAME    Take no more copies from it (the ones here stay)
-  systems remove-copies NAME  Delete its copies here [--confirm NAME]
+  systems remove-copies NAME  Delete its copies here [--settings: only the ones of its settings] [--confirm NAME]
   systems hand-over NAME --from NAME@DATE
                        A reinstalled NAS linked again: let it have the copies the earlier one left here
   systems refuse-copies NAME  It isn't the same NAS: it gets none of them (they stay here)
@@ -296,13 +296,16 @@ Commands:
                        review, as a job: a name that's taken gets (restored) [--dry-run] [--yes] [--wait]
   settings list        The backup of this NAS's own settings: where it goes, its copies, the recovery sheet
   settings backup      Back the settings up now [--wait]
-  settings backup --repository NAME[,NAME] [--at HH:MM] [--keep daily=14,monthly=12]   Turn it on or change it
+  settings backup [--repository NAME[,NAME]] [--to-system NAME[,NAME]] [--at HH:MM] [--keep daily=14,monthly=12]
+                       Turn it on or change it: restic repositories, linked systems, or both (none: no more there)
   settings backup --off   Stop (the copies stay)
   settings restore --repository PLACE [--on-pool POOL] [--backup ID] [--leave-out GROUP,…] [--answer QUESTION=ANSWER,…]   Bring back a NAS's settings from its backup (--dry-run: the review only)
+  settings restore --from-system ADDRESS --name OLD-NAME [--code CODE]   The same from a linked system: asks for a link code made there,
+                       then waits until its admin hands the copies over (a linked system's name: go on with that link)
   settings restore      Go on with the loaded backup, or with what waited for a pool; status: where it stands; forget: drop the backup
   settings resume [NAME]  Set the plans, jobs and schedules a restore paused going again
   settings turn-on [NAME] --old-nas-off   Turn on what must not run on two systems
-  settings sheet [FILE]   The recovery sheet: the repositories' addresses, logins and passwords (secret)
+  settings sheet [FILE]   The recovery sheet: the places' addresses, logins and passwords (secret)
   restic repo [list]   restic repositories: where, the plans that use them, last check and prune
   restic repo show <name>   Where it is, its plans, checks, prune and locks (read now)
   restic repo add <name> --repo DIR | s3:https://HOST/BUCKET[/PREFIX] | b2:BUCKET[:PREFIX] | rclone:REMOTE:PATH
@@ -532,14 +535,15 @@ func main() {
 	addr := fs.String("addr", os.Getenv("PKR_ADDR"), "packratd HTTP address (e.g. http://nas:8484); overrides -socket")
 	asJSON := fs.Bool("json", false, "print raw JSON")
 	viaSystem := fs.String("system", "", "run the command on a linked system, through this NAS (see pkr systems)")
-	sf2 := sysFlags{code: fs.String("code", "", "systems link: the link code the other system made"),
+	sf2 := sysFlags{code: fs.String("code", "", "systems link, settings restore --from-system: the link code the other system made"),
 		access:      fs.String("access", "", "systems set: full or watch"),
 		fingerprint: fs.String("fingerprint", "", "systems link: the other system's fingerprint, checked instead of asking"),
 		color:       fs.Int("color", 0, "systems link/set: the link's color, 1 to 6"),
 		watchOnly:   fs.Bool("watch-only", false, "systems code: at most watch only; systems link: ask for watch only")}
 	cpf := copyFlags{pool: fs.String("pool", "", "systems allow-copies: the ZFS pool its copies go to"), limit: fs.String("limit", "", "systems allow-copies: the most space they may take, like 12T or 500G (none: no limit)"),
 		always: fs.String("always-keep", "", "systems allow-copies: what this NAS never removes, whatever the other system's plans say, e.g. daily=7")}
-	toSystem := fs.String("to-system", "", "replication create/set: send the copies to this linked system")
+	toSystem := fs.String("to-system", "", "replication create/set: send the copies to this linked system; settings backup: linked systems, comma-separated")
+	onlySettings := fs.Bool("settings", false, "systems remove-copies: only the copies of its settings")
 	po := poolFlags{
 		as: fs.String("as", "", "pool import, pool adopt (mdadm): new name; replication bring-back: the new dataset"), mount: fs.String("mount", "", "pool import, adopt, mount (mdadm): mount point"),
 		dryRun: fs.Bool("dry-run", false, "show the plan only"), yes: fs.Bool("yes", false, "apply without asking"),
@@ -594,7 +598,7 @@ func main() {
 	df := dsFlags{preset: fs.String("preset", "", "dataset create: general, media, db or backup"), volume: fs.String("volume", "", "dataset create: make a volume (zvol) of SIZE"),
 		quota: fs.String("quota", "", "dataset create: quota (e.g. 2T)"), encrypt: fs.String("encrypt", "", "dataset create: passphrase or keyfile"),
 		recursive: fs.Bool("recursive", false, "dataset destroy: also its children and snapshots; subvolume delete: also the subvolumes inside it; snapshot and replication create/set: also the datasets inside")}
-	svf := subvolFlags{preset: df.preset, recursive: df.recursive, name: fs.String("name", "", "subvolume snapshot: the snapshot's name (default manual-DATE-TIME); ddns set: the host name; apps add/set: the tile's name"),
+	svf := subvolFlags{preset: df.preset, recursive: df.recursive, name: fs.String("name", "", "subvolume snapshot: the snapshot's name (default manual-DATE-TIME); ddns set: the host name; apps add/set: the tile's name; settings restore --from-system: this NAS's old name"),
 		withSnaps: fs.Bool("with-snapshots", false, "subvolume delete: also its snapshots")}
 	uf := userFlags{uid: fs.Int("uid", 0, "user add: UID (default: the next free one)"), gid: fs.Int("gid", 0, "group add: GID (default: the next free one from 3000)"),
 		fullName: fs.String("full-name", "", "user add/set: full name"), groups: fs.String("groups", "", "user add/set: Packrat groups, comma-separated"),
@@ -697,10 +701,11 @@ func main() {
 	rsf := restoreFlags{pool: fs.String("on-pool", "", "settings restore: the pool here the backup's folder is on"),
 		backup:     fs.String("backup", "", "settings restore: the backup's ID (default: the newest)"),
 		leaveOut:   fs.String("leave-out", "", "settings restore: groups to leave out, comma-separated, as the review names them; restic create/set: what not to back up of a stack, STACK:FOLDER or STACK:VOLUME[,…]"),
+		fromSystem: fs.String("from-system", "", "settings restore: the linked system the backup is on: its address (HOST:8484), or its name once it's linked"),
 		answer:     fs.String("answer", "", "settings restore: answers to the review's questions, QUESTION=ANSWER[,…]"),
 		rcloneConf: fs.String("rclone-conf", "", "settings restore: a file with the rclone remote's lines from the recovery sheet"),
 		oldOff:     fs.Bool("old-nas-off", false, "settings restore, turn-on: the old NAS is off, or no longer has these disks and settings")}
-	rf.leaveOut = rsf.leaveOut
+	rf.leaveOut, rsf.name, rsf.code = rsf.leaveOut, svf.name, sf2.code
 	rf.stacks = fs.String("stacks", "", "restic create/set: stacks to back up, comma-separated (pkr restic stacks lists them; \"\": none)")
 	rf.stop = fs.String("stop", "", "restic create/set: stop these of the plan's stacks during their backup, comma-separated (\"\": none)")
 	rf.take = fs.String("take", "", "restic create/set: what to back up of a stack that isn't by default, STACK:FOLDER or STACK:VOLUME[,…]")
@@ -896,7 +901,7 @@ func main() {
 	case "settings list", "settings ls", "settings":
 		err = cmdSettingsList(c, out)
 	case "settings backup":
-		err = cmdSettingsBackup(c, out, po, uf, mf, snf, rf)
+		err = cmdSettingsBackup(c, out, po, uf, mf, snf, rf, *toSystem)
 	case "settings restore":
 		switch at(args, 2) {
 		case "":
@@ -990,7 +995,11 @@ func main() {
 	case "systems copies":
 		err = cmdCopies(c, out, at(args, 2))
 	case "systems allow-copies", "systems stop-copies", "systems remove-copies":
-		err = cmdCopiesChange(c, out, strings.TrimSuffix(args[1], "-copies"), at(args, 2), cpf, po, uf.set)
+		action := strings.TrimSuffix(args[1], "-copies")
+		if action == "remove" && *onlySettings {
+			action = "remove_settings"
+		}
+		err = cmdCopiesChange(c, out, action, at(args, 2), cpf, po, uf.set)
 	case "systems hand-over":
 		err = cmdCopiesChange(c, out, "hand_over", at(args, 2), cpf, po, uf.set)
 	case "systems refuse-copies":

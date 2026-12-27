@@ -32,6 +32,11 @@ type CopySender struct {
 	// ReadBack: its account may send its own copies back (allowed since
 	// Packrat 1.12.1; the ones allowed before get it when they're saved again).
 	ReadBack bool `toml:"read_back,omitempty"`
+	// Settings: it may keep its settings backup here too (allowed since
+	// Packrat 1.12.2; the ones allowed before get it when they're saved again).
+	Settings bool `toml:"settings,omitempty"`
+	// SettingsPlan is when its settings backup runs, as it told this NAS.
+	SettingsPlan CopySettings `toml:"settings_plan,omitzero"`
 	// Refused: the token hash of a system that linked under this name and
 	// was refused the copies the earlier one left.
 	Refused string `toml:"refused,omitempty"`
@@ -49,6 +54,13 @@ type CopyLink struct {
 	LastSeen    time.Time `toml:"last_seen,omitzero"`
 	Addr        string    `toml:"addr,omitempty"`
 	Certificate string    `toml:"certificate,omitempty"` // SHA-256, AA:BB:…
+}
+
+// CopySettings is a sender's settings backup.
+type CopySettings struct {
+	On    bool      `toml:"on" json:"on"`
+	Time  string    `toml:"time,omitempty" json:"time,omitempty"` // daily, HH:MM
+	Since time.Time `toml:"since,omitzero" json:"since,omitzero"`
 }
 
 // CopyPlan is a sender's replication plan, as it told this NAS.

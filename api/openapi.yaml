@@ -490,11 +490,32 @@ paths:
       operationId: recoveryPools
       responses:
         "200": { description: "Pools", content: { application/json: { schema: { type: object, properties: { pools: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string }, engine: { type: string }, disks: { type: integer }, found: { type: integer }, in_use: { type: boolean }, other_system: { type: boolean, description: "Another system used it last: reading it needs old_off" }, cannot: { type: string } } } } } } } } }
+  /api/v1/recovery/linked:
+    get:
+      summary: "The linked systems a settings backup could be on, each asked now: whether it's ready to be read, or waits for the admin there to hand the copies over (pkr systems hand-over); and this NAS's certificate, which they compare. Works in read-only mode."
+      operationId: recoveryLinked
+      responses:
+        "200": { description: "Systems", content: { application/json: { schema: { type: object, properties: { certificate: { type: string }, systems: { type: array, items: { $ref: "#/components/schemas/RecoveryLinkedSource" } } } } } } }
+    post:
+      summary: "Link to the system the backup is on, watch only, under the old NAS's name. That opens nothing by itself: the admin there says whether it's the same NAS. On a read-only Packrat this switches to managing, which the request has to say (managing)."
+      operationId: recoveryLink
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [address, code, fingerprint, name], properties: { address: { type: string }, code: { type: string, description: "A link code made there" }, fingerprint: { type: string, description: "The certificate the person checked, from /recovery/linked/check" }, name: { type: string, description: "The old NAS's name, as on the recovery sheet" }, managing: { type: boolean } } } } } }
+      responses:
+        "200": { description: "The system, linked", content: { application/json: { schema: { $ref: "#/components/schemas/RecoveryLinkedSource" } } } }
+        "400": { description: "Invalid request", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/recovery/linked/check:
+    post:
+      summary: "Reach a system with { address, code }, to compare its certificate with the recovery sheet's before linking. Nothing is saved, and the code can still be used. Works in read-only mode."
+      operationId: recoveryLinkedCheck
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [address, code], properties: { address: { type: string }, code: { type: string } } } } } }
+      responses:
+        "200": { description: "{ url, name, about, fingerprint, cap, how }" }
+        "400": { description: "Invalid request", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/recovery/tools:
     get:
       summary: "The tools that are missing to read a backup of this kind and see the pools here, with the plan that installs them. Works in read-only mode."
       operationId: recoveryNeeds
-      parameters: [{ name: kind, in: query, schema: { type: string, enum: [local, rest, s3, b2, rclone] } }]
+      parameters: [{ name: kind, in: query, schema: { type: string, enum: [local, rest, s3, b2, rclone, linked] } }]
       responses:
         "200": { description: "Missing tools", content: { application/json: { schema: { type: object, properties: { missing: { type: array, items: { type: object, properties: { key: { type: string }, name: { type: string }, why: { type: string } } } }, plan: { type: object, description: "As POST /api/v1/system/tools/plan" }, cannot: { type: string } } } } } }
     post:
@@ -588,14 +609,14 @@ paths:
     post: { summary: "Close the restore's result page: ends the cookie of /recovery/begin, and drops the loaded backup when nothing waits for it.", operationId: recoveryFinish, responses: { "200": { description: Closed } } }
   /api/v1/settings-backup:
     get:
-      summary: "The backup of this NAS's own settings (Phase 18): where it goes, when, what it keeps, every restic repository it could go to (what a copy there survives, who else uses it), its copies, what is in it, and whether the saved recovery sheet still matches. Run it with POST /api/v1/jobs (task restic, pool = a repository's run, with its revision). fresh=1 reads the repositories again. Works in read-only mode."
+      summary: "The backup of this NAS's own settings (Phase 18): where it goes, when, what it keeps, every restic repository it could go to (what a copy there survives, who else uses it), every linked system it could go to, or why not; its copies, what is in it, and whether the saved recovery sheet still matches. Run it with POST /api/v1/jobs (task restic, pool = a repository's run, with its revision). fresh=1 reads the repositories again. Works in read-only mode."
       operationId: settingsBackup
       parameters: [{ name: fresh, in: query, schema: { type: string, enum: ["1"] } }]
       responses:
         "200": { description: The settings backup, content: { application/json: { schema: { $ref: "#/components/schemas/SettingsBackupView" } } } }
   /api/v1/settings-backup/plan:
     post:
-      summary: "Plan a change to the settings backup: set (turn it on, or other repositories, time or retention) or off. The review says that the copy holds every secret, and names the plans and other computers known to use the repositories. A repository on the system disk is refused when it is the only one. Changes nothing; works in read-only mode."
+      summary: "Plan a change to the settings backup: set (turn it on, or other repositories, linked systems, time or retention) or off. The review says that the copy holds every secret, and names the plans and other computers known to use the repositories. A repository on the system disk is refused when it is the only one. A linked system that can't take it is refused with the reason. Changes nothing; works in read-only mode."
       operationId: planSettingsBackup
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SettingsBackupRequest" } } } }
       responses:
@@ -603,7 +624,7 @@ paths:
         "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/settings-backup/apply:
     post:
-      summary: Apply a reviewed change to the settings backup. Needs managing mode and the plan's revision. It doesn't start a run.
+      summary: "Apply a reviewed change to the settings backup. Needs managing mode and the plan's revision. For a linked system it sets the SSH key up there, makes a password and an encrypted restic repository. It doesn't start a run."
       operationId: applySettingsBackup
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SettingsBackupRequest" } } } }
       responses:
@@ -612,7 +633,7 @@ paths:
         "409": { description: "Read-only mode (code read_only), or it changed since it was reviewed (code plan_changed). Nothing was changed.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/settings-backup/sheet:
     post:
-      summary: "The recovery sheet: the address, login and password of each repository that holds this NAS's settings, and the steps. Secret. A web session gives the signed-in admin's password again, and the code when two-factor login is on, throttled like a login; pkr on the NAS gives neither. Not for a linked system. The log notes that it was shown. Changes nothing; works in read-only mode."
+      summary: "The recovery sheet: the address, login and password of each repository or linked system that holds this NAS's settings, and the steps. Secret. A web session gives the signed-in admin's password again, and the code when two-factor login is on, throttled like a login; pkr on the NAS gives neither. Not for a linked system. The log notes that it was shown. Changes nothing; works in read-only mode."
       operationId: settingsSheet
       requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { password: { type: string }, code: { type: string } } } } } }
       responses:
@@ -2016,10 +2037,10 @@ paths:
         "400": { description: "invalid: no such link, the system isn't answering" }
   /api/v1/systems/remove:
     post:
-      summary: "Remove a link with { name }: here, and on the linked system when it answers. Returns { ok, warning }; warning says when the other system couldn't be told (its token stays there until revoked)."
+      summary: "Remove a link with { name }: here, and on the linked system when it answers. Returns { ok, warning, plans_off, settings_off }; warning says when the other system couldn't be told (its token stays there until revoked), plans_off the replication plans turned off because they sent there, settings_off whether this NAS's settings were backed up there."
       operationId: removeSystem
       responses:
-        "200": { description: "{ ok, warning }" }
+        "200": { description: "{ ok, warning, plans_off, settings_off }" }
         "400": { description: "invalid: no such link" }
   /api/v1/systems/peers/set:
     post:
@@ -2065,7 +2086,7 @@ paths:
         "403": { description: "peers_only: not called with a link's token" }
   /api/v1/systems/peer/copies:
     get:
-      summary: "A linked system asks whether this NAS stores its ZFS copies (Authorization: Bearer its token; a watch-only link is enough): { name, allowed, reason, waits (copies of an earlier system of its name are here, and an admin hasn't said whose they are), pool, dataset, account, port, host_keys (\"type base64\"), key (its public key, as known here), limit, used_bytes, free_bytes, always_keep, plans (a digest of its plans known here) }."
+      summary: "A linked system asks whether this NAS stores its ZFS copies (Authorization: Bearer its token; a watch-only link is enough): { name, allowed, reason, waits (copies of an earlier system of its name are here, and an admin hasn't said whose they are), pool, dataset, account, port, host_keys (\"type base64\"), key (its public key, as known here), limit, used_bytes, free_bytes, always_keep, settings ({ allowed, reason, on, time }: whether its settings backup may go here, and when it runs, as known here; absent before Packrat 1.12.2), plans (a digest of its plans known here) }."
       operationId: peerCopies
       responses:
         "200": { description: "Whether, where and how it may store copies" }
@@ -2095,6 +2116,14 @@ paths:
         "200": { description: "{ ok }" }
         "400": { description: "invalid" }
         "403": { description: "peers_only" }
+  /api/v1/systems/peer/copies/settings:
+    post:
+      summary: "A linked system says when its settings backup to this NAS runs: { settings: { on, time } } (daily). This NAS warns when it's overdue. Works in read-only mode."
+      operationId: peerCopiesSettings
+      responses:
+        "200": { description: "{ ok }" }
+        "400": { description: "invalid" }
+        "403": { description: "peers_only" }
   /api/v1/systems/peer/copies/ran:
     post:
       summary: "A linked system says a run of { plan } ended: this NAS removes that plan's old copies, by its keep rules but never below what it always keeps. Needs managing mode."
@@ -2115,13 +2144,13 @@ paths:
         "409": { description: "read_only" }
   /api/v1/copies:
     get:
-      summary: "Copies linked systems store here: per sender its permission (allowed, why not), state (ok, waiting, overdue, asks, off, unread), dataset, limit and space used, what's always kept, whether it may bring its copies back (read_back), its plans with when their newest copy arrived, and its datasets; asks when a system linked again under its name and whose the copies are is to be answered: { from (NAME@DATE), refused, old and now ({ linked_at, last_seen, addr, certificate }), readable, encrypted (dataset names) }; and the ZFS pools here. Works in read-only mode."
+      summary: "Copies linked systems store here: per sender its permission (allowed, why not), state (ok, waiting, overdue, asks, off, unread), dataset, limit and space used, what's always kept, whether it may bring its copies back (read_back), whether its settings backup may go here (takes_settings), its plans with when their newest copy arrived, its datasets, and settings, its settings backup ({ allowed, on, time, copies, newest, used_bytes, overdue, detail }); asks when a system linked again under its name and whose the copies are is to be answered: { from (NAME@DATE), refused, old and now ({ linked_at, last_seen, addr, certificate }), readable, encrypted (dataset names), settings (its settings backup is here) }; and the ZFS pools here. Works in read-only mode."
       operationId: listCopies
       responses:
         "200": { description: "{ senders, pools, time_zone }" }
   /api/v1/copies/plan:
     post:
-      summary: "Plan a change to what a linked system may store here: { action: allow (also changes the settings), stop, remove, hand_over (a system that linked again under a sender's name gets the copies the earlier one left; the old key stops working) or refuse (it doesn't), name, pool, limit (a ZFS size like 12T; empty: none), always_keep, from }. allow is refused for a system that linked again while the earlier one's copies are here: that is hand_over's question, and its plan answers from, to send back. Answers the commands, notes, warnings, the pkr command and a revision. Changes nothing; works in read-only mode. A linked system can't call it, whatever its access (403 not_for_links)."
+      summary: "Plan a change to what a linked system may store here: { action: allow (also changes the settings), stop, remove, remove_settings (only the copies of its settings), hand_over (a system that linked again under a sender's name gets the copies the earlier one left; the old key stops working) or refuse (it doesn't), name, pool, limit (a ZFS size like 12T; empty: none), always_keep, from }. allow is refused for a system that linked again while the earlier one's copies are here: that is hand_over's question, and its plan answers from, to send back. Answers the commands, notes, warnings, the pkr command and a revision. Changes nothing; works in read-only mode. A linked system can't call it, whatever its access (403 not_for_links)."
       operationId: planCopies
       responses:
         "200": { description: "The plan" }
@@ -2129,7 +2158,7 @@ paths:
         "403": { description: "not_for_links" }
   /api/v1/copies/apply:
     post:
-      summary: "Apply a reviewed change with its revision. allow makes an account for the sender, its dataset POOL/replicas/NAME (not mounted, with the limit), the ZFS rights to receive into it and to send its own copies back, and sshd's rules. remove destroys its copies and needs confirm, the system's name. hand_over needs from, the plan's. Needs managing mode."
+      summary: "Apply a reviewed change with its revision. allow makes an account for the sender, its dataset POOL/replicas/NAME (not mounted, with the limit), the ZFS rights to receive into it and to send its own copies back, and sshd's rules. It also makes POOL/replicas/NAME/.settings for its settings backup, and installs rclone, which takes that in. remove destroys its copies and needs confirm, the system's name; so does remove_settings. hand_over needs from, the plan's. Needs managing mode."
       operationId: applyCopies
       responses:
         "200": { description: "{ ok, plan, log, error }" }
@@ -2174,11 +2203,12 @@ paths:
     post: { summary: Turn TOTP off (local only), operationId: totpDisable, responses: { "200": { description: Disabled } } }
 components:
   schemas:
+    RecoveryLinkedSource: { type: object, properties: { name: { type: string }, as: { type: string, description: "This NAS's name there" }, state: { type: string, enum: [waiting, ready, "no"], description: "waiting: its admin hasn't said yet that this is the same NAS" }, reason: { type: string }, datasets: { type: array, description: "Datasets it keeps copies of too, once ready", items: { type: object, properties: { name: { type: string }, source: { type: string }, encrypted: { type: boolean }, copies: { type: integer }, size_bytes: { type: integer, format: int64 } } } } } }
     RecoveryRequest:
       type: object
       required: [repo, password]
       properties:
-        repo: { type: object, description: "As a restic repository's: kind local (with pool; path is the folder in it), rest, s3, b2 or rclone" }
+        repo: { type: object, description: "As a restic repository's: kind local (with pool; path is the folder in it), rest, s3, b2, rclone, or linked (system: a linked system's name; it has to be ready)" }
         password: { type: string }
         key_id: { type: string, description: "S3 or B2 key ID, or a REST server's user name" }
         key: { type: string }
@@ -3421,6 +3451,7 @@ components:
       properties:
         action: { type: string, enum: [set, "off"] }
         repositories: { type: array, items: { type: string }, description: "set: restic repositories, by name" }
+        systems: { type: array, items: { type: string }, description: "set: linked systems, by name. Every copy there is kept: this NAS can't remove them" }
         time: { type: string, example: "03:10", description: "set: every day at" }
         keep: { type: object, description: "set: as a restic plan's", properties: { frequent: { type: integer }, hourly: { type: integer }, daily: { type: integer }, weekly: { type: integer }, monthly: { type: integer }, yearly: { type: integer } } }
         revision: { type: string, description: "apply: the plan's" }
@@ -3452,7 +3483,31 @@ components:
               hosts: { type: array, items: { type: string }, description: "Other computers with a snapshot in it" }
               error: { type: string }
               reading: { type: boolean, description: "It hasn't answered yet: ask again in a moment" }
-        copies: { type: array, items: { type: object, properties: { id: { type: string }, time: { type: string, format: date-time }, repository: { type: string }, size_bytes: { type: integer, format: int64 } } } }
+        systems:
+          type: array
+          description: "Every linked system"
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              color: { type: integer }
+              access: { type: string }
+              how: { type: string }
+              ok: { type: boolean, description: "It can be picked" }
+              reason: { type: string, description: "Why it can't" }
+              free_bytes: { type: integer, format: int64 }
+              limit: { type: string }
+              address: { type: string }
+              fingerprint: { type: string }
+              as: { type: string, description: "This NAS's name there" }
+              survives: { type: string, enum: [nas] }
+              picked: { type: boolean }
+              run: { type: string }
+              revision: { type: string }
+              last: { type: object, properties: { id: { type: integer }, state: { type: string }, outcome: { type: string }, result: { type: string }, finished: { type: string, format: date-time } } }
+              error: { type: string }
+              reading: { type: boolean }
+        copies: { type: array, items: { type: object, properties: { id: { type: string }, time: { type: string, format: date-time }, repository: { type: string }, system: { type: string, description: "It's on this linked system" }, size_bytes: { type: integer, format: int64 } } } }
         in_it: { type: object, properties: { dataset_keys: { type: integer }, smb_passwords: { type: integer }, wireguard: { type: boolean, description: "/etc/wireguard has files" }, caddy: { type: boolean, description: "/etc/caddy has files" }, stacks: { type: array, items: { type: string }, description: "Stacks whose compose files are on the system disk" }, unread: { type: array, items: { type: string } } } }
         sheet: { type: object, properties: { saved: { type: string, format: date, description: "When the recovery sheet was last saved" }, current: { type: boolean, description: "It still opens every repository" } } }
     BackupCoverage:

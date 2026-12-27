@@ -5,9 +5,12 @@
 	import { size } from '#lib/format.js';
 
 	let { sender, readOnly = true, when = (t) => t ?? '—', status = () => ['', 'idle'], onsaved = () => {} } = $props();
-	let removing = $state(false), pv = $state(null), typed = $state(''), err = $state(''), busy = $state(false);
+	// removing: '' or the action, remove or remove_settings
+	let removing = $state(''), pv = $state(null), typed = $state(''), err = $state(''), busy = $state(false);
 	const s = $derived(sender);
-	const over = $derived(s.plans.filter((p) => p.overdue));
+	const over = $derived([...(s.settings?.overdue ? [{ name: '/settings', detail: s.settings.detail }] : []), ...s.plans.filter((p) => p.overdue)]);
+	const own = $derived(s.settings);
+	const held = (n) => `${own?.copies ? 'Settings and ' : ''}${n} ${n === 1 ? 'dataset' : 'datasets'} here`;
 	const access = $derived(!s.linked ? 'Not linked now' : (s.access === 'watch' ? 'Watch only' : 'Full control') + (s.allowed ? ', and may store copies here' : ', and may not store copies here'));
 	// a system linked again under this name (design: Takeover.dc.html)
 	const a = $derived(s.asks && (!s.asks.refused || changed) ? s.asks : null);
@@ -28,18 +31,18 @@
 	}
 	const day = (t) => (t ? when(t) : 'not noted');
 	const facts = $derived(a ? [
-		[`The old ${s.name}`, [`Linked ${day(a.old.linked_at)}`, `Certificate ${a.old.certificate || 'not known'}`, `Last seen ${day(a.old.last_seen)}`, `${s.datasets.length} ${s.datasets.length === 1 ? 'dataset' : 'datasets'} here, ${size(s.used_bytes)}`]],
+		[`The old ${s.name}`, [`Linked ${day(a.old.linked_at)}`, `Certificate ${a.old.certificate || 'not known'}`, `Last seen ${day(a.old.last_seen)}`, `${held(s.datasets.length)}, ${size(s.used_bytes)}`]],
 		['The one that asks', [`Linked ${day(a.now.linked_at)}`, `Certificate ${a.now.certificate || 'not known: it doesn\'t answer at its address'}`, `From ${a.now.addr || 'an address not noted'}`, 'No copies here yet']]
 	] : []);
-	async function review() {
-		removing = true; typed = ''; err = ''; pv = null;
-		try { pv = await api.planCopies({ action: 'remove', name: s.name }); } catch (e) { err = e.message; }
+	async function review(action) {
+		removing = action; typed = ''; err = ''; pv = null;
+		try { pv = await api.planCopies({ action, name: s.name }); } catch (e) { err = e.message; }
 	}
 	async function remove() {
 		busy = true; err = '';
 		try {
-			const r = await api.applyCopies({ action: 'remove', name: s.name, confirm: typed.trim(), revision: pv.revision });
-			if (r.ok) onsaved(); else err = r.error;
+			const r = await api.applyCopies({ action: removing, name: s.name, confirm: typed.trim(), revision: pv.revision });
+			if (r.ok) onsaved(removing === 'remove' ? '' : s.name); else err = r.error;
 		} catch (e) { err = e.message; }
 		busy = false;
 	}
@@ -49,6 +52,7 @@
 <section class="card detail" aria-labelledby="tk-h">
 	<h2 id="tk-h" class="ask">Is this the same {s.name}?</h2>
 	<p class="lead">A system named <strong class="mono">{s.name}</strong> linked to this NAS {day(a.now.linked_at)} and asks for the copies the old {s.name} left here. A name proves nothing, so check that you reinstalled it yourself.</p>
+	{#if a.settings}<p class="lead">If it’s being set up now, it waits on its screen for your answer to read its settings backup.</p>{/if}
 	<div class="two">
 		{#each facts as [t, l] (t)}<div class="side"><strong>{t}</strong>{#each l as x, i (i)}<span>{x}</span>{/each}</div>{/each}
 	</div>
@@ -74,12 +78,22 @@
 	{#each over as p (p.name)}<p class="note warn">{p.detail}</p>{/each}
 	{#if s.why}<p class="note {s.state === 'unread' ? 'err' : 'info'}">{s.why}</p>{/if}
 	<dl class="facts big">
-		<dt>Schedule</dt><dd>{#each s.plans as p, i (p.name)}{i ? '; ' : ''}{p.schedule}{s.plans.length > 1 ? ` (${p.name})` : ''}{:else}No plan on {s.name} sends copies here{/each}{s.plans.length ? `, as ${s.name} set it` : ''}</dd>
+		<dt>Schedule</dt><dd>{#if own?.on}Settings daily {own.time}{s.plans.length ? ', datasets ' : `, as ${s.name} set it`}{/if}{#each s.plans as p, i (p.name)}{i ? '; ' : ''}{own?.on ? p.schedule[0].toLowerCase() + p.schedule.slice(1) : p.schedule}{s.plans.length > 1 ? ` (${p.name})` : ''}{:else}{#if !own?.on}No plan on {s.name} sends copies here{/if}{/each}{s.plans.length ? `, as ${s.name} set it` : ''}</dd>
 		<dt>Newest</dt><dd>{s.newest ? when(s.newest) : 'Nothing has arrived yet'}</dd>
-		<dt>Kept</dt><dd>{#each s.plans as p, i (p.name)}{i ? '; ' : ''}{p.keep_text}{s.plans.length > 1 ? ` (${p.name})` : ''}{/each}{s.plans.length ? '; ' : ''}never fewer than {s.always_keep_text}</dd>
-		<dt>Space</dt><dd>{size(s.used_bytes)}{s.limit_bytes ? ` of the ${size(s.limit_bytes)} you allow it` : ', with no limit'}</dd>
+		<dt>Kept</dt><dd>{own && s.plans.length ? 'Datasets: ' : ''}{#each s.plans as p, i (p.name)}{i ? '; ' : ''}{p.keep_text}{s.plans.length > 1 ? ` (${p.name})` : ''}{/each}{s.plans.length ? '; ' : ''}never fewer than {s.always_keep_text}</dd>
+		<dt>Space</dt><dd>{size(s.used_bytes)}{s.limit_bytes ? ` of the ${size(s.limit_bytes)} you allow it${own ? ', settings included' : ''}` : ', with no limit'}</dd>
 		<dt>Access</dt><dd>{access}</dd>
 	</dl>
+	{#if own}
+		<div>
+			<h3>Settings</h3>
+			<div class="own">
+				<div class="row"><strong>{s.name}’s own settings</strong><span class="pill {own.overdue ? 'warn' : own.newest ? 'ok' : 'idle'} spacer">{own.newest ? when(own.newest) : 'Nothing yet'}</span></div>
+				{#if own.copies}<p class="small muted" style="margin: 0">{own.copies} {own.copies === 1 ? 'copy' : 'copies'}, {size(own.used_bytes)}. Encrypted by {s.name}: this NAS can’t open them, only keep them. They’re all kept until you remove them.</p>
+					<div><button class="btn mid danger" disabled={readOnly || removing === 'remove_settings'} onclick={() => review('remove_settings')}>Remove the settings copies…</button></div>{/if}
+			</div>
+		</div>
+	{/if}
 	{#if s.datasets.length}
 		<div>
 			<h3 id="cs-d">Datasets</h3>
@@ -102,17 +116,17 @@
 			{#each pv.warnings ?? [] as w, i (i)}<p class="note warn">{w}</p>{/each}
 			{#each pv.notes ?? [] as w, i (i)}<p class="note info">{w}</p>{/each}
 			{#if pv.commands.length}<pre class="mono code">{pv.commands.join('\n')}</pre>{/if}
-			<label class="fld"><span>Type <strong class="mono">{s.name}</strong> to remove its copies</span><input class="mono" bind:value={typed} spellcheck="false" autocomplete="off" /></label>
+			<label class="fld"><span>Type <strong class="mono">{s.name}</strong> to remove {removing === 'remove' ? 'its copies' : 'the copies of its settings'}</span><input class="mono" bind:value={typed} spellcheck="false" autocomplete="off" /></label>
 			<div class="mono small muted">Same thing from a terminal: <span style="color: var(--tx)">{pv.pkr}</span></div>
 		{/if}
 		{#if err}<p class="note err" role="alert">{err}</p>{/if}
 		<div class="row" style="gap: 8px">
-			<button class="btn big" onclick={() => (removing = false)}>Keep the copies</button>
-			<button class="big big2 danger-btn" disabled={readOnly || !pv || busy || typed.trim() !== s.name} onclick={remove}>{busy ? 'Working…' : 'Remove these copies'}</button>
+			<button class="btn big" onclick={() => (removing = '')}>Keep the copies</button>
+			<button class="big big2 danger-btn" disabled={readOnly || !pv || busy || typed.trim() !== s.name} onclick={remove}>{busy ? 'Working…' : removing === 'remove' ? 'Remove these copies' : 'Remove the settings copies'}</button>
 		</div>
 	{:else}
 		<div class="row" style="gap: 8px">
-			<button class="btn danger" disabled={readOnly} onclick={review}>Remove these copies…</button>
+			<button class="btn danger" disabled={readOnly} onclick={() => review('remove')}>Remove these copies…</button>
 			<span class="spacer"></span>
 			{#if s.asks?.refused && !changed}<button class="btn" onclick={() => (changed = true)}>Hand them over after all…</button>{/if}
 			{#if s.linked}<a class="btn" href="/system?show=systems">Change what it may do</a>{/if}
@@ -145,6 +159,7 @@
 	.ask { margin: 0; font-size: 18px; font-weight: 600; }
 	.lead { margin: 0; font-size: 14px; line-height: 1.5; }
 	.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+	.own { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--bd); border-radius: 10px; font-size: 13px; }
 	.side { display: flex; flex-direction: column; gap: 6px; padding: 14px; border: 1px solid var(--bd); border-radius: 10px; font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
 	.primary { min-height: 44px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--ac); color: var(--on); font: inherit; font-weight: 600; cursor: pointer; }
 	.primary:disabled { opacity: 0.55; cursor: not-allowed; }

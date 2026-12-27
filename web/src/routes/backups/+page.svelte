@@ -62,6 +62,8 @@
 		const want = page.url.searchParams.get('plan'), repo = page.url.searchParams.get('repo');
 		const own = page.url.searchParams.get('settings'), from = page.url.searchParams.get('copies');
 		covering = !!page.url.searchParams.get('coverage');
+		const kept = page.url.searchParams.get('held');
+		if (kept) only('held', kept);
 		if (covering) { only('', ''); covering = true; return; }
 		if (own && nas) { only('nas', 'Settings'); nstart = own === 'setup' && !nas.on ? 'setup' : ''; }
 		else if (want && ov?.plans.some((p) => p.name === want)) only('snap', want);
@@ -166,12 +168,13 @@
 	// the settings backup: the worst of its repositories
 	function nstatus(v) {
 		if (!v.on) return ['Not backed up', 'idle'];
-		const st = v.repos.filter((x) => x.picked).map((x) => rstatus({ enabled: true, repo_error: x.error, last: x.last }));
+		const st = [...v.systems, ...v.repos].filter((x) => x.picked).map((x) => rstatus({ enabled: true, repo_error: x.error, last: x.last }));
 		return st.find((x) => x[1] === 'err') ?? st.find((x) => x[1] === 'warn') ?? st.find((x) => x[1] === 'idle') ?? ['OK', 'ok'];
 	}
-	const nasLast = $derived((nas?.repos ?? []).filter((x) => x.picked && x.last).map((x) => x.last).sort((a, b) => new Date(b.finished) - new Date(a.finished))[0]);
-	const nasRow = $derived(nas ? { kind: 'nas', name: 'Settings', label: 'Settings', method: !nas.on ? '' : nas.repositories.length === 1 ? 'restic → ' + nas.repositories[0] : `restic → ${nas.repositories.length} places`, st: nstatus(nas),
-		p: { ...nas, enabled: nas.on, last: nasLast, repo_error: nas.repos.find((x) => x.picked && x.error)?.error }, what: 'this NAS settings ' + nas.repositories.join(' '), picked: nsel } : null);
+	const nasLast = $derived([...(nas?.systems ?? []), ...(nas?.repos ?? [])].filter((x) => x.picked && x.last).map((x) => x.last).sort((a, b) => new Date(b.finished) - new Date(a.finished))[0]);
+	const nasPlaces = $derived([...(nas?.repositories ?? []), ...(nas?.systems ?? []).filter((x) => x.picked).map((x) => x.name)]);
+	const nasRow = $derived(nas ? { kind: 'nas', name: 'Settings', label: 'Settings', method: !nas.on ? '' : nasPlaces.length === 1 ? 'restic → ' + nasPlaces[0] : `restic → ${nasPlaces.length} places`, st: nstatus(nas),
+		p: { ...nas, enabled: nas.on, last: nasLast, repo_error: [...nas.systems, ...nas.repos].find((x) => x.picked && x.error)?.error }, what: 'this NAS settings ' + nasPlaces.join(' '), picked: nsel } : null);
 	const syncs = $derived.by(() => [
 		...sv.jobs.map((j) => ({ key: 'rsync-' + j.name, name: j.name, href: '/sync?job=' + encodeURIComponent(j.name), method: j.direction === 'push' ? 'rsync push → ' + j.remote.host : 'rsync pull ← ' + j.remote.host,
 			what: `${j.from} → ${j.to}`, schedule: j.schedule, enabled: j.enabled, last: j.last, next: j.next })),
@@ -220,7 +223,7 @@
 		...rov.plans.map((p) => ({ kind: 'restic', name: p.name, method: method(p), st: rstatus(p), p, what: sources(p) })),
 		...pov.plans.map((p) => ({ kind: 'repl', name: p.name, method: p.target.kind === 'linked' ? 'ZFS → ' + p.target.system : 'ZFS send / receive', st: pstatus(p), p, what: p.datasets.join(', ') }))
 	].sort(order).concat((rov.repos ?? []).map((x) => ({ kind: 'repo', name: x.name, method: repoKind(x), st: xstatus(x), p: { ...x, last: x.last_check, schedule: x.plans.length ? x.plans.length + (x.plans.length === 1 ? ' plan' : ' plans') : x.settings ? "this NAS's settings" : 'no plan' }, what: x.where + ' ' + x.plans.join(' ') })).sort((a, b) => a.name.localeCompare(b.name))).concat(syncs.map((j) => ({ kind: 'sync', name: j.key, label: j.name, method: j.method, st: sstatus(j), p: j, what: j.what })).sort(order)).concat(cps.senders.map((s) => ({ kind: 'copies', name: s.name, method: s.used_bytes ? bytes(s.used_bytes) : 'ZFS copies', st: cstatus(s),
-		p: { ...s, enabled: s.state !== 'off', last: s.newest ? { finished: s.newest, result: s.plans.find((x) => x.overdue)?.detail || s.why } : null, schedule: s.datasets.length + (s.datasets.length === 1 ? ' dataset' : ' datasets') }, what: s.dataset })).sort(order)).concat(lost.map((s) => { const ds = s.datasets.filter((d) => !d.plan); return { kind: 'held', name: s.system, method: 'No plan here', st: s.waits ? ['Waits for its admin', 'warn'] : ['Kept there', 'ok'], p: { last: s.waits ? null : { finished: ds.map((d) => d.copies[0].created).sort().pop() }, waits: s.waits, schedule: ds.length + (ds.length === 1 ? ' dataset' : ' datasets') }, what: ds.map((d) => d.name).join(' ') }; }))
+		p: { ...s, enabled: s.state !== 'off', last: s.newest ? { finished: s.newest, result: s.plans.find((x) => x.overdue)?.detail || (s.settings?.overdue && s.settings.detail) || s.why } : null, schedule: (s.settings?.copies ? 'settings and ' : '') + s.datasets.length + (s.datasets.length === 1 ? ' dataset' : ' datasets') }, what: s.dataset })).sort(order)).concat(lost.map((s) => { const ds = s.datasets.filter((d) => !d.plan); return { kind: 'held', name: s.system, method: 'No plan here', st: s.waits ? ['Waits for its admin', 'warn'] : ['Kept there', 'ok'], p: { last: s.waits ? null : { finished: ds.map((d) => d.copies[0].created).sort().pop() }, waits: s.waits, schedule: ds.length + (ds.length === 1 ? ' dataset' : ' datasets') }, what: ds.map((d) => d.name).join(' ') }; }))
 		.map((r) => ({ ...r, label: r.label ?? r.name, picked: r.kind === 'nas' ? nsel : r.kind === 'snap' ? sel === r.name : r.kind === 'restic' ? rsel === r.name : r.kind === 'repl' ? psel === r.name : r.kind === 'repo' ? xsel === r.name : r.kind === 'copies' ? csel === r.name : r.kind === 'held' ? hsel === r.name : ssel === r.name }))) : []);
 	const FILTERS = [['all', 'All', () => true], ['snap', 'Snapshots', (r) => r.kind === 'snap'], ['repl', 'Replication', (r) => ['repl', 'copies', 'held'].includes(r.kind)], ['restic', 'restic', (r) => r.kind === 'restic' || r.kind === 'nas'], ['repo', 'Repositories', (r) => r.kind === 'repo'], ['sync', 'Sync jobs', (r) => r.kind === 'sync'], ['attention', 'Needs attention', attention]];
 	const shownRows = $derived.by(() => {

@@ -1171,21 +1171,28 @@ A key that doesn't work says why, for example `off: rsync is off for robin`.
 
 ### pkr settings
 
-The backup of this NAS's own settings to restic repositories ([This NAS's settings](backups.md#this-nass-settings)), and bringing them back ([Restore a NAS's settings](restore-settings.md)).
+The backup of this NAS's own settings to restic repositories and linked systems ([This NAS's settings](backups.md#this-nass-settings)), and bringing them back ([Restore a NAS's settings](restore-settings.md)).
 
 ```
 pkr settings [list]                     where it goes, when, what's in it, the recovery sheet and the copies
-pkr settings backup --repository NAME[,NAME] [--at HH:MM] [--keep KIND=N[,…]] [--dry-run] [--yes] [--wait]
+pkr settings backup [--repository NAME[,NAME]|none] [--to-system NAME[,NAME]|none] [--at HH:MM] [--keep KIND=N[,…]]
+                    [--dry-run] [--yes] [--wait]
                                         turn it on (and back up now), or change it. Not given: 03:10, daily=14,monthly=12
-pkr settings backup [--dry-run] [--wait]   back up now, to each repository
+                                        --to-system: linked systems that allow it; they keep every copy, so --keep is
+                                        for the repositories. none: no more there; the copies stay
+pkr settings backup [--dry-run] [--wait]   back up now, to each place
 pkr settings backup --off [--dry-run] [--yes]   stop; the copies stay
-pkr settings sheet [FILE] [--dry-run]   the recovery sheet: each repository's address, login and password, and the steps.
+pkr settings sheet [FILE] [--dry-run]   the recovery sheet: each place's address, login and password, and the steps.
                                         Secret. FILE must be new; only its owner can read it
 pkr settings restore --repository PLACE [--on-pool POOL] [--region R] [--cacert FILE] [--rclone-conf FILE] [--backup ID]
                      [--leave-out GROUP[,…]] [--answer QUESTION=ANSWER[,…]] [--old-nas-off] [--dry-run] [--yes]
                                         bring back a NAS's settings. PLACE as for pkr restic repo add --repo; a folder needs
                                         --on-pool when there are several pools. Asks for the login and the repository password.
                                         --backup: another than the newest. --old-nas-off: a pool the old NAS never let go of may be read
+pkr settings restore --from-system ADDRESS --name OLD-NAME [--code CODE] [--backup ID] [--leave-out …] [--answer …] [--yes]
+                                        the same from a linked system: asks for a link code made there, links watch only, waits
+                                        until its admin hands the copies over, then asks for the password. With the name of a
+                                        system that's linked already it goes on with that link, and takes --dry-run
 pkr settings restore [--dry-run] [--yes]   go on with the loaded backup, or with what waited for a pool
 pkr settings restore status             what is paused, turned off, waiting, or left to do by hand
 pkr settings restore forget             drop the loaded backup; what was restored stays
@@ -1446,16 +1453,18 @@ pkr systems set NAME [--access full|watch] [--color 1-6]
 pkr systems remove NAME                 remove a link, here and on the other system when it answers
 pkr systems allow NAME full|watch       the most a system that can open this NAS may do (watch: at once; full: it may ask again)
 pkr systems revoke NAME                 end a system's link to this NAS: its token stops working at once
-pkr systems copies [NAME]               linked systems whose ZFS copies are stored here: state, newest copy, space, limit
+pkr systems copies [NAME]               linked systems whose copies are stored here: state, newest copy, space, limit
 pkr systems allow-copies NAME --pool POOL [--limit 12T|none] [--always-keep daily=7] [--dry-run] [--yes]
-                                        let a linked system store its copies here, or change the limit and what's always kept
+                                        let a linked system store its copies and its settings backup here, or change the limit
+                                        and what's always kept
 pkr systems stop-copies NAME            take no more copies from it; the ones here stay
 pkr systems hand-over NAME --from NAME@DATE [--dry-run] [--yes]
                                         NAME was reinstalled and linked again: give it the copies the old one left here
                                         (DATE: the day the old one was linked, as pkr systems copies NAME shows)
 pkr systems refuse-copies NAME          it isn't the one that sent the copies here: they stay, closed to it
-pkr systems remove-copies NAME [--confirm NAME]
-                                        delete its copies here (type its name, or give it with --confirm)
+pkr systems remove-copies NAME [--settings] [--confirm NAME]
+                                        delete its copies here (type its name, or give it with --confirm).
+                                        --settings: only the copies of its settings; its next backup starts a new set
 pkr --system NAME <command> …           run any command on a linked system, through this NAS (watch-only links refuse changes)
 ```
 

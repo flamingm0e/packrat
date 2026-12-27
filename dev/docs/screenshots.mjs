@@ -29,8 +29,6 @@ const clickExact = (t) => `[...document.querySelectorAll('button')].find(e => e.
 // newPlan(n): Backups' New plan button, then the nth kind.
 // pickRepo(name): pick a repository under a new plan's Where it goes (Phase 13).
 const pickRepo = (name) => `[...document.querySelectorAll('.repos button')].find((b) => b.textContent.includes(${JSON.stringify(name)}))?.click()`;
-// settingsPlaces: hide the repositories tests left on the VM.
-const settingsPlaces = `document.querySelectorAll('.place').forEach((l) => { if (!['local', 'cloud'].includes(l.querySelector('strong').textContent)) l.style.display = 'none'; })`;
 const newPlan = (n) => [clickExact('New plan'), 'new Promise((r) => setTimeout(r, 300))', `document.querySelector('.kinds button:nth-child(${n})')?.click()`, 'new Promise((r) => setTimeout(r, 500))'];
 // type(selector, text): fill an input the way a person would.
 const type = (sel, t) => `(() => { const i = document.querySelector(${JSON.stringify(sel)}); i.value = ${JSON.stringify(t)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`;
@@ -44,6 +42,9 @@ const setupCode = [type('.codein', process.env.PACKRAT_SETUP_CODE || ''), click(
 const waitFor = (js, s) => Array.from({ length: Math.ceil(s / 80) }, () => `new Promise((r) => { const t = Date.now(), f = () => (${js}) || Date.now() - t > 80000 ? r() : setTimeout(f, 500); f(); })`);
 const labeled = (l, v) => `(() => { const i = [...document.querySelectorAll('.fld')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(l)}))?.querySelector('input'); if (!i) return; i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`;
 const restoreFind = [...waitFor(`!!document.querySelector('input[type=password]')`, 60), labeled('Address', process.env.PACKRAT_RESTORE_REPO || ''), labeled('Repository password', process.env.PACKRAT_RESTORE_PASS || ''), click('Look for backups'), ...waitFor(`!!document.querySelector('input[name=date]')`, 60)];
+const linkedAsk = [...setupCode, click('Restore from a backup'), 'new Promise((r) => setTimeout(r, 1500))', clickExact('Linked system'), ...waitFor(`!!document.querySelector('.fld')`, 60),
+	labeled('Address', process.env.PACKRAT_LINK_URL || ''), labeled('Link code', process.env.PACKRAT_LINK_CODE || ''), labeled('This NAS’s old name', process.env.PACKRAT_RESTORE_NAME || ''),
+	click('Check the system'), ...waitFor(`!!document.querySelector('.note.info[role=status]')`, 60)];
 const setupStep = (n) => [`sessionStorage.removeItem('packrat-setup')`, `location.reload()`, 'new Promise((r) => setTimeout(r, 2500))',
 	...Array.from({ length: n }, () => [click('Next'), 'new Promise((r) => setTimeout(r, 1200))']).flat()];
 // copyTo(place, folder, …items): Files, NASPool's old-nas-import, items
@@ -366,11 +367,12 @@ const SHOTS = [
 		steps: [...waitFor(`[...document.querySelectorAll('.head')].some((b) => /team.*[KMG]iB/s.test(b.textContent))`, 20), `[...document.querySelectorAll('.head')].find((b) => b.querySelector('.mono').textContent === 'team').click()`, `document.querySelectorAll('.dest').forEach((d) => { if (['ao', 'dmg', 'dwf', 'localhost', 'rest', 'rlock'].includes(d.querySelector('.mono').textContent)) d.style.display = 'none'; })`] },
 	{ name: 'backups-coverage-phone', extra: true, path: '/backups?coverage=1', size: phone, theme: 'aurora', full: true,
 		steps: [...waitFor(`[...document.querySelectorAll('.head')].some((b) => /team.*[KMG]iB/s.test(b.textContent))`, 20), `document.querySelector('.head').click()`, `document.querySelectorAll('.dest').forEach((d) => { if (['ao', 'dmg', 'dwf', 'localhost', 'rest', 'rlock'].includes(d.querySelector('.mono').textContent)) d.style.display = 'none'; })`] },
-	// backups-settings*: the backup of this NAS's settings to local and cloud (Phase 18): the
-	// form (while it's off), its state after a run, and the sheet with example passwords
-	{ name: 'backups-settings-setup', extra: true, path: '/backups?settings=setup', size: desk, theme: 'aurora', full: true,
-		steps: ['new Promise((r) => setTimeout(r, 3000))', settingsPlaces, ...['local', 'cloud'].map((n) => `[...document.querySelectorAll('.place')].find((l) => l.querySelector('strong').textContent === '${n}').querySelector('input').click()`), 'new Promise((r) => setTimeout(r, 2500))'] },
-	{ name: 'backups-settings', extra: true, path: '/backups?settings=1', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 4000))'] },
+	// backups-settings*: the backup of this NAS's settings to the linked system vault-deb and the
+	// repository local (Phases 18 and 21), after a run: the form, its state, and the sheet with
+	// example passwords. What vault-deb shows is in backups-copies
+	{ name: 'backups-settings-setup', extra: true, path: '/backups?settings=1', size: desk, theme: 'aurora', full: true,
+		steps: ['new Promise((r) => setTimeout(r, 3000))', clickExact('Edit'), 'new Promise((r) => setTimeout(r, 500))', `document.querySelectorAll('.place').forEach((l) => { if (!['local', 'cloud', 'vault-deb'].includes(l.querySelector('strong').textContent)) l.style.display = 'none'; })`, 'new Promise((r) => setTimeout(r, 3500))'] },
+	{ name: 'backups-settings', extra: true, path: '/backups?settings=1', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 6000))'] },
 	{ name: 'backups-settings-sheet', extra: true, path: '/backups?settings=1', size: desk, theme: 'aurora', full: true,
 		steps: ['new Promise((r) => setTimeout(r, 3000))', clickExact('Recovery sheet…'), type('input[autocomplete="current-password"]', PASS), clickExact('Show the sheet'), 'new Promise((r) => setTimeout(r, 1500))',
 			`document.querySelectorAll('#recovery-sheet dt').forEach((d) => { if (/password|login|key/i.test(d.textContent)) d.nextElementSibling.textContent = 'example-only-4kTq9vXw'; })`] },
@@ -592,6 +594,16 @@ const SHOTS = [
 			type('.fields label:nth-child(3) input', 'correct horse battery'), `document.querySelector('.check input').click()`] },
 	// restore-*: on a fresh system with the old NAS's disks, in one run and
 	// this order (docs/restore-settings.md, "Screenshots"). They do restore.
+	// restore-linked*: from a linked system (Phase 21; PACKRAT_LINK_URL, PACKRAT_LINK_CODE: a watch-only
+	// code made there, PACKRAT_RESTORE_NAME: the old name). -waiting links; -found is after the
+	// other admin's yes, with PACKRAT_RESTORE_PASS
+	{ name: 'restore-linked', extra: true, loggedOut: true, path: '/setup', size: desk, theme: 'aurora', full: true, steps: linkedAsk },
+	{ name: 'restore-linked-waiting', extra: true, loggedOut: true, path: '/setup', size: desk, theme: 'aurora', full: true,
+		steps: [...linkedAsk, click('Link and ask for the backup'), ...waitFor(`/^Waiting for/.test(document.getElementById('step-h')?.textContent ?? '')`, 60)] },
+	{ name: 'restore-linked-found', extra: true, loggedOut: true, path: '/setup', size: desk, theme: 'aurora', full: true,
+		steps: [...setupCode, click('Restore from a backup'), 'new Promise((r) => setTimeout(r, 1500))', clickExact('Linked system'), ...waitFor(`!!document.querySelector('input[type=password]')`, 60), labeled('Backup password', process.env.PACKRAT_RESTORE_PASS || ''), click('Look for backups'), ...waitFor(`!!document.querySelector('input[name=date]')`, 60)] },
+	// after the restore, signed in as the restored admin
+	{ name: 'restore-linked-done', extra: true, path: '/setup?restore', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 5000))'] },
 	{ name: 'restore-start', extra: true, loggedOut: true, path: '/setup', size: desk, theme: 'aurora', steps: setupCode },
 	{ name: 'restore-connect', extra: true, loggedOut: true, path: '/setup', size: desk, theme: 'aurora', full: true,
 		steps: [...setupCode, click('Restore from a backup'), ...restoreFind, labeled('Address', 'https://backup.example.net:8000/vault/').replace(/i\.dispatchEvent[^;]*;/, '')] },

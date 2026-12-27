@@ -31,6 +31,7 @@ type Linked interface {
 	CopyPlans(ctx context.Context, name string, ps []config.CopyPlan) error
 	CopiesRan(ctx context.Context, name, plan string) (copies.Pruned, error)
 	CopyDrop(ctx context.Context, name, ds string) error
+	CopySettings(ctx context.Context, name string, on bool, at string) error
 	CopiesHeld(ctx context.Context, name string) (copies.Held, error)
 }
 

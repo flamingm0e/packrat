@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -48,7 +49,10 @@ func (s *Server) applySettingsBackup(w http.ResponseWriter, r *http.Request) {
 		writeResticError(w, err)
 		return
 	}
-	slog.Info("settings backup", "action", q.Action, "repositories", q.Repositories, "user", User(r.Context()), "ok", res.OK)
+	slog.Info("settings backup", "action", q.Action, "repositories", q.Repositories, "systems", q.Systems, "user", User(r.Context()), "ok", res.OK)
+	if res.OK {
+		go s.Restic.TellLinked(context.WithoutCancel(r.Context()))
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 

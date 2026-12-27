@@ -88,6 +88,13 @@ func (m *Manager) reach(ctx context.Context, q Request, f func(a restic.Access) 
 		if q.Repo.Kind == "local" {
 			return inputErr("pick the pool the backup is on")
 		}
+		if q.Repo.Kind == "linked" {
+			a, err := m.reachLinked(ctx, q.Access)
+			if err != nil {
+				return err
+			}
+			return f(a)
+		}
 		return f(q.Access)
 	}
 	folder := path.Clean("/" + q.Repo.Path)

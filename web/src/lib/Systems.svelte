@@ -128,7 +128,7 @@
 								</td>
 								<td><span class="pill {st[1]}" title={l.error ?? ''}>{st[0]}</span><div class="small muted" style="margin-top: 4px">{ago(l.last_contact)}</div></td>
 								<td class="acts">
-									<button class="btn sm danger" onblur={() => (ask = '')} disabled={busy === `r:${l.name}`} onclick={() => twice(`r:${l.name}`, () => api.removeSystem(l.name), (r) => `Removed the link to ${l.name}.${r.warning ? ' ' + r.warning : ''}${r.plans_off?.length ? ` Turned off, because they send copies there: ${r.plans_off.join(', ')}.` : ''}`)}>{ask === `r:${l.name}` ? 'Click again to remove' : 'Remove link…'}</button>
+									<button class="btn sm danger" onblur={() => (ask = '')} disabled={busy === `r:${l.name}`} onclick={() => twice(`r:${l.name}`, () => api.removeSystem(l.name), (r) => `Removed the link to ${l.name}.${r.warning ? ' ' + r.warning : ''}${r.plans_off?.length ? ` Turned off, because they send copies there: ${r.plans_off.join(', ')}.` : ''}${r.settings_off ? ' This NAS’s settings aren’t backed up there any more.' : ''}`)}>{ask === `r:${l.name}` ? 'Click again to remove' : 'Remove link…'}</button>
 								</td>
 							</tr>
 							{#if ask === `r:${l.name}` && l.copy_plans?.length}<tr class="why"><td colspan="5" class="small">Removing it turns off the replication {l.copy_plans.length > 1 ? 'plans' : 'plan'} {l.copy_plans.join(', ')}. The copies on {l.name} stay.</td></tr>{/if}

@@ -99,6 +99,10 @@ func (f *fakeLink) CopyDrop(_ context.Context, _, ds string) error {
 	return nil
 }
 
+func (f *fakeLink) CopySettings(_ context.Context, _ string, on bool, at string) error {
+	f.in.Settings.On, f.in.Settings.Time = on, at
+	return f.err
+}
 func (f *fakeLink) CopiesHeld(context.Context, string) (copies.Held, error) { return f.held, f.heldErr }
 
 func linkedRig(t *testing.T) (*Manager, *linkedHost, *fakeLink, Request) {

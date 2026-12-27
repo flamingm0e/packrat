@@ -62,6 +62,11 @@ type Resticker interface {
 	// Stage gathers what the settings backup (settings@<repository>) adds
 	// to its folders, and says what for the log; nothing for a plan.
 	Stage(ctx context.Context, name string) ([]string, error)
+	// Reach is the command of a first step before that (nil: none), when
+	// the settings go to a linked system: it gets the way there ready, in a
+	// unit, as that can take a while. Reached takes what it said.
+	Reach(name string) []string
+	Reached(name string, lines []string) error
 	// Phase 18 part 3, stacks in a plan: StackStops lists the ones a run
 	// stops; Apps works a run out (nil: the plan has no stacks); AppsStep is
 	// its restic backup of these paths, and its credentials file.
@@ -79,6 +84,18 @@ func (r *Runner) resticStart(ctx context.Context, j *Job) error {
 	if apps, err := r.appsStart(ctx, j); apps || err != nil {
 		return err
 	}
+	if cmd := r.Restic.Reach(j.Params["plan"]); cmd != nil {
+		if rev := j.Params["rev"]; rev != "" && r.Restic.Revision(j.Params["plan"]) != rev {
+			return errPlanChanged
+		}
+		return r.resticUnit(ctx, j, "reach", cmd, "")
+	}
+	return r.settingsBackup(ctx, j)
+}
+
+// settingsBackup gathers the settings, if that's what the plan is, and
+// starts restic.
+func (r *Runner) settingsBackup(ctx context.Context, j *Job) error {
 	log, err := r.Restic.Stage(ctx, j.Params["plan"])
 	if err != nil {
 		return err
@@ -383,7 +400,7 @@ func (r *Runner) followUp(j *Job) {
 	}
 }
 
-var resticLabel = map[string]string{"backup": "Backing up", "forget": "Removing old snapshots", "prune": "Pruning the repository", "check": "Checking the repository", "fullcheck": "Checking the repository (all the data)", "unlock": "Removing stale locks", "restore": "Restoring"}
+var resticLabel = map[string]string{"reach": "Reaching the linked system", "backup": "Backing up", "forget": "Removing old snapshots", "prune": "Pruning the repository", "check": "Checking the repository", "fullcheck": "Checking the repository (all the data)", "unlock": "Removing stale locks", "restore": "Restoring"}
 
 // unlocked is restic unlock's report of what it removed.
 var unlocked = regexp.MustCompile(`successfully removed (\d+) locks?`)
@@ -560,7 +577,9 @@ func (r *Runner) resticPoll(ctx context.Context, j *Job) error {
 				continue
 			}
 		}
-		kept = append(kept, l)
+		if j.Step != "reach" || !strings.HasPrefix(l, "Reached [") { // that one is for Reached
+			kept = append(kept, l)
+		}
 	}
 	if running {
 		if last != nil {
@@ -593,6 +612,28 @@ func (r *Runner) resticPoll(ctx context.Context, j *Job) error {
 	}
 	defer r.Restic.Forget(j.Params["plan"])
 	switch j.Step {
+	case "reach":
+		if status != 0 {
+			why := "its first step was cut short, as after a restart of the NAS"
+			if len(kept) > 0 && status != -1 {
+				why = strings.TrimSuffix(strings.TrimSpace(kept[len(kept)-1]), ".")
+			}
+			j.finish(now, Failed, "error", "Not backed up: "+why)
+			return nil
+		}
+		if r.Managing != nil && !r.Managing() {
+			j.finish(now, Canceled, "warn", "Stopped before the backup: Packrat was switched to read-only mode")
+			return nil
+		}
+		err := r.Restic.Reached(j.Params["plan"], lines)
+		if err == nil {
+			err = r.settingsBackup(ctx, j)
+		}
+		if err != nil {
+			j.Unit = ""
+			j.finish(r.now(), Failed, "error", "Couldn't start the backup: "+err.Error())
+		}
+		return nil
 	case "backup":
 		// 3: some files couldn't be read, the snapshot was made without them
 		if status == -1 {
@@ -629,6 +670,10 @@ func (r *Runner) resticPoll(ctx context.Context, j *Job) error {
 		}
 		if j.Params["append_only"] == "1" {
 			// the server refuses deletes: forget --prune would only fail
+			if strings.HasPrefix(j.Params["plan"], settingsRun+sys.LinkedRepo("")) {
+				j.finish(now, Done, j.Params["outcome"], res)
+				return nil
+			}
 			j.finish(now, Done, j.Params["outcome"], res+"; old snapshots stay: the server is append-only")
 			return nil
 		}

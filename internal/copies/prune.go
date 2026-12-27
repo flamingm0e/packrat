@@ -257,6 +257,10 @@ type Sender struct {
 	Newest         *time.Time    `json:"newest,omitempty"`
 	Plans          []SenderPlan  `json:"plans"`
 	Datasets       []CopyDataset `json:"datasets"`
+	// TakesSettings: its settings backup may go here too.
+	TakesSettings bool `json:"takes_settings"`
+	// Settings: its settings backup (absent: none here, none expected).
+	Settings *SettingsCopies `json:"settings,omitempty"`
 	// ReadBack: it may bring its own copies back.
 	ReadBack bool `json:"read_back"`
 	// Asks: a system linked under this name since, and whether these are
@@ -339,6 +343,7 @@ func (m *Manager) view(ctx context.Context, s config.CopySender, sy config.Syste
 		v.State, v.Why = "unread", s.Dataset+" can't be read: "+err.Error()
 		return v
 	}
+	settings := int64(0)
 	for _, l := range strings.Split(string(out), "\n") {
 		f := strings.Split(l, "\t")
 		if len(f) != 3 {
@@ -347,6 +352,10 @@ func (m *Manager) view(ctx context.Context, s config.CopySender, sy config.Syste
 		n, _ := strconv.ParseInt(f[1], 10, 64)
 		if f[0] == s.Dataset {
 			v.Used = n
+			continue
+		}
+		if f[0] == sys.CopiesSettings(s.Dataset) {
+			settings = n
 			continue
 		}
 		d := CopyDataset{Name: f[0], Used: n, Copies: len(all[f[0]]), Encrypted: f[2] != "off" && f[2] != "-"}
@@ -398,7 +407,16 @@ func (m *Manager) view(ctx context.Context, s config.CopySender, sy config.Syste
 		}
 		v.Plans = append(v.Plans, pv)
 	}
-	if linked && peer.TokenHash != s.Peer && len(v.Datasets) > 0 {
+	v.TakesSettings = v.Allowed && s.Settings
+	if v.Settings = m.settingsView(s, v.Allowed, settings); v.Settings != nil {
+		if v.Settings.Overdue {
+			v.State = "overdue"
+		}
+		if t := v.Settings.Newest; t != nil && (v.Newest == nil || t.After(*v.Newest)) {
+			v.Newest = t
+		}
+	}
+	if linked && peer.TokenHash != s.Peer && (len(v.Datasets) > 0 || v.Settings != nil && v.Settings.Copies > 0) {
 		m.asks(ctx, &v, s, peer)
 	}
 	if v.State == "ok" && v.Newest == nil {
@@ -418,6 +436,9 @@ func (m *Manager) Conditions(ctx context.Context) []Condition {
 	}
 	var out []Condition
 	for _, s := range v.Senders {
+		if s.Settings != nil && s.Settings.Overdue {
+			out = append(out, Condition{Key: "copies_overdue:" + s.Name + "//settings", Title: "Copies of " + s.Name + "'s settings are overdue", Detail: s.Settings.Detail, Link: "/backups?copies=" + s.Name})
+		}
 		for _, p := range s.Plans {
 			if p.Overdue {
 				out = append(out, Condition{Key: "copies_overdue:" + s.Name + "/" + p.Name, Title: "Copies from " + s.Name + " are overdue (" + p.Name + ")", Detail: p.Detail, Link: "/backups?copies=" + s.Name})

@@ -46,7 +46,7 @@ func allPlans(cfg config.Backups) []config.ResticPlan {
 	if cfg.Settings == nil {
 		return out
 	}
-	for _, n := range cfg.Settings.Repositories {
+	for _, n := range cfg.Settings.Places() {
 		r, ok := cfg.Repo(n)
 		if !ok {
 			continue
@@ -370,6 +370,8 @@ type SettingsView struct {
 	Next     *time.Time `json:"next,omitempty"`
 	// Repos is every restic repository, picked or not.
 	Repos []SettingsPlace `json:"repos"`
+	// Systems is every linked system, picked or not.
+	Systems []SettingsSystemPlace `json:"systems"`
 	// Copies are this NAS's settings backups, newest first.
 	Copies []SettingsCopy `json:"copies"`
 	InIt   SettingsInIt   `json:"in_it"`
@@ -404,7 +406,9 @@ type SettingsCopy struct {
 	ID         string    `json:"id"`
 	Time       time.Time `json:"time"`
 	Repository string    `json:"repository"`
-	SizeBytes  int64     `json:"size_bytes,omitempty"`
+	// System: it's on this linked system, not in a repository.
+	System    string `json:"system,omitempty"`
+	SizeBytes int64  `json:"size_bytes,omitempty"`
 }
 
 // SettingsInIt counts what a backup made now would hold.
@@ -445,7 +449,7 @@ func (m *Manager) SettingsRead(ctx context.Context, fresh bool) (*SettingsView, 
 		return nil, err
 	}
 	v := &SettingsView{On: cfg.Settings != nil, Copies: []SettingsCopy{}}
-	v.SettingsBackup = config.SettingsBackup{Repositories: []string{}, Time: "03:10", Keep: config.Keep{Daily: 14, Monthly: 12}}
+	v.SettingsBackup = config.SettingsBackup{Repositories: []string{}, Systems: []config.SettingsSystem{}, Time: "03:10", Keep: config.Keep{Daily: 14, Monthly: 12}}
 	if v.On {
 		v.SettingsBackup = *cfg.Settings
 		v.Schedule, v.KeepText = "Daily "+v.Time, snapshots.KeepText(v.Keep)
@@ -461,8 +465,48 @@ func (m *Manager) SettingsRead(ctx context.Context, fresh bool) (*SettingsView, 
 	soon, stopSoon := lateAfter(overviewWait)
 	defer stopSoon()
 	v.Repos = make([]SettingsPlace, len(cfg.Repos))
-	copies := make([][]SettingsCopy, len(cfg.Repos))
+	var links []SettingsLink
+	if m.Linked != nil {
+		links = m.Linked.SettingsLinks(ctx, true)
+	}
+	v.Systems = make([]SettingsSystemPlace, len(links))
+	copies := make([][]SettingsCopy, len(cfg.Repos)+len(links))
 	var wg sync.WaitGroup
+	for i, l := range links {
+		repo := sys.LinkedRepo(l.Name)
+		p := SettingsSystemPlace{SettingsLink: l, Survives: "nas", Picked: v.On && slices.Contains(cfg.Settings.SystemNames(), l.Name)}
+		if !p.Picked {
+			v.Systems[i] = p
+			continue
+		}
+		p.Run = SettingsRun(repo)
+		p.Revision = m.Revision(p.Run)
+		if m.LastRun != nil {
+			p.Last = m.LastRun(p.Run)
+		}
+		v.Systems[i] = p
+		if r, _ := cfg.Repo(repo); r.Repo.Reached.Host == "" {
+			v.Systems[i].Reading = true // since a restore: the first run finds out
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p := &v.Systems[i]
+			snaps, ready, err := m.RepoSnapshotsWithin(ctx, repo, fresh, late)
+			if p.Reading = !ready; err != nil {
+				p.Error = err.Error()
+				if !l.OK && l.Reason != "" { // it said why itself
+					p.Error = l.Reason
+				}
+			}
+			for _, s := range snaps {
+				if s.Settings && s.Host == m.host() {
+					copies[len(cfg.Repos)+i] = append(copies[len(cfg.Repos)+i], SettingsCopy{ID: s.ID, Time: s.Time, System: l.Name, SizeBytes: s.Size})
+				}
+			}
+		}()
+	}
 	for i, r := range cfg.Repos {
 		p := SettingsPlace{Name: r.Name, Kind: r.Repo.Kind, Where: Where(r.Repo), Survives: m.survives(ctx, r.Repo), Picked: cfg.SettingsUses(r.Name), Plans: usedBy(cfg, r.Name)}
 		if p.Picked {
@@ -553,7 +597,7 @@ func (m *Manager) inIt(ctx context.Context) SettingsInIt {
 	return in
 }
 
-// SettingsOverdue lists the repositories without a good settings backup
+// SettingsOverdue lists the places without a good settings backup
 // for two days, each with how old its last one is.
 func (m *Manager) SettingsOverdue() map[string]time.Duration {
 	cfg, err := m.Store.Backups()
@@ -562,13 +606,13 @@ func (m *Manager) SettingsOverdue() map[string]time.Duration {
 	}
 	out := map[string]time.Duration{}
 	since, _ := time.Parse(time.RFC3339, cfg.Settings.Created)
-	for _, n := range cfg.Settings.Repositories {
+	for _, n := range cfg.Settings.Places() {
 		last := since
 		if t, ok := m.LastGood(SettingsRun(n)); ok && t.After(last) {
 			last = t
 		}
 		if !last.IsZero() && m.now().Sub(last) > 48*time.Hour {
-			out[n] = m.now().Sub(last)
+			out[PlaceName(n)] = m.now().Sub(last)
 		}
 	}
 	return out
@@ -581,6 +625,7 @@ func (m *Manager) SettingsOverdue() map[string]time.Duration {
 type SettingsRequest struct {
 	Action       string      `json:"action"`
 	Repositories []string    `json:"repositories,omitempty"`
+	Systems      []string    `json:"systems,omitempty"` // linked systems
 	Time         string      `json:"time,omitempty"`
 	Keep         config.Keep `json:"keep,omitzero"`
 	Revision     string      `json:"revision,omitempty"`
@@ -596,6 +641,8 @@ type SettingsPlan struct {
 	Revision string   `json:"revision"`
 	want     *config.SettingsBackup
 	before   *config.SettingsBackup
+	install  [][]string // restic, for a linked system
+	ready    []string   // the linked systems that can be set up now
 }
 
 // SettingsResult is what an apply did.
@@ -625,7 +672,7 @@ func (m *Manager) PlanSettings(ctx context.Context, q SettingsRequest) (*Setting
 			return nil, inputErr("the backup of this NAS's settings is off already")
 		}
 		pl.Pkr = "pkr settings backup --off"
-		pl.Notes = append(pl.Notes, "Packrat stops backing up this NAS's settings. The copies already in "+strings.Join(cfg.Settings.Repositories, ", ")+" stay, and still hold every secret; the recovery sheet still opens them.")
+		pl.Notes = append(pl.Notes, "Packrat stops backing up this NAS's settings. The copies already in "+strings.Join(append(slices.Clone(cfg.Settings.Repositories), cfg.Settings.SystemNames()...), ", ")+" stay, and still hold every secret; the recovery sheet still opens them.")
 	case "set":
 		w := config.SettingsBackup{Repositories: []string{}, Time: q.Time, Keep: q.Keep}
 		var all []config.ResticRepo
@@ -639,8 +686,8 @@ func (m *Manager) PlanSettings(ctx context.Context, q SettingsRequest) (*Setting
 				all = append(all, r)
 			}
 		}
-		if len(all) == 0 {
-			return nil, inputErr("pick at least one restic repository for the settings to go to")
+		if len(all)+len(q.Systems) == 0 {
+			return nil, inputErr("pick at least one restic repository or linked system for the settings to go to")
 		}
 		if t, err := time.Parse("15:04", w.Time); err != nil || t.Format("15:04") != w.Time {
 			return nil, inputErr("give a time for the daily backup, like 03:10")
@@ -649,8 +696,22 @@ func (m *Manager) PlanSettings(ctx context.Context, q SettingsRequest) (*Setting
 			return nil, err
 		}
 		pl.want = &w
-		pl.Pkr = "pkr settings backup --repository " + strings.Join(w.Repositories, ",") + " --at " + w.Time + " --keep " + keepArg(w.Keep)
-		only := true // nowhere but on the system disk
+		if err := m.planSystems(ctx, q.Systems, &w, cfg.Settings, pl); err != nil {
+			return nil, err
+		}
+		pl.Pkr = "pkr settings backup"
+		had := cfg.Settings
+		if len(w.Repositories) > 0 || had != nil && len(had.Repositories) > 0 {
+			pl.Pkr += " --repository " + cmp.Or(strings.Join(w.Repositories, ","), "none")
+		}
+		if len(w.Systems) > 0 || had != nil && len(had.Systems) > 0 {
+			pl.Pkr += " --to-system " + cmp.Or(strings.Join(w.SystemNames(), ","), "none")
+		}
+		pl.Pkr += " --at " + w.Time
+		if len(w.Repositories) > 0 { // a linked system keeps every copy
+			pl.Pkr += " --keep " + keepArg(w.Keep)
+		}
+		only := len(w.Systems) == 0 // nowhere but on the system disk
 		var here []string
 		for _, r := range all {
 			switch m.survives(ctx, r.Repo) {
@@ -664,7 +725,9 @@ func (m *Manager) PlanSettings(ctx context.Context, q SettingsRequest) (*Setting
 			return nil, inputErr("%s is on the system disk, so its copy would be lost with the settings: pick a repository on a pool, or away from this NAS", strings.Join(here, ", "))
 		}
 		pl.Notes = append(pl.Notes, "In it: Packrat's settings, secrets and dataset keys, SMB passwords, WireGuard's and the reverse proxy's files, and the compose files kept on the system disk. Not in it: the operating system, home folders, job history, and apps' data.")
-		pl.Warnings = append(pl.Warnings, m.shared(ctx, cfg, all))
+		if len(all) > 0 {
+			pl.Warnings = append(pl.Warnings, m.shared(ctx, cfg, all))
+		}
 		for _, r := range all {
 			p := config.ResticPlan{Name: SettingsRun(r.Name), Repository: r.Name, Repo: r.Repo, Sources: sys.SettingsSources, Keep: w.Keep}
 			pl.Commands = append(pl.Commands, "restic "+strings.Join(m.settingsCmd(p), " ")+"   (daily at "+w.Time+")")
@@ -727,6 +790,13 @@ func (m *Manager) ApplySettings(ctx context.Context, q SettingsRequest) (*Settin
 	if q.Revision != pl.Revision {
 		return nil, ErrStale
 	}
+	res := &SettingsResult{Log: []string{}}
+	if pl.want != nil {
+		if err := m.setUpSystems(ctx, pl, func(l string) { res.Log = append(res.Log, l) }); err != nil {
+			res.Error = Message(err) + " (the settings backup wasn't changed)"
+			return res, nil
+		}
+	}
 	err = m.Store.UpdateBackups(func(b *config.Backups) (bool, error) {
 		if !sameSettings(b.Settings, pl.before) {
 			return false, ErrStale
@@ -738,7 +808,7 @@ func (m *Manager) ApplySettings(ctx context.Context, q SettingsRequest) (*Settin
 				}
 			}
 			// another repository starts its two days now
-			if pl.want.Created = m.now().Format(time.RFC3339); b.Settings != nil && slices.Equal(b.Settings.Repositories, pl.want.Repositories) {
+			if pl.want.Created = m.now().Format(time.RFC3339); b.Settings != nil && slices.Equal(b.Settings.Places(), pl.want.Places()) {
 				pl.want.Created = b.Settings.Created
 			}
 		}
@@ -749,9 +819,16 @@ func (m *Manager) ApplySettings(ctx context.Context, q SettingsRequest) (*Settin
 		return nil, ErrStale
 	}
 	if err != nil {
-		return &SettingsResult{Error: err.Error(), Log: []string{}}, nil
+		res.Error = err.Error()
+		return res, nil
 	}
-	return &SettingsResult{OK: true, Log: []string{"~ /etc/packrat/backups.toml"}}, nil
+	if pl.want != nil {
+		for _, x := range pl.want.Systems {
+			m.repos.Forget(sys.LinkedRepo(x.Name))
+		}
+	}
+	res.OK, res.Log = true, append(res.Log, "~ /etc/packrat/backups.toml")
+	return res, nil
 }
 
 // ---- The recovery sheet (Q51) -----------------------------------------------
@@ -857,7 +934,7 @@ func (m *Manager) SettingsSheet(ctx context.Context) (*Sheet, error) {
 	s := &Sheet{Hostname: m.host(), Date: m.now().Format("2006-01-02"), Repos: repos, Hash: sheetHash(repos), Steps: []string{
 		"Install AlmaLinux 10 or Debian 13 on a new system disk, with the data disks unplugged or left out in the installer.",
 		"Install Packrat (packrat.jmf.tech) and open its page.",
-		"In first-run setup pick Restore from a backup, and type in one of the repositories on this sheet.",
+		"In first-run setup pick Restore from a backup, and type in one of the places on this sheet.",
 	}}
 	if m.Describe != nil {
 		mc := m.Describe(ctx)
@@ -872,12 +949,12 @@ func (m *Manager) sheetRepos(ctx context.Context, cfg config.Backups) ([]SheetRe
 	if cfg.Settings == nil {
 		return out, nil
 	}
-	for _, n := range cfg.Settings.Repositories {
+	for _, n := range cfg.Settings.Places() {
 		r, ok := cfg.Repo(n)
 		if !ok {
 			continue
 		}
-		s := SheetRepo{Name: n}
+		s := SheetRepo{Name: PlaceName(n)}
 		add := func(label, value string) {
 			if value != "" {
 				s.Lines = append(s.Lines, SheetLine{label, value})
@@ -932,6 +1009,10 @@ func (m *Manager) sheetRepos(ctx context.Context, cfg config.Backups) ([]SheetRe
 				return nil, fmt.Errorf("reading the rclone remote of %s: %w", n, err)
 			}
 			add("rclone settings", rcloneSections(string(b), r.Repo.Remote))
+		case "linked":
+			for _, l := range m.linkedSheet(ctx, r.Repo.System) {
+				add(l.Label, l.Value)
+			}
 		}
 		b, err := m.Host.ReadFile(sys.ResticPasswordFile(n))
 		if err != nil {

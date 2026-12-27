@@ -114,6 +114,9 @@ type Takeover struct {
 	// the ones that need a key too.
 	Readable  []string `json:"readable"`
 	Encrypted []string `json:"encrypted"`
+	// Settings: its settings backup is here, which needs the password on
+	// its recovery sheet.
+	Settings bool `json:"settings"`
 }
 
 // LinkFacts is what this NAS knows of a link.
@@ -157,6 +160,7 @@ func (m *Manager) asks(ctx context.Context, v *Sender, s config.CopySender, peer
 	now := linkOf(peer)
 	now.Certificate = m.cert(ctx, peer.TokenHash, peer.LastAddr)
 	t := &Takeover{From: fromOf(s), Refused: s.Refused == peer.TokenHash, Old: factsOf(s.Link), Now: factsOf(now), Readable: []string{}, Encrypted: []string{}}
+	t.Settings = v.Settings != nil && v.Settings.Copies > 0
 	for _, d := range v.Datasets {
 		if d.Encrypted {
 			t.Encrypted = append(t.Encrypted, base(d.Name))
@@ -181,7 +185,7 @@ func (m *Manager) children(ctx context.Context, ds string) ([]string, error) {
 	}
 	var names []string
 	for _, l := range strings.Split(string(out), "\n") {
-		if n, _, _ := strings.Cut(l, "\t"); strings.HasPrefix(n, ds+"/") {
+		if n, _, _ := strings.Cut(l, "\t"); strings.HasPrefix(n, ds+"/") && n != sys.CopiesSettings(ds) {
 			names = append(names, n)
 		}
 	}
@@ -234,6 +238,9 @@ func whoReads(name string, t *Takeover) string {
 		s = append(s, t.Encrypted[0]+" is encrypted: it also needs that dataset's key, which was never here.")
 	case n > 1:
 		s = append(s, and(t.Encrypted)+" are encrypted: they also need those datasets' keys, which were never here.")
+	}
+	if t.Settings {
+		s = append(s, "Its settings backup is encrypted: it also needs the password on its recovery sheet, which was never here.")
 	}
 	return strings.Join(s, " ")
 }

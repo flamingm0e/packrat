@@ -191,6 +191,7 @@ func cmdSystemRemove(c *client, out *printer, name string) error {
 	var res struct {
 		Warning string   `json:"warning"`
 		Off     []string `json:"plans_off"`
+		Set     bool     `json:"settings_off"`
 	}
 	body, err := c.postRaw("/api/v1/systems/remove", api.SystemName{Name: name}, &res)
 	if err != nil || out.raw(body) {
@@ -202,6 +203,9 @@ func cmdSystemRemove(c *client, out *printer, name string) error {
 	}
 	if len(res.Off) > 0 {
 		fmt.Printf("Turned off the replication plans that sent copies there: %s.\n", strings.Join(res.Off, ", "))
+	}
+	if res.Set {
+		fmt.Println("This NAS's settings aren't backed up there any more. The copies there stay, and so does their password here.")
 	}
 	return nil
 }

@@ -98,12 +98,13 @@ func main() {
 	bringBack := flag.String("bring-back", "", "bring a copy back from this linked system once (its job's unit runs this)")
 	backCopy := flag.String("copy", "", "with -bring-back: the copy there, dataset@snapshot")
 	backAs := flag.String("as", "", "with -bring-back: the new dataset here")
+	reachSettings := flag.String("reach-settings", "", "get the way to this linked system ready for the settings backup (its job's unit runs this)")
 	flag.Parse()
 	if *receive {
 		// Run by sshd as the sender's account, not root (Phase 20)
 		os.Exit(copies.Serve(os.Stdin, os.Stdout, os.Stderr))
 	}
-	if *replicate != "" || *bringBack != "" {
+	if *replicate != "" || *bringBack != "" || *reachSettings != "" {
 		// Run by a replication job's unit, as root, through the allowlist.
 		// SIGINT (Cancel) stops zfs send and receive; receive -s keeps
 		// what arrived, and the next run resumes it.
@@ -113,6 +114,15 @@ func main() {
 		st := &config.Store{Dir: *configDir}
 		say := func(l string) { fmt.Println(l) }
 		var err error
+		if *reachSettings != "" {
+			links := &replication.Manager{Host: h, Store: st, Linked: &systems.Manager{Store: st}}
+			m := &restic.Manager{Host: h, Store: st, Linked: replication.SettingsLinks{Manager: links}}
+			if err = m.ReachLinked(ctx, *reachSettings, say); err != nil {
+				fmt.Println(restic.Message(err))
+				os.Exit(1)
+			}
+			return
+		}
 		if *bringBack != "" {
 			err = replication.RunBack(ctx, h, &systems.Manager{Store: st}, *bringBack, *backCopy, *backAs, say)
 		} else {
@@ -377,6 +387,7 @@ func main() {
 		},
 		About: func() string { return strings.TrimSpace(plat.PrettyName + " · Packrat " + version.Version) }, URL: url}
 	replMgr.Linked = sysMgr
+	resticMgr.Linked = replication.SettingsLinks{Manager: replMgr, Self: sysMgr.Name}
 	copiesMgr := &copies.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 10 * time.Minute}, Store: store, Platform: plat, KV: jobStore,
 		Managing: func() bool { return !readOnlyNow() }, Self: sysMgr.Name, Cert: systems.CertificateAt}
 	bzMgr := &beszel.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: time.Minute}, Store: store, Jobs: runner, Inventory: invSvc.Get,
@@ -624,6 +635,7 @@ func main() {
 	// restoring a settings backup (Phase 18 part 2)
 	recoverer := &recovery.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 10 * time.Minute}, Store: store, Platform: plat, Version: version.Version,
 		Dir: sys.RecoveryDir, Restic: resticMgr, Pools: mgr, Accounts: accMgr, Shares: shareMgr, Remotes: remoteMgr, Tools: toolsMgr,
+		Links:     sysMgr,
 		Access:    recovery.Access{DDNS: ddnsMgr, WireGuard: wgMgr, Pangolin: pgMgr, Proxy: proxyMgr},
 		Inventory: invSvc.Get, Refresh: invSvc.Invalidate, Managing: func() bool { return !readOnlyNow() }, Submit: runner.SubmitRecovery,
 		Active: func(id int64) bool { j, err := runner.Get(id); return err == nil && j.Active() }}
@@ -767,6 +779,7 @@ func main() {
 	}()
 	go sysMgr.Run(ctx)
 	go replMgr.RunLinked(ctx)
+	go resticMgr.RunLinked(ctx)
 	go copiesMgr.Run(ctx)
 	go notifier.Run(ctx)
 

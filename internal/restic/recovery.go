@@ -3,6 +3,7 @@ package restic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -41,10 +42,16 @@ func (m *Manager) Secrets(a *Access) (map[string]string, error) {
 	if a.Repo.Kind == "local" {                                           // on a pool here: the folder is found once it's mounted
 		a.Repo = config.Repo{Kind: "local", Path: a.Repo.Path}
 		a.KeyID, a.Key, a.Region, a.CACertPEM, a.RcloneConf = "", "", "", "", ""
+	} else if a.Repo.Kind == "linked" {
+		a.Repo = config.LinkedRepo(config.SettingsSystem{Name: a.Repo.System})
+		a.KeyID, a.Key, a.Region, a.CACertPEM, a.RcloneConf = "", "", "", "", ""
+		if _, ok := sys.LinkedRepoSystem(sys.LinkedRepo(a.Repo.System)); !ok {
+			return nil, inputErr("say which linked system the backup is on")
+		}
 	} else if err := check.validRepo(&a.Repo); err != nil {
 		return nil, err
 	}
-	if a.Repo.Kind != "local" && !sys.ResticRepo(RepoArg(a.Repo)) {
+	if a.Repo.Kind != "local" && a.Repo.Kind != "linked" && !sys.ResticRepo(RepoArg(a.Repo)) {
 		return nil, inputErr("%s isn't a repository Packrat can read", RepoArg(a.Repo))
 	}
 	if a.Password == "" || strings.ContainsAny(a.Password, "\n\x00") {
@@ -89,6 +96,27 @@ func (m *Manager) Secrets(a *Access) (map[string]string, error) {
 	return out, nil
 }
 
+// ReachBackup sets the way to a backup on a linked system up: this NAS's
+// key there, that system's host keys here, and how its SSH is reached.
+func (m *Manager) ReachBackup(ctx context.Context, a Access) (Access, error) {
+	if m.Linked == nil {
+		return a, inputErr("linked systems aren't available")
+	}
+	system := a.Repo.System
+	l, err := m.Linked.SettingsLink(ctx, system)
+	if err != nil {
+		return a, inputErr("%s", Message(err))
+	}
+	if !l.OK {
+		return a, inputErr("%s", strings.TrimSuffix(l.Reason, "."))
+	}
+	if err := m.Linked.SetUp(ctx, system, func(string) {}); err != nil {
+		return a, inputErr("reaching %s: %s", system, Message(err))
+	}
+	a.Repo = config.LinkedRepo(l.Reached)
+	return a, nil
+}
+
 // FoundSettings is a settings backup in a repository.
 type FoundSettings struct {
 	ID        string    `json:"id"`
@@ -109,6 +137,18 @@ func (m *Manager) FindSettings(ctx context.Context, a Access) ([]FoundSettings, 
 	defer cancel()
 	out, err := er.RunEnv(ctx, repoEnv(r), "restic", append(repoCommon(r), "snapshots", "--json", "--no-lock")...)
 	if err != nil {
+		if a.Repo.Kind == "linked" {
+			var ee *sys.ExitError
+			if errors.As(err, &ee) {
+				switch ee.Code {
+				case 12:
+					return nil, inputErr("that isn't the password of the copies on %s: it's the one on the recovery sheet", a.Repo.System)
+				case 10:
+					return nil, inputErr("%s has no settings backup of this NAS", a.Repo.System)
+				}
+			}
+			return nil, fmt.Errorf("opening the copies: %w", linkedWords(a.Repo.System, err))
+		}
 		return nil, fmt.Errorf("opening the repository: %w", err)
 	}
 	var all []struct {

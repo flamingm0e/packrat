@@ -187,7 +187,14 @@ func (s *Server) removeSystem(w http.ResponseWriter, r *http.Request) {
 		}
 		off = append(off, names...)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "warning": warn, "plans_off": off})
+	settingsOff := false
+	if s.Restic != nil {
+		// nor can the settings backup go there
+		if settingsOff, err = s.Restic.LinkRemoved(q.Name); err != nil {
+			slog.Warn("the settings backup to an unlinked system", "system", q.Name, "err", err)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "warning": warn, "plans_off": off, "settings_off": settingsOff})
 }
 
 func (s *Server) setSystemPeer(w http.ResponseWriter, r *http.Request) {

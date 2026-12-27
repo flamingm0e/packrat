@@ -65,5 +65,6 @@ export function request(f) {
 		Object.assign(q.repo, { remote: m?.[1] ?? '', path: f.path.trim() });
 		q.rclone_conf = f.conf;
 	}
+	if (f.kind === 'linked') q.repo.system = f.system;
 	return q;
 }

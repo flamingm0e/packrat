@@ -110,6 +110,8 @@ func (m *Manager) readRepoSnapshots(ctx context.Context, r config.ResticRepo) ca
 		var ee *sys.ExitError
 		if ctx.Err() != nil && !(errors.As(err, &ee) && serverWords(ee.Stderr) != "") {
 			c.err = errors.New(unreachable())
+		} else if r.Repo.Kind == "linked" {
+			c.err = linkedWords(r.Repo.System, err)
 		}
 	} else {
 		var raw []struct {

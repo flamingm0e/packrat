@@ -57,6 +57,21 @@ func ResticEnvFile(p string) bool {
 	return ok && ok2 && SyncName(n)
 }
 
+// LinkedRepo names the settings repository on a linked system, for its
+// password file. No repository someone sets up has a dot in its name.
+func LinkedRepo(system string) string { return linkedRepo + system }
+
+const linkedRepo = "linked."
+
+// LinkedRepoSystem is the system in such a name.
+func LinkedRepoSystem(name string) (string, bool) {
+	s, ok := strings.CutPrefix(name, linkedRepo)
+	if !ok || !copiesSystem.MatchString(s) {
+		return "", false
+	}
+	return s, true
+}
+
 // resticCommon checks the common start and returns the repository's name
 // (its secret's) and what follows.
 func resticCommon(args []string) (string, []string, bool) {
@@ -65,7 +80,20 @@ func resticCommon(args []string) (string, []string, bool) {
 	}
 	n, ok := strings.CutPrefix(args[3], SecretsDir+"/restic-")
 	n, ok2 := strings.CutSuffix(n, ".password")
-	if !ok || !ok2 || !SyncName(n) {
+	if !ok || !ok2 {
+		return "", nil, false
+	}
+	// a repository on a linked system: its own password and that system's
+	// ssh, together or not at all
+	system, linked := LinkedRepoSystem(n)
+	if args[6] == "-o" && len(args) > 8 {
+		to, ok := copiesResticOption(args[7])
+		if !ok || args[1] != "rclone:"+to+":" || (linked && system != to) || (!linked && n != RecoveryName) {
+			return "", nil, false
+		}
+		return n, args[8:], true
+	}
+	if linked || !SyncName(n) {
 		return "", nil, false
 	}
 	return n, args[6:], true

@@ -135,6 +135,8 @@ type PeerCopies struct {
 	Plans   []config.CopyPlan `json:"plans,omitempty"`   // …/plans
 	Plan    string            `json:"plan,omitempty"`    // …/ran
 	Dataset string            `json:"dataset,omitempty"` // …/drop
+	// …/settings: when its settings backup runs
+	Settings *config.CopySettings `json:"settings,omitempty"`
 }
 
 func (s *Server) peerCopiesCall(f func(r *http.Request, name string, q PeerCopies) (any, error)) http.HandlerFunc {
@@ -170,6 +172,13 @@ func (s *Server) peerCopiesKey(r *http.Request, name string, q PeerCopies) (any,
 
 func (s *Server) peerCopiesPlans(_ *http.Request, name string, q PeerCopies) (any, error) {
 	return nil, s.Copies.SetPlans(name, q.Plans)
+}
+
+func (s *Server) peerCopiesSettings(_ *http.Request, name string, q PeerCopies) (any, error) {
+	if q.Settings == nil {
+		q.Settings = &config.CopySettings{}
+	}
+	return nil, s.Copies.SetSettings(name, q.Settings.On, q.Settings.Time)
 }
 
 func (s *Server) peerCopiesRan(r *http.Request, name string, q PeerCopies) (any, error) {

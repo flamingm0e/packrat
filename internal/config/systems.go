@@ -30,6 +30,8 @@ type SystemLink struct {
 	Access   string    `toml:"access"`
 	Color    int       `toml:"color"` // 1–6: --sys1 … --sys6
 	LinkedAt time.Time `toml:"linked_at"`
+	// As is this NAS's name there (since Packrat 1.12.2).
+	As string `toml:"as,omitempty"`
 }
 
 // SystemPeer is another Packrat that can open this NAS.

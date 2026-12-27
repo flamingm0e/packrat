@@ -206,6 +206,9 @@ func (s *Server) Handler() http.Handler {
 	if s.Recovery != nil {
 		mux.HandleFunc("GET /api/v1/recovery", s.recoveryStatus)
 		mux.HandleFunc("GET /api/v1/recovery/pools", s.recoveryPools)
+		mux.HandleFunc("GET /api/v1/recovery/linked", s.recoveryLinked)
+		mux.HandleFunc("POST /api/v1/recovery/linked/check", recoveryCall(s.recoveryLinkedCheck))
+		mux.HandleFunc("POST /api/v1/recovery/linked", recoveryCall(s.recoveryLink))
 		mux.HandleFunc("GET /api/v1/recovery/tools", s.recoveryNeeds)
 		mux.HandleFunc("POST /api/v1/recovery/tools", recoveryCall(s.recoveryInstall))
 		mux.HandleFunc("POST /api/v1/recovery/find", recoveryCall(s.recoveryFind))
@@ -530,6 +533,7 @@ func (s *Server) Handler() http.Handler {
 			mux.HandleFunc("GET /api/v1/systems/peer/copies/held", s.peerCopiesHeld)
 			mux.HandleFunc("POST /api/v1/systems/peer/copies/key", s.changes(s.peerCopiesCall(s.peerCopiesKey)))
 			mux.HandleFunc("POST /api/v1/systems/peer/copies/plans", s.peerCopiesCall(s.peerCopiesPlans))
+			mux.HandleFunc("POST /api/v1/systems/peer/copies/settings", s.peerCopiesCall(s.peerCopiesSettings))
 			mux.HandleFunc("POST /api/v1/systems/peer/copies/ran", s.changes(s.peerCopiesCall(s.peerCopiesRan)))
 			mux.HandleFunc("POST /api/v1/systems/peer/copies/drop", s.changes(s.peerCopiesCall(s.peerCopiesDrop)))
 		}

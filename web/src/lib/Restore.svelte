@@ -9,16 +9,19 @@
 
 	let { step = $bindable('connect'), onback, onopen, fresh = false, signedIn = false } = $props();
 
-	const KINDS = [['local', 'Pool here'], ['rest', 'REST server'], ['s3', 'S3'], ['b2', 'B2'], ['rclone', 'rclone']];
+	const KINDS = [['local', 'Pool here'], ['linked', 'Linked system'], ['rest', 'REST server'], ['s3', 'S3'], ['b2', 'B2'], ['rclone', 'rclone']];
 	let st = $state(null), error = $state(''), busy = $state(''), timer, gone = false;
-	let f = $state({ kind: 'rest', url: '', own: false, pem: '', keyId: '', key: '', endpoint: '', bucket: '', prefix: '', region: '', conf: '', path: '', pool: '', oldOff: false, password: '' });
+	let f = $state({ kind: 'rest', url: '', own: false, pem: '', keyId: '', key: '', endpoint: '', bucket: '', prefix: '', region: '', conf: '', path: '', pool: '', oldOff: false, password: '', address: '', code: '', name: '', system: '' });
+	// a linked system: its answer to the code, the systems linked here, and this NAS's certificate
+	let answered = $state(null), linked = $state(null);
+	const source = $derived(linked?.systems.find((x) => x.name === f.system));
 	let pools = $state(null), needs = $state(null), installing = $state(null), found = $state(null), pick = $state('');
 	let choices = $state({ leave_out: [], answers: {} }), review = $state(null), show = $state(false), jobId = $state(0);
 	let oldGone = $state(false), said = $state([]);
 
 	const readOnly = $derived(st?.mode === 'read-only');
 	const picked = $derived(pools?.find((p) => p.id === f.pool));
-	const ready = $derived(!!f.password && (f.kind === 'local' ? !!f.pool && (!picked?.other_system || f.oldOff) : f.kind === 'rest' ? !!f.url.trim() : f.kind === 'rclone' ? !!f.conf.trim() : !!f.bucket.trim() && !!f.keyId.trim() && !!f.key));
+	const ready = $derived(!!f.password && (f.kind === 'linked' ? source?.state === 'ready' : f.kind === 'local' ? !!f.pool && (!picked?.other_system || f.oldOff) : f.kind === 'rest' ? !!f.url.trim() : f.kind === 'rclone' ? !!f.conf.trim() : !!f.bucket.trim() && !!f.keyId.trim() && !!f.key));
 	const when = (t) => {
 		const d = new Date(t), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86400000);
 		const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -37,7 +40,9 @@
 		if (st && (!fresh || st.waiting.length) && (p || st.paused.length || st.off.length)) { step = 'done'; return; }
 		if (p) await act('load', async () => { await api.recoveryForget(); st = await api.recovery(); });
 		if (st?.loaded) return toReview();
-		pickKind(f.kind);
+		// back while another system's admin hasn't answered yet, or just has
+		try { linked = await api.recoveryLinked(); } catch { /* none, then */ }
+		pickKind(linked?.systems.some((x) => x.state === 'waiting' || (fresh && x.state === 'ready')) ? 'linked' : f.kind);
 	});
 	onDestroy(() => { gone = true; clearTimeout(timer); });
 
@@ -45,10 +50,44 @@
 		f.kind = k; found = null; error = ''; needs = null;
 		await act('needs', async () => {
 			if (k === 'local') pools = (await api.recoveryPools()).pools;
+			if (k === 'linked') {
+				linked = await api.recoveryLinked();
+				if (!source) f.system = (linked.systems.find((x) => x.state === 'waiting') ?? linked.systems.find((x) => x.state === 'ready'))?.name ?? '';
+			}
 			needs = await api.recoveryTools(k);
 		});
 	}
 	const reset = () => { found = null; };
+	const other = () => { answered = null; found = null; };
+	const linkQ = () => ({ address: f.address.trim(), code: f.code.trim(), name: f.name.trim() });
+	async function reachSystem() {
+		await act('check', async () => { answered = await api.recoveryLinkedCheck(linkQ()); });
+	}
+	async function linkSystem() {
+		await act('link', async () => {
+			const l = await api.recoveryLink({ ...linkQ(), address: answered.url, fingerprint: answered.fingerprint, managing: true });
+			answered = null; f.code = '';
+			linked = await api.recoveryLinked();
+			f.system = l.name;
+			st = await api.recovery();
+		});
+	}
+	async function ask() {
+		await act('ask', async () => { linked = await api.recoveryLinked(); });
+	}
+	// waiting for the other system's admin: asked again every few seconds
+	const pending = $derived(step === 'connect' && f.kind === 'linked' && source?.state === 'waiting');
+	$effect(() => {
+		if (!pending) return;
+		const t = setInterval(async () => { try { linked = await api.recoveryLinked(); } catch { /* the next one */ } }, 5000);
+		return () => clearInterval(t);
+	});
+	$effect(() => { if (step === 'done' && !linked) api.recoveryLinked().then((l) => (linked = l), () => {}); });
+	const kept = $derived((linked?.systems ?? []).filter((x) => x.state === 'ready' && x.datasets.length));
+	async function back(system) {
+		await act('finish', () => api.recoveryFinish());
+		location.href = '/backups?held=' + encodeURIComponent(system);
+	}
 
 	async function install() {
 		await act('install', async () => {
@@ -77,7 +116,7 @@
 		await act('find', async () => {
 			found = (await api.recoveryFind(request(f))).backups;
 			pick = found[0]?.id ?? '';
-			if (!found.length) error = 'There’s no settings backup in that repository.';
+			if (!found.length) error = f.kind === 'linked' ? `${f.system} has no settings backup of this NAS.` : 'There’s no settings backup in that repository.';
 		});
 	}
 	async function toReview() {
@@ -147,10 +186,26 @@
 	const waiting = $derived((st?.waiting ?? []).filter((i) => i.state === 'waits'));
 </script>
 
-{#if step === 'connect'}
+{#if pending}
 	<div class="small muted kick">Restore · 1 of 3</div>
-	<h1 id="step-h">Where is the backup?</h1>
-	<p class="lede">Everything asked here is on your recovery sheet.</p>
+	<h1 id="step-h">Waiting for {source.name}</h1>
+	<p class="lede">This NAS is linked to {source.name} as <strong>{source.as}</strong>. Its admin has to confirm that it’s the same NAS as before: a name alone proves nothing.</p>
+	{#if error}<p class="note err pre" role="alert">{error}</p>{/if}
+	<div class="box">
+		<strong>On {source.name}</strong>
+		<ol>
+			<li>Open Backups › Copies from other systems › {source.as}.</li>
+			<li>Compare the certificate of <strong>The one that asks</strong> with this NAS’s: <span class="mono" style="overflow-wrap: anywhere">{linked.certificate}</span></li>
+			<li>Pick <strong>Hand the copies over</strong>.</li>
+		</ol>
+	</div>
+	<div class="mono small muted">Same thing from a terminal: <span class="t2">pkr systems copies {source.as}</span> (on {source.name}) shows both certificates and the command for the yes</div>
+	<p class="small muted" style="margin: 0" role="status">Not answered yet · asked again every few seconds. You can close this page and come back.</p>
+	<div class="foot"><button class="btn" onclick={() => { f.kind = 'rest'; pickKind('rest'); }}>Use another place</button><button class="btn" disabled={!!busy} onclick={ask}>{busy === 'ask' ? 'Asking…' : 'Check now'}</button></div>
+{:else if step === 'connect'}
+	<div class="small muted kick">Restore · 1 of 3</div>
+	<h1 id="step-h">{f.kind === 'linked' && source?.state === 'ready' ? `${source.name} handed your copies over` : 'Where is the backup?'}</h1>
+	<p class="lede">{f.kind !== 'linked' ? 'Everything asked here is on your recovery sheet.' : source?.state === 'ready' ? (found?.length ? 'The password opened the settings backup. Pick a date.' : 'Its password is on your recovery sheet.') : 'Everything asked here is on your recovery sheet, except the link code.'}</p>
 	<div class="seg" role="group" aria-label="Kind" style="align-self: flex-start; flex-wrap: wrap">
 		{#each KINDS as [k, l] (k)}<button aria-pressed={f.kind === k} disabled={!!busy && busy !== 'needs'} onclick={() => pickKind(k)}>{l}</button>{/each}
 	</div>
@@ -180,6 +235,18 @@
 				<label class="check"><input type="checkbox" bind:checked={f.oldOff} /><span>{picked.name} was last used by another system. The old NAS is off, or no longer has these disks</span></label>
 			{/if}
 			<label class="fld">Folder in the pool<input class="mono" bind:value={f.path} oninput={reset} placeholder="backups/restic" spellcheck="false" autocomplete="off" /></label>
+		{:else if f.kind === 'linked'}
+			{#if source?.state !== 'ready'}
+				{#each linked?.systems.filter((x) => x.state === 'no') ?? [] as x (x.name)}<p class="note warn"><strong>{x.name}</strong> is linked, but its copies can’t be read: {x.reason}</p>{/each}
+				<div class="two">
+					<label class="fld">Address<input class="mono" bind:value={f.address} oninput={other} placeholder="192.0.2.40:8484" spellcheck="false" autocomplete="off" /></label>
+					<label class="fld">Link code<input class="mono" bind:value={f.code} oninput={other} spellcheck="false" autocomplete="off" /></label>
+				</div>
+				<p class="small muted" style="margin: 0">On the other system: System › Systems › Make a link code, <strong>Watch only</strong>. A code works once, for 15 minutes.</p>
+				<label class="fld">This NAS’s old name<input class="mono" bind:value={f.name} spellcheck="false" autocomplete="off" /></label>
+				{#if answered}<div class="note info" role="status"><strong style="display: block; margin-bottom: 4px">{answered.name} answered</strong>Its certificate is <span class="mono">{answered.fingerprint}</span>. Check that it’s the one on your sheet before you link.{readOnly ? ' Linking switches Packrat from read-only to managing.' : ''}</div>{/if}
+				<div class="mono small muted">Same thing from a terminal: <span class="t2">pkr settings restore --from-system {f.address.trim() || 'ADDRESS'} --name {f.name.trim() || 'NAME'}</span></div>
+			{/if}
 		{:else if f.kind === 'rest'}
 			<label class="fld">Address<input class="mono" bind:value={f.url} oninput={reset} placeholder="https://backup.example.net:8000/vault01/" spellcheck="false" autocomplete="off" /></label>
 			<div class="two">
@@ -205,7 +272,7 @@
 			</div>
 			{#if f.kind === 's3'}<label class="fld">Region (optional)<input class="mono" bind:value={f.region} oninput={reset} placeholder="us-east-1" autocomplete="off" /></label>{/if}
 		{/if}
-		<label class="fld">Repository password<input type="password" bind:value={f.password} oninput={reset} autocomplete="off" onkeydown={(e) => e.key === 'Enter' && ready && !found && look()} /></label>
+		{#if f.kind !== 'linked' || source?.state === 'ready'}<label class="fld">{f.kind === 'linked' ? 'Backup password' : 'Repository password'}<input type="password" bind:value={f.password} oninput={reset} autocomplete="off" onkeydown={(e) => e.key === 'Enter' && ready && !found && look()} /></label>{/if}
 		{#if found?.length}
 			<div class="col">
 				<strong>Settings backups found</strong>
@@ -215,11 +282,15 @@
 					{/each}
 				</div>
 			</div>
+			{#if f.kind === 'linked' && source?.datasets.length}<p class="note info">{source.name} also keeps {source.datasets.length} {source.datasets.length === 1 ? 'dataset' : 'datasets'} of {source.as}, {bytes(source.datasets.reduce((n, d) => n + d.size_bytes, 0))}. If their pool is lost, you can bring them back after the settings.</p>{/if}
 		{/if}
 	{:else if busy}<p class="muted">Looking at this system…</p>{/if}
 	<div class="foot">
 		<button class="btn" disabled={busy === 'install'} onclick={onback}>Back</button>
 		{#if found?.length}<button class="primary" disabled={!!busy || !pick} onclick={toReview}>{busy ? 'Reading the backup…' : 'Review what comes back'}</button>
+		{:else if f.kind === 'linked' && source?.state !== 'ready'}
+			{#if answered}<button class="primary" disabled={!!busy || !f.name.trim()} onclick={linkSystem}>{busy === 'link' ? 'Linking…' : 'Link and ask for the backup'}</button>
+			{:else}<button class="primary" disabled={!!busy || !f.address.trim() || !f.code.trim() || !needs || needs.missing.length > 0} onclick={reachSystem}>{busy === 'check' ? 'Reaching it…' : 'Check the system'}</button>{/if}
 		{:else}<button class="primary" disabled={!!busy || !ready || !needs || needs.missing.length > 0} onclick={look}>{busy === 'find' ? 'Looking…' : 'Look for backups'}</button>{/if}
 	</div>
 {:else if step === 'review' && review}
@@ -305,6 +376,20 @@
 		<label class="check"><input type="checkbox" bind:checked={oldGone} /><span>The old NAS is off, or no longer has these settings</span></label>
 		<div><button class="btn tall" disabled={!oldGone || !!busy} onclick={turnOn}>{busy === 'on' ? 'Turning them on…' : 'Turn them on'}</button></div>
 	{/if}
+	{#each kept as k (k.name)}
+		<h2>Kept on {k.name}</h2>
+		<p class="lede small">Datasets of this NAS that you can bring back to a pool here. If the old pool is gone, create a new one with the same name first.</p>
+		<div>
+			{#each k.datasets as d (d.name)}
+				<div class="line"><span class="grow"><strong class="mono">{d.source || d.name}</strong><br /><span class="small muted">{bytes(d.size_bytes)} · {d.copies} {d.copies === 1 ? 'copy' : 'copies'}{d.encrypted ? ' · encrypted: its key is needed too' : ''}</span></span><button class="btn tall" aria-label="Bring back {d.name}" disabled={!!busy} onclick={() => back(k.name)}>Bring back…</button></div>
+			{/each}
+		</div>
+		<p class="small muted" style="margin: 0">They need a pool with room for them. They’re also in Backups, under Your copies on linked systems.</p>
+	{/each}
+	{#if linked?.systems.length && !signedIn}
+		<h2>Links</h2>
+		<p class="lede small"><strong>{linked.systems.map((x) => x.name).join(', ')}</strong> {linked.systems.length === 1 ? 'is' : 'are'} linked again, and a settings backup that went there goes on once you resume it. Your other systems have to be linked again.</p>
+	{/if}
 	{#if ports.length || st.stacks.length || st.tailscale || st.locked.length}
 		<h2>Left to do by hand</h2>
 		<ul class="hand">
@@ -335,6 +420,8 @@
 	.pre { white-space: pre-wrap; }
 	.col { display: flex; flex-direction: column; gap: 6px; }
 	.list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; }
+	.box { border: 1px solid var(--bd); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+	.box ol { margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.7; }
 	.two { display: flex; flex-wrap: wrap; gap: 14px; }
 	.two > :global(*) { flex: 1 1 200px; min-width: 0; }
 	.fld { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; }

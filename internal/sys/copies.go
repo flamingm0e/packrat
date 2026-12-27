@@ -47,6 +47,38 @@ func copiesDataset(ds string) bool {
 	return len(p) == 3 && DatasetName(ds) && p[1] == CopiesParent && copiesSystem.MatchString(p[2])
 }
 
+// A sender's settings backup (Phase 21) is a restic repository in a dataset
+// of its own beside its copies. It's mounted apart from the pool, whose
+// folders the account may not be able to pass through; /var/lib/packrat is
+// root's only.
+const (
+	copiesSettings      = ".settings"
+	CopiesSettingsMount = "/var/lib/packrat-copies/"
+)
+
+// CopiesSettings is that dataset, CopiesSettingsDir its folder.
+func CopiesSettings(ds string) string        { return ds + "/" + copiesSettings }
+func CopiesSettingsDir(sender string) string { return CopiesSettingsMount + sender }
+
+// CopiesSettingsSteps make it, empty, for a sender's account.
+func CopiesSettingsSteps(ds, account string) [][]string {
+	dir := CopiesSettingsDir(path.Base(ds))
+	return append([][]string{{"zfs", "create", "-o", "mountpoint=" + dir, "-o", "setuid=off", "-o", "exec=off", CopiesSettings(ds)}}, CopiesSettingsOwn(path.Base(ds), account)...)
+}
+
+// CopiesSettingsOwn gives its folder to the account.
+func CopiesSettingsOwn(sender, account string) [][]string {
+	dir := CopiesSettingsDir(sender)
+	return [][]string{{"chown", "-R", account + ":", dir}, {"chmod", "700", dir}}
+}
+
+// CopiesServedRestic reports whether a sender's command asks for its
+// settings repository: restic starts rclone like this, and names the
+// repository last. What it names doesn't matter: it gets its own.
+func CopiesServedRestic(args []string) bool {
+	return len(args) == 5 && slices.Equal(args[:4], []string{"serve", "restic", "--stdio", "--b2-hard-delete"}) && copiesSystem.MatchString(strings.TrimSuffix(args[4], ":"))
+}
+
 // CopiesKey is the private key this NAS sends copies to a linked system
 // with, and CopiesKnownHosts that system's host keys.
 func CopiesKey(system string) string        { return KeysDir + "/copies_" + system }
@@ -102,6 +134,13 @@ func copiesWrite(name string, args []string) bool {
 	case "ssh-keygen":
 		sys, ok := strings.CutPrefix(args[n-1], CopiesKey(""))
 		return ok && copiesSystem.MatchString(sys) && is(CopiesKeygen(sys))
+	case "chown", "chmod":
+		sender, ok := strings.CutPrefix(args[n-1], CopiesSettingsMount)
+		if !ok || !copiesSystem.MatchString(sender) || n < 2 {
+			return false
+		}
+		own := CopiesSettingsOwn(sender, strings.TrimSuffix(args[n-2], ":"))
+		return name == "chmod" && is(own[1]) || name == "chown" && n == 3 && CopiesAccount(strings.TrimSuffix(args[1], ":")) && is(own[0])
 	case "ssh":
 		inner, ok := copiesSSHInner(args)
 		return ok && len(inner) > 0 && (inner[0] == "receive" && replZfsWrite(inner) || copiesSend(inner) != "")
@@ -111,6 +150,9 @@ func copiesWrite(name string, args []string) bool {
 		case "create":
 			if parts := strings.Split(ds, "/"); len(parts) == 2 && DatasetName(ds) && parts[1] == CopiesParent {
 				return is(CopiesCreate(ds, ""))
+			}
+			if parent, ok := strings.CutSuffix(ds, "/"+copiesSettings); ok {
+				return copiesDataset(parent) && is(CopiesSettingsSteps(parent, "")[0])
 			}
 			if !copiesDataset(ds) {
 				return false
@@ -158,9 +200,34 @@ func copiesFile(p string) bool {
 // ServerAliveInterval: a copy coming back only listens, and would wait
 // forever for a system that's gone.
 func CopiesSSH(system, user, host string, port int, zfs ...string) []string {
-	return append([]string{"ssh", "-i", CopiesKey(system), "-p", strconv.Itoa(port), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+	return append(append(copiesSSH(system, user, host, port), "zfs"), zfs...)
+}
+
+func copiesSSH(system, user, host string, port int) []string {
+	return []string{"ssh", "-i", CopiesKey(system), "-p", strconv.Itoa(port), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
 		"-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=" + CopiesKnownHosts(system),
-		"-o", "HostKeyAlias=" + strings.ToLower(system), "-o", "ServerAliveInterval=30", user + "@" + host, "zfs"}, zfs...)
+		"-o", "HostKeyAlias=" + strings.ToLower(system), "-o", "ServerAliveInterval=30", user + "@" + host}
+}
+
+// CopiesResticOption makes restic reach its repository on a linked system:
+// in place of an rclone of its own, it starts this ssh, and that system's
+// rclone answers at the other end.
+func CopiesResticOption(system, user, host string, port int) []string {
+	return []string{"-o", "rclone.program=" + strings.Join(copiesSSH(system, user, host, port), " ")}
+}
+
+// copiesResticOption checks such an option and returns the system.
+func copiesResticOption(opt string) (string, bool) {
+	p, ok := strings.CutPrefix(opt, "rclone.program=ssh ")
+	if !ok {
+		return "", false
+	}
+	args := strings.Split(p, " ")
+	inner, ok := copiesSSHInner(append(args, "zfs", "list"))
+	if !ok || len(inner) != 1 {
+		return "", false
+	}
+	return strings.TrimPrefix(args[1], CopiesKey("")), true
 }
 
 // copiesSSHInner checks ssh's arguments and returns the zfs arguments.
@@ -199,10 +266,10 @@ func CopiesServed(ds string, args []string) bool {
 	}
 	if args[0] == "send" {
 		from, _, _ := strings.Cut(copiesSend(args), "@")
-		return strings.HasPrefix(from, ds+"/") && path.Clean(from) == from
+		return strings.HasPrefix(from, ds+"/") && path.Clean(from) == from && !inSettings(ds, from)
 	}
 	t := args[n-1]
-	if !DatasetName(t) || strings.Contains(t, "@") || path.Clean(t) != t {
+	if !DatasetName(t) || strings.Contains(t, "@") || path.Clean(t) != t || inSettings(ds, t) {
 		return false
 	}
 	inside := strings.HasPrefix(t, ds+"/")
@@ -215,6 +282,13 @@ func CopiesServed(ds string, args []string) bool {
 		return inside && slices.Equal(args, []string{"get", "-H", "-o", "value", "receive_resume_token", t})
 	}
 	return false
+}
+
+// inSettings: t is the settings repository's dataset, or inside it. A
+// sender reaches that through restic only.
+func inSettings(ds, t string) bool {
+	s := CopiesSettings(ds)
+	return t == s || strings.HasPrefix(t, s+"/")
 }
 
 // ReplListArgs lists a copy's snapshots, oldest first.
@@ -281,6 +355,16 @@ func ResumeCopy(token string) string {
 // (dataset@snapshot) from a linked system as the new dataset as.
 func BackRunCmd(system, copy, as string) []string {
 	return []string{path.Join(SelfDir(), "packratd"), "-bring-back", system, "-copy", copy, "-as", as}
+}
+
+// ReachSettingsCmd is what the first step of a settings backup to a linked
+// system runs: it gets the way there ready.
+func ReachSettingsCmd(system string) []string {
+	return []string{path.Join(SelfDir(), "packratd"), "-reach-settings", system}
+}
+
+func reachJobCommand(inner []string) bool {
+	return len(inner) == 3 && SelfDir() != "" && copiesSystem.MatchString(inner[2]) && slices.Equal(inner, ReachSettingsCmd(inner[2]))
 }
 
 func backJobCommand(inner []string) bool {

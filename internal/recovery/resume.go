@@ -250,12 +250,27 @@ func (m *Manager) resume(p config.PausedJob) (waits bool, err error) {
 		if err != nil {
 			return false, err
 		}
+		links, err := m.Store.Systems()
+		if err != nil {
+			return false, err
+		}
 		err = m.Store.UpdateBackups(func(c *config.Backups) (bool, error) {
 			if c.Settings != nil {
 				return false, nil // set up here meanwhile
 			}
 			s.Repositories = slices.DeleteFunc(s.Repositories, func(r string) bool { _, ok := c.Repo(r); return !ok })
-			if len(s.Repositories) == 0 {
+			var gone []string
+			s.Systems = slices.DeleteFunc(s.Systems, func(x config.SettingsSystem) bool {
+				if slices.ContainsFunc(links.Links, func(l config.SystemLink) bool { return l.Name == x.Name }) {
+					return false
+				}
+				gone = append(gone, x.Name)
+				return true
+			})
+			if len(s.Repositories)+len(s.Systems) == 0 {
+				if len(gone) > 0 {
+					return false, inputErr("link %s again first", strings.Join(gone, ", "))
+				}
 				return false, inputErr("the repository it goes to isn't here")
 			}
 			c.Settings = &s

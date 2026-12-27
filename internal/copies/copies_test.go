@@ -26,6 +26,7 @@ type nas struct {
 	files    map[string]string
 	ran      []string
 	fail     string
+	times    map[string]time.Time // files of a settings backup
 }
 
 func (n *nas) Run(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -123,8 +124,20 @@ func (n *nas) WriteFile(p string, b []byte) error {
 }
 func (n *nas) ReadHead(string, int) ([]byte, error) { return nil, os.ErrNotExist }
 func (n *nas) ReadTail(string, int) ([]byte, error) { return nil, os.ErrNotExist }
-func (n *nas) ModTime(string) (time.Time, error)    { return time.Time{}, os.ErrNotExist }
-func (n *nas) Glob(string) ([]string, error)        { return nil, nil }
+func (n *nas) ModTime(p string) (time.Time, error) {
+	if t, ok := n.times[p]; ok {
+		return t, nil
+	}
+	return time.Time{}, os.ErrNotExist
+}
+func (n *nas) Glob(pattern string) (out []string, err error) {
+	for p := range n.times {
+		if ok, _ := filepath.Match(pattern, p); ok {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
 
 type kv map[string]string
 
@@ -211,7 +224,7 @@ func TestAllowAndEnd(t *testing.T) {
 	if len(r.n.ran) < 4 || !slices.Equal(r.n.ran[:4], want) {
 		t.Fatalf("ran %q", r.n.ran)
 	}
-	if r.gate() != senderD {
+	if r.gate() != senderD+"\n"+sys.CopiesSettingsDir("vault-01") {
 		t.Fatalf("gate %q", r.gate())
 	}
 	if err := r.SetKey("vault-01", pub+" x@y"); err != nil {
@@ -401,16 +414,148 @@ func TestServed(t *testing.T) {
 	r := setup(t)
 	r.allow(t)
 	ask := "zfs " + strings.Join(sys.ReplReceiveArgs(senderD+"/photos"), " ")
-	if a, err := served(r.GateDir, acc, ask); err != nil || a[0] != "receive" {
-		t.Errorf("%v %v", a, err)
+	if tool, a, err := served(r.GateDir, acc, ask); err != nil || tool != "zfs" || a[0] != "receive" {
+		t.Errorf("%s %v %v", tool, a, err)
 	}
-	for _, c := range [][2]string{{acc, ""}, {acc, "sh -c id"}, {acc, "zfs destroy -r " + senderD}, {acc, ask + "; id"}, {"packrat-copies-2", ask}, {"../../etc/passwd", ask}, {"alex", ask}} {
-		if _, err := served(r.GateDir, c[0], c[1]); err == nil {
+	// its settings repository: whatever it names, it gets its own, to add to
+	const rest = "serve restic --stdio --b2-hard-delete "
+	if tool, a, err := served(r.GateDir, acc, rest+"backup-02:"); err != nil || tool != "rclone" || !slices.Contains(a, "--append-only") || a[len(a)-1] != "/var/lib/packrat-copies/vault-01" {
+		t.Errorf("%s %v %v", tool, a, err)
+	}
+	for _, c := range [][2]string{{acc, ""}, {acc, "sh -c id"}, {acc, "zfs destroy -r " + senderD}, {acc, ask + "; id"}, {"packrat-copies-2", ask}, {"../../etc/passwd", ask}, {"alex", ask},
+		{acc, rest + "/etc"}, {acc, rest + "backup-02: --rc"}, {acc, "serve restic --stdio backup-02:"}, {acc, "serve http /"}, {acc, "rclone " + rest + "backup-02:"},
+		// not with zfs either: that could change or remove it
+		{acc, "zfs " + strings.Join(sys.ReplReceiveArgs(senderD+"/.settings"), " ")}, {acc, "zfs " + strings.Join(sys.ReplReceiveArgs(senderD+"/.settings/x"), " ")}} {
+		if _, _, err := served(r.GateDir, c[0], c[1]); err == nil {
 			t.Errorf("served %q", c)
 		}
 	}
+	// one allowed before Packrat had this may not, until it's saved again
+	if err := r.change("vault-01", func(s *config.CopySender) error { s.Settings = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := served(r.GateDir, acc, rest+"backup-02:"); err == nil || !strings.Contains(err.Error(), "save the permission again") {
+		t.Errorf("not allowed yet: %v", err)
+	}
 	r.link(t, "")
-	if _, err := served(r.GateDir, acc, ask); err == nil {
+	if _, _, err := served(r.GateDir, acc, ask); err == nil {
 		t.Error("served after the link was revoked")
+	}
+}
+
+func TestSettingsCopies(t *testing.T) {
+	r := setup(t)
+	ctx := context.Background()
+	res := r.allow(t)
+	ds, dir := sys.CopiesSettings(senderD), sys.CopiesSettingsDir("vault-01")
+	if _, ok := r.n.ds[ds]; !ok || !slices.Contains(r.n.ran, "chown -R "+acc+": "+dir) {
+		t.Fatalf("no place for the settings: %q\n%v", r.n.ran, res.Log)
+	}
+	in, err := r.Info(ctx, "vault-01")
+	if err != nil || in.Settings == nil || !in.Settings.Allowed {
+		t.Fatalf("%+v %v", in.Settings, err)
+	}
+	sender := func() Sender {
+		v, err := r.Read(ctx)
+		if err != nil || len(v.Senders) != 1 {
+			t.Fatalf("%+v %v", v, err)
+		}
+		return v.Senders[0]
+	}
+	if s := sender(); s.Settings != nil || len(s.Datasets) != 0 {
+		t.Errorf("shown before anything came: %+v", s)
+	}
+	if err := r.SetSettings("vault-01", true, "03:10"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetSettings("vault-01", true, "soon"); err == nil {
+		t.Error("a time that isn't one")
+	}
+	id := strings.Repeat("ab", 32)
+	r.n.times = map[string]time.Time{dir + "/snapshots/" + id: r.clock, dir + "/snapshots/" + id + ".partial": r.clock.Add(time.Hour)}
+	s := sender()
+	if s.Settings == nil || s.Settings.Copies != 1 || !s.Settings.Newest.Equal(r.clock) || s.Settings.Overdue || len(s.Datasets) != 0 {
+		t.Errorf("%+v", s.Settings)
+	}
+	// overdue after two days, with an alert of its own; not while stopped
+	r.clock = r.clock.Add(49 * time.Hour)
+	if s = sender(); !s.Settings.Overdue || s.State != "overdue" {
+		t.Errorf("not overdue: %+v", s)
+	}
+	if c := r.Conditions(ctx); len(c) != 1 || c[0].Key != "copies_overdue:vault-01//settings" {
+		t.Errorf("alerts %+v", c)
+	}
+	// only its admin removes them, typing the name, and it may go on
+	q := Request{Action: "remove_settings", Name: "vault-01"}
+	pl, err := r.Plan(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Revision = pl.Revision
+	if _, err := r.Apply(ctx, q); !errors.Is(err, ErrInput) {
+		t.Errorf("without the name: %v", err)
+	}
+	r.n.ran = nil
+	q.Confirm = "vault-01"
+	if res, err := r.Apply(ctx, q); err != nil || !res.OK || r.n.ran[0] != "zfs destroy -r "+ds {
+		t.Fatalf("%+v %v %q", res, err, r.n.ran)
+	}
+	if _, ok := r.n.ds[ds]; !ok {
+		t.Error("no empty place for the next one")
+	}
+	if in, _ := r.Info(ctx, "vault-01"); !in.Allowed || !in.Settings.Allowed {
+		t.Errorf("removing them ended the permission: %+v", in)
+	}
+	r.n.times = nil
+	if s = sender(); s.Settings == nil || s.Settings.Overdue || s.Settings.Copies != 0 {
+		t.Errorf("late right after they were removed: %+v", s.Settings)
+	}
+}
+
+// A permission from before Packrat 1.12.2 doesn't cover the settings.
+func TestSettingsNeedSaving(t *testing.T) {
+	r := setup(t)
+	r.allow(t)
+	delete(r.n.ds, sys.CopiesSettings(senderD))
+	if err := r.change("vault-01", func(s *config.CopySender) error { s.Settings = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if in, _ := r.Info(context.Background(), "vault-01"); !in.Allowed || in.Settings.Allowed || !strings.Contains(in.Settings.Reason, "open Change… and save") {
+		t.Errorf("%+v", in.Settings)
+	}
+	if err := r.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if r.gate() != senderD {
+		t.Errorf("gate %q", r.gate())
+	}
+	r.allow(t)
+	if in, _ := r.Info(context.Background(), "vault-01"); !in.Settings.Allowed || !strings.Contains(r.gate(), "/vault-01") {
+		t.Errorf("saved again: %+v", in.Settings)
+	}
+}
+
+// A system that links again under the name gets nothing of the settings
+// until its admin says it's the same one.
+func TestSettingsHandOver(t *testing.T) {
+	r := setup(t)
+	ctx := context.Background()
+	r.allow(t)
+	r.n.times = map[string]time.Time{sys.CopiesSettingsDir("vault-01") + "/snapshots/" + strings.Repeat("ab", 32): r.clock}
+	r.link(t, "")
+	r.link(t, "token2")
+	if in, _ := r.Info(ctx, "vault-01"); in.Allowed || !in.Waits || in.Settings.Allowed {
+		t.Errorf("a name was enough: %+v", in)
+	}
+	v, err := r.Read(ctx)
+	if err != nil || v.Senders[0].Asks == nil || !v.Senders[0].Asks.Settings {
+		t.Fatalf("not asked: %+v %v", v, err)
+	}
+	r.do(t, Request{Action: "hand_over", Name: "vault-01", From: v.Senders[0].Asks.From})
+	if in, _ := r.Info(ctx, "vault-01"); !in.Allowed || !in.Settings.Allowed {
+		t.Errorf("handed over: %+v", in)
 	}
 }

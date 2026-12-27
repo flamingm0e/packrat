@@ -25,8 +25,11 @@ func (m *Manager) peerCall(ctx context.Context, name, method, path string, body,
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	needs, to := copies.NeedsVersion, "store copies"
-	if path == "/held" {
+	switch path {
+	case "/held":
 		needs, to = copies.BackVersion, "send copies back"
+	case "/settings":
+		needs, to = copies.SettingsVersion, "store settings backups"
 	}
 	err = call(ctx, m.linked(l), method, l.URL+"/api/v1/systems/peer/copies"+path, l.Token, body, out)
 	var re *remoteError
@@ -86,6 +89,12 @@ func (m *Manager) CopiesRan(ctx context.Context, name, plan string) (copies.Prun
 	var p copies.Pruned
 	_, err := m.peerCall(ctx, name, "POST", "/ran", map[string]string{"plan": plan}, &p)
 	return p, err
+}
+
+// CopySettings tells a linked system when this NAS's settings backup runs.
+func (m *Manager) CopySettings(ctx context.Context, name string, on bool, at string) error {
+	_, err := m.peerCall(ctx, name, "POST", "/settings", map[string]any{"settings": config.CopySettings{On: on, Time: at}}, nil)
+	return err
 }
 
 // CopyDrop ends a half-received copy there that can't be resumed.

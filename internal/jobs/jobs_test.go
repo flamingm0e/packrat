@@ -758,6 +758,8 @@ type fakeRestic struct {
 	where      map[string]string
 	apps       func() (*appdata.Run, error) // a plan with stacks (Phase 18)
 	stops      []string
+	reach      []string // the settings go to a linked system (Phase 21)
+	reached    *[]string
 }
 
 func (f fakeRestic) StackStops(string) []string { return f.stops }
@@ -825,6 +827,13 @@ func (f fakeRestic) PrepareRepo(name, task string) (string, []string, error) {
 	return map[string]string{"check": "Check repository · ", "fullcheck": "Full check · ", "unlock": "Unlock · "}[task] + name, []string{"restic …"}, nil
 }
 func (f fakeRestic) LockHolders(context.Context, string) []string { return f.holders }
+func (f fakeRestic) Reach(string) []string                        { return f.reach }
+func (f fakeRestic) Reached(_ string, lines []string) error {
+	if f.reached != nil {
+		*f.reached = lines
+	}
+	return nil
+}
 func (fakeRestic) Stage(_ context.Context, name string) ([]string, error) {
 	if strings.HasPrefix(name, settingsRun) {
 		return []string{"~ machine.json"}, nil
@@ -861,6 +870,48 @@ func TestSettingsBackupJob(t *testing.T) {
 	}
 	if changedText(nil) != "nothing changed" || changedText([]string{"a", "b", "c", "d", "e"}) != "5 files changed (a, b, c and 2 more)" {
 		t.Error("changedText")
+	}
+}
+
+// The settings to a linked system: reaching it is a step of its own, whose
+// refusal is the result; the backup starts only after it (Phase 21).
+func TestSettingsBackupReaches(t *testing.T) {
+	sys.SetSelfDir("/usr/bin")
+	t.Cleanup(func() { sys.SetSelfDir("") })
+	for _, code := range []string{"0", "1"} {
+		g := setup(t)
+		f := g.f
+		said := []string{}
+		name, cmd := "a", sys.ReachSettingsCmd("backup-02")
+		g.r.Restic = fakeRestic{appendOnly: map[string]bool{"settings@" + name: true}, reach: cmd, reached: &said}
+		u, b := sys.JobUnit(1, "reach"), sys.JobUnit(1, "backup")
+		f.Commands["systemd-run "+strings.Join(sys.JobUnitArgsEnv(u, "Packrat job 1: reach · settings", "", cmd), " ")] = ""
+		f.Commands["systemd-run "+strings.Join(sys.JobUnitArgsEnv(b, "Packrat job 1: backup · settings", "/etc/packrat/secrets/restic-"+name+".env", resticCmd(name)), " ")] = ""
+		f.Commands["systemctl show "+u+" -p ActiveState,SubState,ExecMainStatus"] = "unit-exited-" + code + ".txt"
+		f.Commands["systemctl show "+b+" -p ActiveState,SubState,ExecMainStatus"] = "unit-running.txt"
+		f.Commands["journalctl -u "+u+" -o cat --no-pager -n 2000"] = "reach-" + code + ".txt"
+		f.Commands["journalctl -u "+b+" -o cat --no-pager -n 2000"] = "restic-status.txt"
+		f.Commands["systemctl stop "+u] = ""
+		f.Commands["systemctl reset-failed "+u] = ""
+		j, err := g.submitReviewed(Request{Task: "restic", Pool: "settings@" + name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.tick(t, "")
+		if j, _ = g.r.Get(j.ID); j.Step != "reach" {
+			t.Fatalf("%s: started with %q: %q", code, j.Step, j.Log)
+		}
+		g.tick(t, "")
+		j, _ = g.r.Get(j.ID)
+		if code == "1" {
+			if j.State != Failed || j.Result != "Not backed up: backup-02 has no room for this NAS" || len(said) != 0 {
+				t.Errorf("refused: %s %q %q", j.State, j.Result, said)
+			}
+			continue
+		}
+		if j.Step != "backup" || j.State != Running || len(said) == 0 || strings.Contains(strings.Join(j.Log, "\n"), "Reached [") {
+			t.Errorf("reached: %s %s %q %q", j.Step, j.State, said, j.Log)
+		}
 	}
 }
 

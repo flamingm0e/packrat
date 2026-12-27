@@ -82,6 +82,16 @@ func cmdCopies(c *client, out *printer, name string) error {
 				}
 			}
 		}
+		if x := s.Settings; x != nil {
+			if x.Copies == 0 {
+				fmt.Printf("\nIts settings backup: daily at %s, nothing has arrived yet.\n", x.Time)
+			} else {
+				fmt.Printf("\nIts settings backup: %s, newest %s, %s. Encrypted by %s; all are kept until you remove them.\n", count(x.Copies, "copy"), sysAgo(x.Newest), bytes(x.Used), name)
+			}
+			if x.Overdue {
+				fmt.Println("Overdue: " + x.Detail)
+			}
+		}
 		if len(s.Datasets) > 0 {
 			fmt.Println("\nDatasets here:")
 			rows := [][]string{{"  DATASET", "NEWEST", "COPIES", "USED"}}
@@ -149,7 +159,7 @@ func cmdCopiesChange(c *client, out *printer, action, name string, f copyFlags, 
 		fmt.Println(string(b))
 		return nil
 	}
-	if err := jsonNeeds(out, action == "remove" && *po.confirm == "", "add --confirm "+name+" to remove its copies"); err != nil {
+	if err := jsonNeeds(out, (action == "remove" || action == "remove_settings") && *po.confirm == "", "add --confirm "+name+" to remove its copies"); err != nil {
 		return err
 	}
 	unmute, err := jsonChange(out, *po.yes)
@@ -157,7 +167,7 @@ func cmdCopiesChange(c *client, out *printer, action, name string, f copyFlags, 
 		return err
 	}
 	defer unmute()
-	fmt.Println(map[string]string{"allow": "Allow copies from ", "stop": "Stop taking copies from ", "remove": "Remove the copies of ",
+	fmt.Println(map[string]string{"allow": "Allow copies from ", "stop": "Stop taking copies from ", "remove": "Remove the copies of ", "remove_settings": "Remove the copies of the settings of ",
 		"hand_over": "Hand over the copies here to ", "refuse": "Refuse the copies here to "}[action] + name)
 	if action == "hand_over" {
 		if err := showAsks(c, name); err != nil {
@@ -184,9 +194,9 @@ func cmdCopiesChange(c *client, out *printer, action, name string, f copyFlags, 
 		return fmt.Errorf("a name proves nothing: check that you reinstalled %s yourself, then say whose copies these were: --from %s", name, pl.From)
 	}
 	switch {
-	case action == "remove":
+	case action == "remove" || action == "remove_settings":
 		if q.Confirm = *po.confirm; q.Confirm == "" {
-			fmt.Printf("\nType %s to delete its copies here for good: ", name)
+			fmt.Printf("\nType %s to delete %s here for good: ", name, map[bool]string{false: "its copies", true: "the copies of its settings"}[action == "remove_settings"])
 			q.Confirm = strings.TrimSpace(readLine())
 		}
 		if q.Confirm != name {
@@ -219,7 +229,7 @@ func cmdCopiesChange(c *client, out *printer, action, name string, f copyFlags, 
 	if !out.json {
 		fmt.Println("\nDone.")
 		if action == "allow" {
-			fmt.Printf("On %s, make a replication plan with --to-system %s.\n", name, c.selfName())
+			fmt.Printf("On %s, make a replication plan with --to-system %s, or back its settings up here: pkr settings backup --to-system %s.\n", name, c.selfName(), c.selfName())
 		}
 	}
 	return nil
@@ -256,5 +266,14 @@ func asksRows(s copies.Sender) [][]string {
 	a := s.Asks
 	return [][]string{{"", "THE OLD " + strings.ToUpper(s.Name), "THE ONE THAT ASKS"}, {"Linked", day(a.Old.LinkedAt), day(a.Now.LinkedAt)}, {"Last seen", day(a.Old.LastSeen), day(a.Now.LastSeen)},
 		{"From", orDash(a.Old.Addr), orDash(a.Now.Addr)}, {"Certificate", cert(a.Old.Certificate), cert(a.Now.Certificate)},
-		{"Here", fmt.Sprintf("%d datasets, %s", len(s.Datasets), bytes(s.Used)), "no copies yet"}}
+		{"Here", fmt.Sprintf("%s, %s", heldHere(s), bytes(s.Used)), "no copies yet"}}
+}
+
+// heldHere: "settings and 3 datasets".
+func heldHere(s copies.Sender) string {
+	n := count(len(s.Datasets), "dataset")
+	if s.Settings != nil && s.Settings.Copies > 0 {
+		return "settings and " + n
+	}
+	return n
 }

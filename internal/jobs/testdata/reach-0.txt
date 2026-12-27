@@ -1,0 +1,2 @@
+Made an encrypted repository on backup-02
+Reached ["packrat-copies-1","backup-02.lan",22]

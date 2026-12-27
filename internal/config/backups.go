@@ -46,12 +46,45 @@ type Coverage struct {
 // restic repositories every day (Phase 18 part 1).
 type SettingsBackup struct {
 	Repositories []string `toml:"repositories" json:"repositories"`
-	Time         string   `toml:"time" json:"time"` // HH:MM
-	Keep         Keep     `toml:"keep" json:"keep"`
+	// Systems: linked systems it goes to as well (Phase 21), each to an
+	// encrypted repository there.
+	Systems []SettingsSystem `toml:"system,omitempty" json:"systems"`
+	Time    string           `toml:"time" json:"time"` // HH:MM
+	Keep    Keep             `toml:"keep" json:"keep"`
 	// Created is when it was turned on: overdue is counted from it until
 	// the first run.
 	Created string `toml:"created,omitempty" json:"created,omitempty"` // RFC 3339
 }
+
+// SettingsSystem is a linked system that stores the settings backup. How
+// its SSH is reached comes from the link; each run brings it up to date.
+type SettingsSystem struct {
+	Name string `toml:"name" json:"name"`
+	User string `toml:"user,omitempty" json:"-"`
+	Host string `toml:"host,omitempty" json:"-"`
+	Port int    `toml:"port,omitempty" json:"-"`
+}
+
+// SystemNames are the linked systems the settings go to.
+func (s SettingsBackup) SystemNames() []string {
+	out := []string{}
+	for _, x := range s.Systems {
+		out = append(out, x.Name)
+	}
+	return out
+}
+
+// Places are the names of every repository it goes to, a linked system's
+// as sys.LinkedRepo has it (Backups.Repo finds them).
+func (s SettingsBackup) Places() []string {
+	out := slices.Clone(s.Repositories)
+	for _, x := range s.Systems {
+		out = append(out, linkedRepo+x.Name)
+	}
+	return out
+}
+
+const linkedRepo = "linked." // sys.LinkedRepo
 
 // SettingsUses reports whether the settings backup goes to this repository.
 func (b Backups) SettingsUses(repo string) bool {
@@ -73,6 +106,14 @@ func (b Backups) Repo(name string) (ResticRepo, bool) {
 	for _, r := range b.Repos {
 		if r.Name == name {
 			return r, true
+		}
+	}
+	// the settings backup's own, on a linked system
+	if s, ok := strings.CutPrefix(name, linkedRepo); ok && b.Settings != nil {
+		for _, x := range b.Settings.Systems {
+			if x.Name == s {
+				return ResticRepo{Name: name, Repo: LinkedRepo(x)}, true
+			}
 		}
 	}
 	return ResticRepo{}, false
@@ -168,7 +209,7 @@ func (p ResticPlan) Reads() []string {
 
 // Repo is where a restic plan stores its backups.
 type Repo struct {
-	Kind     string `toml:"kind" json:"kind"`                             // local, s3, b2, rclone, rest
+	Kind     string `toml:"kind" json:"kind"`                             // local, s3, b2, rclone, rest; linked: a linked system's, for the settings backup only
 	Path     string `toml:"path,omitempty" json:"path,omitempty"`         // local; rclone: the path on the remote
 	Remote   string `toml:"remote,omitempty" json:"remote,omitempty"`     // rclone: the remote (#115)
 	Endpoint string `toml:"endpoint,omitempty" json:"endpoint,omitempty"` // s3: https://host[:port]
@@ -183,6 +224,15 @@ type Repo struct {
 	// AppendOnly: rest, the server refuses deletes (rest-server
 	// --append-only), so runs skip forget --prune and keep everything.
 	AppendOnly bool `toml:"append_only,omitempty" json:"append_only,omitempty"`
+	// System: linked, and how its SSH is reached. Never saved here.
+	System  string         `toml:"-" json:"system,omitempty"`
+	Reached SettingsSystem `toml:"-" json:"-"`
+}
+
+// LinkedRepo is the settings repository on a linked system. It takes no
+// deletes from here: that system's admin removes old copies.
+func LinkedRepo(x SettingsSystem) Repo {
+	return Repo{Kind: "linked", System: x.Name, AppendOnly: true, Reached: x}
 }
 
 // SnapshotPlan takes snapshots of datasets on a schedule and keeps them by
@@ -348,7 +398,7 @@ func (s *Store) writeBackups(c Backups) error {
 	if c.Settings != nil {
 		st := *c.Settings
 		st.Repositories = slices.DeleteFunc(slices.Clone(st.Repositories), func(n string) bool { _, ok := c.Repo(n); return !ok })
-		if c.Settings = &st; len(st.Repositories) == 0 {
+		if c.Settings = &st; len(st.Repositories)+len(st.Systems) == 0 {
 			c.Settings = nil
 		}
 	}

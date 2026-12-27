@@ -50,7 +50,9 @@ type Manager struct {
 	Shares   *shares.Manager
 	Remotes  *remotes.Manager
 	Access   Access
-	Tools    *tools.Manager
+	// Links reaches the linked systems (nil: none).
+	Links Links
+	Tools *tools.Manager
 	// Inventory is a fresh look after Refresh.
 	Inventory func(ctx context.Context) (*inventory.Inventory, error)
 	Refresh   func()

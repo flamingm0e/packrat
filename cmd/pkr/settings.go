@@ -50,14 +50,29 @@ func cmdSettingsList(c *client, out *printer) error {
 	}
 	if !v.On {
 		fmt.Println("This NAS's settings aren't backed up. If the system disk fails, users, shares, backup plans, keys and passwords are lost with it.")
-		if len(v.Repos) == 0 {
+		if len(v.Repos)+len(v.Systems) == 0 {
 			fmt.Println("Add a restic repository first (pkr restic repo add <name> --repo …), then: pkr settings backup --repository <name>")
 			return nil
 		}
-		fmt.Println("Turn it on with: pkr settings backup --repository NAME[,NAME]")
+		fmt.Println("Turn it on with: pkr settings backup --repository NAME[,NAME], --to-system NAME, or both")
 		fmt.Println()
 	}
-	rows := [][]string{{"REPOSITORY", "WHERE", "USED", "HELPS IF", "LAST RUN"}}
+	rows := [][]string{{"PLACE", "WHERE", "USED", "HELPS IF", "LAST RUN"}}
+	for _, s := range v.Systems {
+		used, last := "no", "-"
+		if s.Picked {
+			used, last = "yes", lastText(s.Last)
+		}
+		switch {
+		case s.Error != "":
+			last += " (can't be read: " + s.Error + ")"
+		case !s.OK && s.Picked:
+			last += " (" + s.Reason + ")"
+		case !s.OK:
+			last = s.Reason
+		}
+		rows = append(rows, []string{s.Name, "Linked system", used, "the whole NAS is lost", last})
+	}
 	for _, r := range v.Repos {
 		used := "no"
 		if r.Picked {
@@ -91,7 +106,11 @@ func cmdSettingsList(c *client, out *printer) error {
 		in += "; compose files of " + strings.Join(v.InIt.Stacks, ", ")
 	}
 	fmt.Println()
-	out.table([][]string{{"Schedule", v.Schedule}, {"Keep", v.KeepText}, {"Next run", next}, {"In it", in}, {"Recovery sheet", sheetText(v.Sheet)}})
+	keep := v.KeepText
+	if len(v.Repositories) == 0 {
+		keep = "every copy, until the other system's admin removes them"
+	}
+	out.table([][]string{{"Schedule", v.Schedule}, {"Keep", keep}, {"Next run", next}, {"In it", in}, {"Recovery sheet", sheetText(v.Sheet)}})
 	for _, u := range v.InIt.Unread {
 		fmt.Fprintln(os.Stderr, "\nCouldn't be read: "+u)
 	}
@@ -100,9 +119,9 @@ func cmdSettingsList(c *client, out *printer) error {
 		fmt.Println("No copies yet.")
 		return nil
 	}
-	rows = [][]string{{"COPY", "TAKEN", "REPOSITORY", "SIZE"}}
+	rows = [][]string{{"COPY", "TAKEN", "PLACE", "SIZE"}}
 	for _, s := range v.Copies {
-		rows = append(rows, []string{s.ID, s.Time.Local().Format("2 Jan 2006 15:04"), s.Repository, bytes(s.SizeBytes)})
+		rows = append(rows, []string{s.ID, s.Time.Local().Format("2 Jan 2006 15:04"), s.Repository + s.System, bytes(s.SizeBytes)})
 	}
 	out.table(rows)
 	return nil
@@ -110,23 +129,32 @@ func cmdSettingsList(c *client, out *printer) error {
 
 // cmdSettingsBackup turns the backup on, changes it or turns it off, and
 // without any of those flags runs it now.
-func cmdSettingsBackup(c *client, out *printer, f poolFlags, uf userFlags, mf maintFlags, snf snapFlags, rf resticFlags) error {
+func cmdSettingsBackup(c *client, out *printer, f poolFlags, uf userFlags, mf maintFlags, snf snapFlags, rf resticFlags, toSystem string) error {
 	v, _, err := getSettings(c, false)
 	if err != nil {
 		return err
 	}
-	change := uf.set["repository"] || uf.set["at"] || uf.set["keep"]
+	change := uf.set["repository"] || uf.set["to-system"] || uf.set["at"] || uf.set["keep"]
 	if !change && !*mf.off {
 		if !v.On {
-			return fmt.Errorf("the backup of this NAS's settings is off: turn it on with pkr settings backup --repository NAME[,NAME]")
+			return fmt.Errorf("the backup of this NAS's settings is off: turn it on with pkr settings backup --repository NAME[,NAME], --to-system NAME, or both")
 		}
 		return runSettings(c, out, v, f, mf)
 	}
 	q := restic.SettingsRequest{Action: "off"}
 	if !*mf.off {
 		q = restic.SettingsRequest{Action: "set", Repositories: v.Repositories, Time: v.Time, Keep: v.Keep}
+		for _, s := range v.Systems {
+			if s.Picked {
+				q.Systems = append(q.Systems, s.Name)
+			}
+		}
+		// what isn't given stays as it is; none: no more
 		if uf.set["repository"] {
-			q.Repositories = listOf(*rf.repository)
+			q.Repositories = noneOr(*rf.repository)
+		}
+		if uf.set["to-system"] {
+			q.Systems = noneOr(toSystem)
 		}
 		if uf.set["at"] {
 			q.Time = *mf.at
@@ -183,14 +211,29 @@ func cmdSettingsBackup(c *client, out *printer, f poolFlags, uf userFlags, mf ma
 	return nil
 }
 
-// runSettings starts a run to each repository.
+func noneOr(s string) []string {
+	if s == "none" {
+		return nil
+	}
+	return listOf(s)
+}
+
+// runSettings starts a run to each place.
 func runSettings(c *client, out *printer, v *restic.SettingsView, f poolFlags, mf maintFlags) error {
 	var errs []error
+	run := func(name, run string) {
+		if err := cmdRunJob(c, out, jobs.Request{Pool: run, Task: "restic"}, f, mf); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		}
+	}
+	for _, s := range v.Systems {
+		if s.Picked {
+			run(s.Name, s.Run)
+		}
+	}
 	for _, r := range v.Repos {
 		if r.Picked {
-			if err := cmdRunJob(c, out, jobs.Request{Pool: r.Run, Task: "restic"}, f, mf); err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", r.Name, err))
-			}
+			run(r.Name, r.Run)
 		}
 	}
 	return errors.Join(errs...)
@@ -207,7 +250,7 @@ func sheetDoc(s restic.Sheet) string {
 				fmt.Fprintf(&b, "  %s:\n    %s\n", l.Label, strings.ReplaceAll(l.Value, "\n", "\n    "))
 				continue
 			}
-			fmt.Fprintf(&b, "  %-13s %s\n", l.Label, l.Value)
+			fmt.Fprintf(&b, "  %-15s %s\n", l.Label, l.Value)
 		}
 	}
 	b.WriteString("\nTo bring this NAS back\n")

@@ -8,11 +8,13 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"packrat/internal/config"
 	"packrat/internal/jobs"
 	"packrat/internal/recovery"
 	"packrat/internal/restic"
+	"packrat/internal/systems"
 )
 
 // pkr settings restore (Phase 18 part 2), as the web setup's Restore from a
@@ -20,6 +22,7 @@ import (
 
 type restoreFlags struct {
 	pool, backup, leaveOut, answer, rcloneConf *string
+	fromSystem, name, code                     *string
 	oldOff                                     *bool
 }
 
@@ -57,12 +60,19 @@ func cmdSettingsRestore(c *client, out *printer, f poolFlags, uf userFlags, mf m
 			fmt.Println(a...)
 		}
 	}
-	if uf.set["repository"] {
+	if uf.set["from-system"] {
+		if uf.set["repository"] {
+			return fmt.Errorf("give --repository or --from-system, not both")
+		}
+		if err := loadLinked(c, out, f, sf, st.Mode, say); err != nil {
+			return err
+		}
+	} else if uf.set["repository"] {
 		if err := loadBackup(c, out, f, uf, rf, sf, st.Mode, say); err != nil {
 			return err
 		}
 	} else if st.Loaded == nil {
-		return fmt.Errorf("give the repository from the recovery sheet: --repository rest:https://HOST:PORT/PATH/, s3:…, b2:…, rclone:REMOTE:PATH, or a folder on a pool here")
+		return fmt.Errorf("give the repository from the recovery sheet: --repository rest:https://HOST:PORT/PATH/, s3:…, b2:…, rclone:REMOTE:PATH, or a folder on a pool here. Or the linked system it is on: --from-system ADDRESS --name THIS-NAS'S-OLD-NAME")
 	}
 
 	ch := recovery.Choices{LeaveOut: listOf(*sf.leaveOut), Answers: map[string]string{}}
@@ -174,38 +184,8 @@ func loadBackup(c *client, out *printer, f poolFlags, uf userFlags, rf resticFla
 			return fmt.Errorf("say which pool the folder is on: --on-pool %s", strings.Join(names, "|"))
 		}
 	}
-	// what reading it needs comes first
-	var needs recovery.Needs
-	if _, err := c.get("/api/v1/recovery/tools?kind="+url.QueryEscape(repo.Kind), &needs); err != nil {
+	if err := readTools(c, out, f, repo.Kind, mode, say); err != nil {
 		return err
-	}
-	if len(needs.Missing) > 0 {
-		say("To read the backup, and to see the pools here, Packrat needs:")
-		for _, n := range needs.Missing {
-			say("  " + n.Name + ", " + n.Why)
-		}
-		if needs.Plan == nil {
-			return errors.New(needs.Cannot)
-		}
-		warnings := needs.Plan.Warnings
-		if mode == "read-only" {
-			warnings = append(warnings, "Packrat is in read-only mode: installing switches it to managing.")
-		}
-		if err := review(needs.Plan.Commands, needs.Plan.Notes, warnings, f); err != nil {
-			if errors.Is(err, errDryRun) {
-				return errors.New("install these first: the review can only be made once the backup can be read")
-			}
-			return err
-		}
-		var j jobs.Job
-		if err := c.post("/api/v1/recovery/tools", map[string]any{"kind": repo.Kind, "revision": needs.Plan.Revision, "managing": true}, &j); err != nil {
-			return err
-		}
-		if j2, err := followJob(c, out, j.ID); err != nil {
-			return err
-		} else if !jobSucceeded(j2) {
-			return fmt.Errorf("installing didn't work: pkr job show %d", j.ID)
-		}
 	}
 	if uf.set["cacert"] {
 		b, err := os.ReadFile(*rf.cacert)
@@ -233,7 +213,92 @@ func loadBackup(c *client, out *printer, f poolFlags, uf userFlags, rf resticFla
 			}
 		}
 	}
-	if q.Password, err = secret(out, "Repository password: "); err != nil {
+	return pickBackup(c, out, q, "Repository password: ", sf, say)
+}
+
+// loadLinked reads the backup from a linked system: an address links to it
+// first, as the old NAS, and a linked system's name goes on with that link.
+func loadLinked(c *client, out *printer, f poolFlags, sf restoreFlags, mode string, say func(...any)) error {
+	if err := readTools(c, out, f, "linked", mode, say); err != nil {
+		return err
+	}
+	var v struct {
+		Systems     []recovery.LinkedSource `json:"systems"`
+		Certificate string                  `json:"certificate"`
+	}
+	find := func(name string) (*recovery.LinkedSource, error) {
+		if _, err := c.get("/api/v1/recovery/linked", &v); err != nil {
+			return nil, err
+		}
+		for i := range v.Systems {
+			if v.Systems[i].Name == name {
+				return &v.Systems[i], nil
+			}
+		}
+		return nil, nil
+	}
+	s, err := find(*sf.fromSystem)
+	if err != nil {
+		return err
+	}
+	if s == nil {
+		if *sf.name == "" {
+			return fmt.Errorf("give this NAS's old name too, as it is on the recovery sheet: --name NAME")
+		}
+		q := recovery.LinkedRequest{Address: *sf.fromSystem, Name: *sf.name}
+		if q.Code = *sf.code; q.Code != "" { // given
+		} else if q.Code, err = secret(out, "Link code from the other system (System › Systems there, or pkr systems code --watch-only): "); err != nil {
+			return err
+		}
+		var p systems.Preview
+		if err := c.post("/api/v1/recovery/linked/check", q, &p); err != nil {
+			return err
+		}
+		q.Address, q.Fingerprint = p.URL, p.Fingerprint
+		say("\n" + p.Name + " answered (" + p.About + "). Its certificate is\n  " + p.Fingerprint + "\nCheck that it's the one on your recovery sheet.")
+		var warn []string
+		if mode == "read-only" {
+			warn = append(warn, "Packrat is in read-only mode: linking switches it to managing.")
+		}
+		if err := review(nil, []string{"Links this NAS to " + p.Name + " as " + q.Name + ", watch only."}, warn, f); err != nil {
+			if errors.Is(err, errDryRun) {
+				return errors.New("link first: the review can only be made once the backup can be read")
+			}
+			return err
+		}
+		s = &recovery.LinkedSource{}
+		if err := c.post("/api/v1/recovery/linked", map[string]any{"address": q.Address, "code": q.Code, "fingerprint": q.Fingerprint, "name": q.Name, "managing": true}, s); err != nil {
+			return err
+		}
+		if s, err = find(s.Name); err != nil {
+			return err
+		}
+	}
+	for told := false; s != nil && s.State == "waiting"; {
+		if !told {
+			told = true
+			say(fmt.Sprintf("\nWaiting for %s: its admin has to confirm that this is the same NAS as before.\nThere, open Backups › Copies from other systems › %s, or run: pkr systems copies %s   (it shows the command for your yes)\nThis NAS's certificate, to compare:\n  %s\nIf you press Ctrl+C, go on later with: pkr settings restore --from-system %s", s.Name, s.As, s.As, v.Certificate, s.Name))
+		}
+		time.Sleep(5 * time.Second)
+		if s, err = find(s.Name); err != nil {
+			return err
+		}
+	}
+	if s == nil {
+		return fmt.Errorf("the link is gone: link again")
+	}
+	if s.State != "ready" {
+		return fmt.Errorf("%s: %s", s.Name, s.Reason)
+	}
+	if n := len(s.Datasets); n > 0 {
+		say(fmt.Sprintf("%s also keeps %s of %s. To bring them back after the settings: pkr replication copies %s", s.Name, count(n, "dataset"), s.As, s.Name))
+	}
+	return pickBackup(c, out, recovery.Request{Access: restic.Access{Repo: config.Repo{Kind: "linked", System: s.Name}}}, "Password (on the recovery sheet): ", sf, say)
+}
+
+// pickBackup asks for the password, lists the backups and fetches one.
+func pickBackup(c *client, out *printer, q recovery.Request, ask string, sf restoreFlags, say func(...any)) (err error) {
+	if q.Password, err = secret(out, ask); err != nil {
 		return err
 	}
 	var found struct {
@@ -243,7 +308,7 @@ func loadBackup(c *client, out *printer, f poolFlags, uf userFlags, rf resticFla
 		return err
 	}
 	if len(found.Backups) == 0 {
-		return fmt.Errorf("there's no settings backup in that repository")
+		return fmt.Errorf("there's no settings backup there")
 	}
 	pick := -1
 	for i, b := range found.Backups {
@@ -264,6 +329,43 @@ func loadBackup(c *client, out *printer, f poolFlags, uf userFlags, rf resticFla
 	}
 	say("Reading " + found.Backups[pick].ID[:8] + " (another one: --backup ID)")
 	return c.post("/api/v1/recovery/load", map[string]string{"id": found.Backups[pick].ID}, nil)
+}
+
+// readTools installs what reading a backup of this kind needs.
+func readTools(c *client, out *printer, f poolFlags, kind, mode string, say func(...any)) error {
+	var needs recovery.Needs
+	if _, err := c.get("/api/v1/recovery/tools?kind="+url.QueryEscape(kind), &needs); err != nil {
+		return err
+	}
+	if len(needs.Missing) > 0 {
+		say("To read the backup, and to see the pools here, Packrat needs:")
+		for _, n := range needs.Missing {
+			say("  " + n.Name + ", " + n.Why)
+		}
+		if needs.Plan == nil {
+			return errors.New(needs.Cannot)
+		}
+		warnings := needs.Plan.Warnings
+		if mode == "read-only" {
+			warnings = append(warnings, "Packrat is in read-only mode: installing switches it to managing.")
+		}
+		if err := review(needs.Plan.Commands, needs.Plan.Notes, warnings, f); err != nil {
+			if errors.Is(err, errDryRun) {
+				return errors.New("install these first: the review can only be made once the backup can be read")
+			}
+			return err
+		}
+		var j jobs.Job
+		if err := c.post("/api/v1/recovery/tools", map[string]any{"kind": kind, "revision": needs.Plan.Revision, "managing": true}, &j); err != nil {
+			return err
+		}
+		if j2, err := followJob(c, out, j.ID); err != nil {
+			return err
+		} else if !jobSucceeded(j2) {
+			return fmt.Errorf("installing didn't work: pkr job show %d", j.ID)
+		}
+	}
+	return nil
 }
 
 // prompt and secret ask on stderr with --json, whose output is only JSON.

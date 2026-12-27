@@ -216,7 +216,7 @@ func replWrite(name string, args []string) bool {
 		return replSSHWrite(args)
 	case "systemd-run":
 		inner, ok := jobUnit(args)
-		return ok && (replJobCommand(inner) || backJobCommand(inner))
+		return ok && (replJobCommand(inner) || backJobCommand(inner) || reachJobCommand(inner))
 	}
 	return false
 }

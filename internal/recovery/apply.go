@@ -620,11 +620,17 @@ func (j *job) plans(ctx context.Context) (string, error) {
 	}
 	// secrets first: a plan without its password would make a new one
 	repos := j.want(GroupJobs, "repository")
+	of := slices.Clone(repos) // and the settings backup's on linked systems
+	if old.Settings != nil && want("settings", settingsItem) {
+		for _, s := range old.Settings.SystemNames() {
+			of = append(of, sys.LinkedRepo(s))
+		}
+	}
 	files := j.in(sys.SecretsDir, func(f string) bool {
 		if strings.HasPrefix(f, "rsync-") {
 			return true
 		}
-		return slices.ContainsFunc(repos, func(r string) bool { return strings.HasPrefix(f, "restic-"+r+".") })
+		return slices.ContainsFunc(of, func(r string) bool { return strings.HasPrefix(f, "restic-"+r+".") })
 	})
 	files = append(files, sys.SyncKey, sys.SyncKey+".pub", sys.SyncKnownHosts)
 	if err := j.copyIn(files...); err != nil {
@@ -665,7 +671,7 @@ func (j *job) plans(ctx context.Context) (string, error) {
 		// it has no off switch: Resume turns it on as it was
 		settings = true
 		n++
-		paused = append(paused, config.PausedJob{Kind: "settings", Name: strings.Join(old.Settings.Repositories, ",")})
+		paused = append(paused, config.PausedJob{Kind: "settings", Name: strings.Join(append(slices.Clone(old.Settings.Repositories), old.Settings.SystemNames()...), ",")})
 	}
 	for _, x := range oldS.Rsync {
 		if take("rsync", x.Name, &x.Enabled) {

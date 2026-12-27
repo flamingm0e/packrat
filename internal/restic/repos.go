@@ -2,9 +2,7 @@ package restic
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -110,7 +108,7 @@ func usedBy(cfg config.Backups, name string) []string {
 
 // repoEnv is a repository's credentials file ("" for a folder).
 func repoEnv(r config.ResticRepo) string {
-	if r.Repo.Kind == "local" {
+	if r.Repo.Kind == "local" || r.Repo.Kind == "linked" {
 		return ""
 	}
 	return sys.ResticEnvPath(r.Name)
@@ -118,7 +116,11 @@ func repoEnv(r config.ResticRepo) string {
 
 // repoCommon is the start of every restic command on a repository.
 func repoCommon(r config.ResticRepo) []string {
-	return []string{"-r", RepoArg(r.Repo), "--password-file", sys.ResticPasswordFile(r.Name), "--cache-dir", sys.ResticCache}
+	c := []string{"-r", RepoArg(r.Repo), "--password-file", sys.ResticPasswordFile(r.Name), "--cache-dir", sys.ResticCache}
+	if x := r.Repo.Reached; r.Repo.Kind == "linked" {
+		c = append(c, sys.CopiesResticOption(x.Name, x.User, x.Host, x.Port)...)
+	}
+	return c
 }
 
 // PlanRepo works out a change to a repository. Allowed in read-only mode.
@@ -439,11 +441,9 @@ func (m *Manager) ApplyRepo(ctx context.Context, q RepoRequest) (*RepoResult, er
 	for _, p := range paths {
 		data := pl.secrets[p]
 		if data == "" {
-			pw := make([]byte, 24)
-			if _, err := rand.Read(pw); err != nil {
+			if res.Password, err = newPassword(); err != nil {
 				return nil, err
 			}
-			res.Password = base64.RawURLEncoding.EncodeToString(pw)
 			data = res.Password + "\n"
 		}
 		if err := m.Host.WriteFile(p, []byte(data)); err != nil {

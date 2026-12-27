@@ -352,17 +352,18 @@ When this NAS is lost, its copies on the linked system are still there. The new 
 
 ![Backups on the reinstalled NAS: its old copies on vault-dev, each with Bring back…](images/backups-held.png)
 
-A [settings backup](#this-nass-settings) brings the plans back, but not this permission.
+A [settings backup](#this-nass-settings) brings the plans back, but not this permission. With one on the same linked system, first-run setup links it and asks for that permission: [Restore a NAS's settings](restore-settings.md#from-a-linked-system).
 
 ### Copies from other systems
 
-On the NAS that keeps the copies, Backups lists each sender under **Copies from other systems**: its schedule, the newest copy, how many are kept, the space used of its limit, and each dataset.
+On the NAS that keeps the copies, Backups lists each sender under **Copies from other systems**: its schedule, the newest copy, how many are kept, the space used of its limit, its [settings backup](#on-a-linked-system) and each dataset.
 
 ![Backups on vault-deb: the copies vault-dev stores there](images/backups-copies.png)
 
 - **Overdue:** when a scheduled copy is more than 48 hours late, its state says so and an alert goes out, **A linked system's copies here are overdue** ([Notifications](notifications.md)). Nothing is removed while none arrive.
 - **Stopped:** the link or the permission has ended. The copies stay until you remove them.
-- **Remove these copies…** deletes them all, and ends the permission. It asks you to type the system's name.
+- **Its settings** are encrypted: this NAS can't open them, only keep them, and every copy stays. They're overdue like the others, after 48 hours. **Remove the settings copies…** deletes only them, and its next backup starts a new set.
+- **Remove these copies…** deletes them all, settings included, and ends the permission. It asks you to type the system's name.
 - They're read-only, not mounted and in no share. Destroying the pool says whose copies are on it. The dataset that holds them all can't be destroyed or renamed under Storage: use **Remove these copies…**.
 
 #### Hand copies to a reinstalled system
@@ -770,7 +771,7 @@ All commands are in the [command line reference](cli.md#pkr-restic).
 
 ## This NAS's settings
 
-If the system disk fails, your pools can be imported again, but users, shares, backup plans, notifications, keys and passwords can't: they are only on that disk. Packrat can keep a copy of them in a restic repository, every day. It's off until you pick a repository: click **Settings** under **This NAS** at the top of the list, or follow the link at the end of [first-run setup](setup.md).
+If the system disk fails, your pools can be imported again, but users, shares, backup plans, notifications, keys and passwords can't: they are only on that disk. Packrat can keep a copy of them every day, in a restic repository, on a [linked system](systems.md), or both. It's off until you pick a place: click **Settings** under **This NAS** at the top of the list, or follow the link at the end of [first-run setup](setup.md).
 
 **In it:**
 
@@ -785,7 +786,7 @@ If the system disk fails, your pools can be imported again, but users, shares, b
 
 ### Turn it on
 
-**Set up…** shows the restic repositories Packrat knows, and what a copy in each one helps against:
+**Set up…** shows your [linked systems](#on-a-linked-system) and the restic repositories Packrat knows, and what a copy in each one helps against:
 
 - **On a pool here: helps if the system disk fails.**
 - **Away from this NAS: helps if the whole machine is lost.**
@@ -794,21 +795,35 @@ If the system disk fails, your pools can be imported again, but users, shares, b
 
 Pick one or more. **Add a repository…** makes one without leaving the form; if there's none on a pool yet, it's filled in with a folder on one of yours. Then the time (03:10 unless you change it) and how many copies to keep (14 daily and 12 monthly). **Turn on and back up now** saves it and starts the first run.
 
-![Setting up the settings backup, to a repository on a pool and one away from the NAS](images/backups-settings-setup.png)
+![Setting up the settings backup, to a linked system and a repository on a pool](images/backups-settings-setup.png)
 
 **The copy holds every secret of this NAS.** Whoever can open the repository can read them. The review says so, and names the plans and the other computers known to use the same repository. A repository only this NAS uses is the safest.
 
-Each repository gets its own job, one after the other, and a repository that can't be reached doesn't stop the others. When nothing changed, the job says so and almost nothing is stored. **Settings** shows the last run to each, what's in it and the copies. A failed run sends the notification other backups do, and so does [no good copy for 48 hours](notifications.md).
+Each place gets its own job, one after the other, and a place that can't be reached doesn't stop the others. When nothing changed, the job says so and almost nothing is stored. **Settings** shows where they go, the last run to each, what's in it and the copies. A failed run sends the notification other backups do, and so does [no good copy for 48 hours](notifications.md).
 
-![The settings backup with its last runs and copies](images/backups-settings.png)
+![The settings backup: where it goes, its last runs and its copies](images/backups-settings.png)
 
-**Turn off…** stops it; the copies stay in the repository. While it's on, a repository it uses can't be removed. The copies are listed with the repository's snapshots as **Settings**: their files can't be downloaded or restored one by one there, because they hold the secrets. Copies are kept per host name: after renaming the NAS, the older ones count as another computer's, and are no longer thinned out.
+**Turn off…** stops it; the copies stay where they are. While it's on, a repository it uses can't be removed. The copies are listed with the repository's snapshots as **Settings**: their files can't be downloaded or restored one by one there, because they hold the secrets. Copies are kept per host name: after renaming the NAS, the older ones count as another computer's, and are no longer thinned out.
+
+### On a linked system
+
+A NAS that already sends its copies to a [linked system](#send-copies-to-a-linked-system) can keep its settings there too, so nothing else is needed to get it back.
+
+1. **On the other system,** its admin allows it: [May store backup copies here](systems.md#let-a-linked-system-store-its-copies-here), saved with version 1.12.2 or newer. It needs a ZFS pool there. A watch-only link is enough.
+2. **Here,** pick it under **Linked systems**, alone or beside repositories. A system that can't be picked says why.
+
+- **The other system can't read them.** They're encrypted here first, with a password that stays here and on the [recovery sheet](#the-recovery-sheet). Without the sheet, nobody can open them.
+- **Every copy is kept** until the other system's admin removes them, so nobody on this NAS can delete them there. **Keep daily** and **Keep monthly** are for the repositories only. A day without changes adds almost nothing.
+- **They count toward the space** the other system allows this NAS. With less than 64 MiB left, the run stops before it sends anything: "vault-deb has no room for this NAS: its copies there have reached their limit (8G), or the pool is full." The copies already there stay.
+- If the other admin removes the copies, the next run starts a new set by itself, with the same password.
+
+What the other system shows is under [Copies from other systems](#copies-from-other-systems).
 
 ### The recovery sheet
 
-The repository's password is itself in the settings, so you need it from somewhere else when the system disk is gone. The **recovery sheet** has what opens each repository (its address, login or keys, and password) and the steps to bring the NAS back. Until you've saved one, the page asks you to.
+The password of each place is itself in the settings, so you need it from somewhere else when the system disk is gone. The **recovery sheet** has what opens each repository (its address, login or keys, and password) or linked system (its address and certificate, this NAS's name there, and the password), and the steps to bring the NAS back. Until you've saved one, the page asks you to.
 
-**Recovery sheet…** asks for your admin password, and the two-factor code if it's on; the log notes that it was shown. **Print** it or **Save as a file**, and keep it away from this NAS: whoever has it can read every secret in the backup. If a repository, its login or its password changes later, the page says that the sheet no longer matches and asks you to save a new one.
+**Recovery sheet…** asks for your admin password, and the two-factor code if it's on; the log notes that it was shown. **Print** it or **Save as a file**, and keep it away from this NAS: whoever has it can read every secret in the backup. Keep it off the linked system that has the copies, too. If a place, its login or its password changes later, the page says that the sheet no longer matches and asks you to save a new one.
 
 ![The recovery sheet, with example passwords](images/backups-settings-sheet.png)
 
@@ -830,9 +845,10 @@ Note: In it: Packrat's settings, secrets and dataset keys, SMB passwords, WireGu
 
 Warning: This copy holds every secret of this NAS: whoever can open the repository can read them. local is also used by the plans local, drive. cloud is also used by the plans cloud, dwc.
 $ sudo pkr settings list
-REPOSITORY  WHERE                                       USED  HELPS IF                LAST RUN
-local       /mnt/media/restic-local                     yes   the system disk fails   26 Dec 05:49 · done
-cloud       rclone remote · cloud:srv/cloud/restic-nas  yes   the whole NAS is lost   26 Dec 05:50 · done
+PLACE      WHERE                                       USED  HELPS IF                LAST RUN
+vault-deb  Linked system                               no    the whole NAS is lost   -
+local      /mnt/media/restic-local                     yes   the system disk fails   26 Dec 05:49 · done
+cloud      rclone remote · cloud:srv/cloud/restic-nas  yes   the whole NAS is lost   26 Dec 05:50 · done
 
 Schedule        Daily 03:10
 Keep            14 daily · 12 monthly
@@ -840,12 +856,15 @@ Next run        Sun 27 Dec 03:10
 In it           Packrat's settings, secrets and dataset keys (2); SMB passwords (1); compose files of whoami
 Recovery sheet  not saved yet: pkr settings sheet FILE
 
-COPY      TAKEN              REPOSITORY  SIZE
-3a79b662  26 Dec 2026 05:49  cloud       494 KiB
-9eeae43e  26 Dec 2026 05:49  local       494 KiB
+COPY      TAKEN              PLACE  SIZE
+3a79b662  26 Dec 2026 05:49  cloud  494 KiB
+9eeae43e  26 Dec 2026 05:49  local  494 KiB
+$ sudo pkr settings backup --to-system vault-deb --yes
 ```
 
-Without `--repository`, `--at` or `--keep`, `pkr settings backup` backs up now. `pkr settings sheet` prints the sheet, and `pkr settings sheet FILE` saves it in a new file only its owner can read. `pkr` on the NAS doesn't ask for a password: whoever may use it is trusted already. All of it is in the [command line reference](cli.md#pkr-settings).
+`--to-system none` or `--repository none` stops sending them to linked systems, or to repositories; the copies there stay.
+
+Without `--repository`, `--to-system`, `--at` or `--keep`, `pkr settings backup` backs up now. `pkr settings sheet` prints the sheet, and `pkr settings sheet FILE` saves it in a new file only its owner can read. `pkr` on the NAS doesn't ask for a password: whoever may use it is trusted already. All of it is in the [command line reference](cli.md#pkr-settings).
 
 ## What's covered
 
@@ -935,11 +954,10 @@ make docs-screenshots SHOTS="backups-remove-snapshots datasets-remove-snapshots 
 
 `backups-linked` and `backups-linked-new` also need the Debian dev VM linked as `vault-deb` and allowing copies, and the `photos-backup` plan to it, run once. `backups-copies` and `systems-copies` are taken there: set `PACKRAT_URL` to that VM.
 
-`backups-settings-setup` is taken while the settings backup is off; the other two after `pkr settings backup --repository local,cloud --yes --wait` and `pkr settings sheet FILE`:
+`backups-settings*` are taken after `pkr settings backup --repository local --to-system vault-deb --yes`, a run to both, and `pkr settings sheet FILE`:
 
 ```sh
-make docs-screenshots SHOTS="backups-settings-setup"
-make docs-screenshots SHOTS="backups-settings backups-settings-sheet"
+make docs-screenshots SHOTS="backups-settings-setup backups-settings backups-settings-sheet"
 ```
 
 `backups-coverage` and `backups-coverage-phone` need `dev/vm/scenarios/docs-apps.sh`, then `dev/vm/scenarios/docs-coverage.sh` with `REMOTE` set to another machine that takes the dev VM's SSH key (the Debian dev VM):

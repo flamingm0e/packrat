@@ -48,6 +48,9 @@ const NeedsVersion = "1.12"
 // BackVersion is the first Packrat that sends them back.
 const BackVersion = "1.12.1"
 
+// SettingsVersion is the first Packrat that stores their settings backups.
+const SettingsVersion = "1.12.2"
+
 // KV keeps when each copy arrived.
 type KV interface {
 	Value(k string) (string, error)
@@ -152,6 +155,9 @@ func (m *Manager) sync() error {
 		open := linkOpen(s, sy) && m.managing()
 		if open {
 			want[s.Account] = s.Dataset + "\n"
+			if s.Settings {
+				want[s.Account] += sys.CopiesSettingsDir(s.Name) + "\n"
+			}
 		}
 		if m.managing() {
 			errs = append(errs, m.writeKey(s.Account, map[bool]string{true: s.Key}[open]))
@@ -250,7 +256,8 @@ const confOff = "# Written by Packrat: no linked system stores copies here.\n"
 
 // Request changes what a linked system may store here.
 type Request struct {
-	// Action: allow (also changes the settings), stop, remove; and for a
+	// Action: allow (also changes the settings), stop, remove,
+	// remove_settings (only the copies of its settings); and for a
 	// system that linked again under the name of one whose copies are here,
 	// hand_over (they're its copies now) or refuse.
 	Action string `json:"action"`
@@ -262,7 +269,7 @@ type Request struct {
 	// AlwaysKeep: never removed, whatever its plans say (nil: 7 daily, or
 	// as it is).
 	AlwaysKeep *config.Keep `json:"always_keep,omitempty"`
-	// Confirm: remove, the system's name typed.
+	// Confirm: remove and remove_settings, the system's name typed.
 	Confirm string `json:"confirm,omitempty"`
 	// From: hand_over, whose copies they were (Takeover.From).
 	From     string `json:"from,omitempty"`
@@ -310,7 +317,7 @@ func jsonOf(v any) string { b, _ := json.Marshal(v); return string(b) }
 // stable is a sender without what its own system sends (key, plans): that
 // may change between a review and its apply.
 func stable(s config.CopySender) string {
-	s.Key, s.Plans, s.Link = "", nil, config.CopyLink{}
+	s.Key, s.Plans, s.Link, s.SettingsPlan = "", nil, config.CopyLink{}, config.CopySettings{}
 	return jsonOf(s)
 }
 
@@ -440,8 +447,24 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 			pl.steps = append(pl.steps, steps.Step{Cmd: []string{"userdel", old.Account}})
 		}
 		pl.Notes = append(pl.Notes, q.Name+" may no longer store copies here. Its plans fail from the next run on: turn them off there.")
+	case "remove_settings":
+		if !known || !m.settingsThere(ctx, old) {
+			return nil, inputErr("no copies of %s's settings are here", q.Name)
+		}
+		pl.sender, pl.Dataset = old, sys.CopiesSettings(old.Dataset)
+		pl.Pkr = "pkr systems remove-copies " + q.Name + " --settings"
+		pl.steps = append(pl.steps, steps.Step{Cmd: []string{"zfs", "destroy", "-r", pl.Dataset}})
+		pl.Warnings = append(pl.Warnings, fmt.Sprintf("This deletes every copy of %s's settings here, for good. If %s has lost its system disk, they may be the only ones left.", q.Name, q.Name))
+		if linkOpen(old, sy) && old.Settings {
+			for _, c := range sys.CopiesSettingsSteps(old.Dataset, old.Account) {
+				pl.steps = append(pl.steps, steps.Step{Cmd: c})
+			}
+			pl.Notes = append(pl.Notes, "Its datasets' copies stay. It may still keep its settings here: its next backup starts a new, empty set.")
+		} else {
+			pl.Notes = append(pl.Notes, "Its datasets' copies stay.")
+		}
 	default:
-		return nil, inputErr("unknown action %q (allow, stop, remove, hand_over, refuse)", q.Action)
+		return nil, inputErr("unknown action %q (allow, stop, remove, remove_settings, hand_over, refuse)", q.Action)
 	}
 	for _, s := range pl.steps {
 		if s.Path != "" {
@@ -543,15 +566,18 @@ func (m *Manager) planAllow(ctx context.Context, q Request, c config.Copies, old
 			pl.Warnings = append(pl.Warnings, "Its copies take more than that already: nothing more arrives until old ones are removed or the limit is raised.")
 		}
 	}
-	s.ReadBack, s.Refused = true, ""
+	s.ReadBack, s.Settings, s.Refused = true, true, ""
 	if !there || !account || !old.ReadBack || !linkOpen(old, config.Systems{Peers: []config.SystemPeer{peer}}) {
 		add(sys.CopiesAllow(s.Account, s.Dataset)...)
 	}
+	if err := m.settingsSteps(ctx, s, there, account, pl); err != nil {
+		return err
+	}
 	if old.Peer != s.Peer {
 		// another link: its system sends its key again
-		s.Key, s.Link = "", linkOf(peer)
+		s.Key, s.Link, s.SettingsPlan = "", linkOf(peer), config.CopySettings{}
 		if there && q.Action == "allow" {
-			names, err := m.children(ctx, s.Dataset)
+			names, err := m.holds(ctx, old, s.Dataset)
 			switch {
 			case err != nil:
 				return fmt.Errorf("reading %s: %w", s.Dataset, err)
@@ -571,8 +597,12 @@ func (m *Manager) planAllow(ctx context.Context, q Request, c config.Copies, old
 	if known && !old.ReadBack && linkOpen(old, config.Systems{Peers: []config.SystemPeer{peer}}) {
 		pl.Notes = append(pl.Notes, fmt.Sprintf("New: %s can also bring its own copies back. It was allowed before Packrat %s, which added that.", q.Name, BackVersion))
 	}
+	if known && !old.Settings && linkOpen(old, config.Systems{Peers: []config.SystemPeer{peer}}) {
+		pl.Notes = append(pl.Notes, fmt.Sprintf("New: %s can also keep its settings backup here. It was allowed before Packrat %s, which added that.", q.Name, SettingsVersion))
+	}
 	pl.Notes = append(pl.Notes,
 		fmt.Sprintf("Copies from %s go to %s%s. It can bring them back, but can't change or delete them: this NAS removes old ones, as %s's plans ask, but always keeps at least %s.", q.Name, s.Dataset, lim, q.Name, snapshots.KeepText(s.AlwaysKeep)),
+		fmt.Sprintf("Its settings backup can go here too. %s encrypts it, so this NAS can't read it. Every copy of it stays until you remove them, and counts toward the limit.", q.Name),
 		"They arrive over SSH. If this NAS's firewall is on, SSH has to be open to "+q.Name+".")
 	if peer.Access == "full" {
 		pl.Warnings = append(pl.Warnings, fmt.Sprintf("%s has full control of this NAS, so someone who takes over %s could still delete the copies. Make it watch only: storing copies works either way.", q.Name, q.Name))
@@ -646,7 +676,7 @@ func (m *Manager) Apply(ctx context.Context, q Request) (*Result, error) {
 	if q.Action == "hand_over" && q.From != pl.From {
 		return nil, inputErr("say whose copies you hand over: %s", pl.From)
 	}
-	if q.Action == "remove" && q.Confirm != q.Name {
+	if (q.Action == "remove" || q.Action == "remove_settings") && q.Confirm != q.Name {
 		return nil, inputErr("type %s to remove its copies", q.Name)
 	}
 	res := &Result{Plan: *pl, OK: true, Log: []string{}}
@@ -665,8 +695,11 @@ func (m *Manager) Apply(ctx context.Context, q Request) (*Result, error) {
 			if ok {
 				s.Plans = cur.Plans
 				if s.Peer == cur.Peer {
-					s.Key, s.Link = cur.Key, cur.Link
+					s.Key, s.Link, s.SettingsPlan = cur.Key, cur.Link, cur.SettingsPlan
 				}
+			}
+			if s.Allowed && !cur.Allowed {
+				s.SettingsPlan.Since = m.now().UTC()
 			}
 			for i := range s.Plans {
 				if s.Allowed && (!cur.Allowed || cur.Peer != s.Peer) {
@@ -685,7 +718,7 @@ func (m *Manager) Apply(ctx context.Context, q Request) (*Result, error) {
 		return err
 	}
 	opens := q.Action == "allow" || q.Action == "hand_over"
-	if !opens {
+	if !opens && q.Action != "remove_settings" {
 		// first what lets copies in, then the copies
 		if err := save(); err != nil {
 			return fail(err)
@@ -703,6 +736,18 @@ func (m *Manager) Apply(ctx context.Context, q Request) (*Result, error) {
 		}
 		// known from the start, for the day another system asks for these
 		m.noteCert(ctx, pl.sender)
+	case q.Action == "remove_settings":
+		// its next copy is due a day from now, not since the last one
+		if err := m.Store.UpdateCopies(func(c *config.Copies) error {
+			for i := range c.Senders {
+				if c.Senders[i].Name == q.Name && c.Senders[i].SettingsPlan.On {
+					c.Senders[i].SettingsPlan.Since = m.now().UTC()
+				}
+			}
+			return nil
+		}); err != nil {
+			return fail(err)
+		}
 	case q.Action == "remove":
 		if err := m.Store.UpdateCopies(func(c *config.Copies) error {
 			c.Senders = slices.DeleteFunc(c.Senders, func(x config.CopySender) bool { return x.Name == q.Name })
@@ -737,8 +782,20 @@ type Info struct {
 	Used       int64  `json:"used_bytes"`
 	Free       int64  `json:"free_bytes"` // under the limit, and in the pool
 	AlwaysKeep string `json:"always_keep,omitempty"`
+	// Settings: whether its settings backup may go here (nil: this
+	// Packrat is older than that).
+	Settings *InfoSettings `json:"settings,omitempty"`
 	// Plans: a digest of the plans this NAS knows (PlansDigest).
 	Plans string `json:"plans"`
+}
+
+// InfoSettings is what it's told about its settings backup.
+type InfoSettings struct {
+	Allowed bool   `json:"allowed"`
+	Reason  string `json:"reason,omitempty"`
+	// On and Time: when it runs, as this NAS was told last.
+	On   bool   `json:"on"`
+	Time string `json:"time,omitempty"`
 }
 
 // PlansDigest tells whether two lists of plans are the same, whenever they
@@ -755,7 +812,7 @@ func PlansDigest(ps []config.CopyPlan) string {
 
 // Info answers the linked system called name.
 func (m *Manager) Info(ctx context.Context, name string) (Info, error) {
-	in := Info{Name: m.Self()}
+	in := Info{Name: m.Self(), Settings: &InfoSettings{}}
 	c, err := m.Store.Copies()
 	if err != nil {
 		return in, err
@@ -771,7 +828,7 @@ func (m *Manager) Info(ctx context.Context, name string) (Info, error) {
 			return in, nil
 		}
 		if p, linked := peerOf(sy, name); ok && linked && p.TokenHash != s.Peer && p.TokenHash != s.Refused {
-			if names, err := m.children(ctx, s.Dataset); err == nil && len(names) > 0 {
+			if names, err := m.holds(ctx, s, s.Dataset); err == nil && len(names) > 0 {
 				in.Waits = true
 				in.Reason = fmt.Sprintf("Holds the copies an earlier %s left, and waits for its admin to say they're this NAS's: on %s, Backups › Copies from other systems.", name, m.Self())
 				return in, nil
@@ -793,6 +850,15 @@ func (m *Manager) Info(ctx context.Context, name string) (Info, error) {
 	}
 	in.Free, _ = m.number(ctx, "available", s.Dataset)
 	in.Allowed = true
+	in.Settings.On, in.Settings.Time = s.SettingsPlan.On, s.SettingsPlan.Time
+	switch {
+	case !s.Settings:
+		in.Settings.Reason = fmt.Sprintf("Takes this NAS's copies, but not its settings yet. On %s: System › Systems, open Change… and save.", m.Self())
+	case !m.settingsThere(ctx, s):
+		in.Settings.Reason = fmt.Sprintf("Can't take the settings now: %s isn't mounted there.", sys.CopiesSettings(s.Dataset))
+	default:
+		in.Settings.Allowed = true
+	}
 	return in, nil
 }
 
