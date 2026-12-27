@@ -340,3 +340,21 @@ func TestAlerts(t *testing.T) {
 		t.Errorf("not needed: %v", a)
 	}
 }
+
+// One cloud account is one place, also through a crypt remote (#412).
+func TestWrappedRemoteIsOnePlace(t *testing.T) {
+	w := setup(t)
+	w.s.Rclone = []config.RcloneJob{
+		{Name: "up", Mode: "copy", From: "/tank/docs", To: "gd:enc/docs", Every: "daily", Enabled: true},
+		{Name: "hidden", Mode: "copy", From: "/tank/docs", To: "secret:docs", Every: "daily", Enabled: true}}
+	w.ran("rsync-up", time.Hour)
+	w.ran("rsync-hidden", time.Hour)
+	if v := w.item("share:docs").Verdict; v != "2 copies, 1 offsite" {
+		t.Errorf("one account twice = %q", v)
+	}
+	w.s.Rclone[1].To = "aws:docs" // another one
+	w.ran("rsync-hidden", time.Hour)
+	if v := w.item("share:docs").Verdict; v != "3 copies, 2 offsite" {
+		t.Errorf("two accounts = %q", v)
+	}
+}

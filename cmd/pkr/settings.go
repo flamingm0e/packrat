@@ -85,7 +85,7 @@ func cmdSettingsList(c *client, out *printer) error {
 		if r.Error != "" {
 			last += " (can't be read: " + r.Error + ")"
 		}
-		rows = append(rows, []string{r.Name, r.Where, used, map[string]string{"nas": "the whole NAS is lost", "system": "the system disk fails", "nothing": "- (on the system disk)", "unknown": "its disk survives (a server on this NAS)"}[r.Survives], last})
+		rows = append(rows, []string{r.Name, r.Where, used, map[string]string{"nas": "the whole NAS is lost", "system": "the system disk fails", "nothing": "- (on the system disk)", "unknown": "not sure: it may be on this NAS"}[r.Survives], last})
 	}
 	out.table(rows)
 	if !v.On {

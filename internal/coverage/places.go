@@ -1,6 +1,7 @@
 package coverage
 
 import (
+	"cmp"
 	"net"
 	"net/netip"
 	"net/url"
@@ -137,6 +138,7 @@ type Dest struct {
 	at      place
 	unknown bool
 	host    string // the server it's on
+	backing string // the rclone remote that keeps the files (#412)
 }
 
 // key is the same for copies that are lost together.
@@ -147,7 +149,7 @@ func (d Dest) key() string {
 	if d.host != "" {
 		return "host:" + strings.ToLower(d.host)
 	}
-	return d.ID
+	return cmp.Or(d.backing, d.ID)
 }
 
 func loopback(host string) bool {
@@ -183,9 +185,6 @@ func hostOf(s string) string {
 // by its endpoint.)
 var clouds = strings.Fields("drive onedrive dropbox box b2 pcloud mega jottacloud koofr protondrive iclouddrive googlephotos azureblob azurefiles sharefile hidrive internetarchive mailru yandex zoho putio premiumizeme opendrive fichier filefabric linkbox pikpak storj oracleobjectstorage qingstor netstorage quatrix ulozto uptobox gofile pixeldrain filen sugarsync")
 
-// wrappers are remotes that keep their files in another one.
-var wrappers = []string{"crypt", "alias", "chunker", "compress", "hasher", "cache"}
-
 func server(d *Dest, kind, host string) {
 	d.What, d.host = kind, host
 	if d.Name != host {
@@ -217,42 +216,40 @@ func s3(d *Dest, endpoint string) {
 // remote describes the folder p on an rclone remote.
 func (ps places) remote(d *Dest, rs []remotes.Remote, name, p string) {
 	d.What = "rclone remote"
-	for range 5 { // a wrapper of a wrapper …
-		i := slices.IndexFunc(rs, func(r remotes.Remote) bool { return r.Name == name })
-		if i < 0 {
-			return
+	ls := remotes.Leaves(rs, name, p)
+	if len(ls) != 1 { // a union of several: a place of its own
+		if i := slices.IndexFunc(rs, func(r remotes.Remote) bool { return r.Name == name }); i >= 0 {
+			d.What = "rclone, " + rs[i].Type
 		}
-		r := rs[i]
-		switch {
-		case r.Type == "local":
-			ps.folder(d, path.Join("/", p))
-			return
-		case slices.Contains(wrappers, r.Type):
-			next, base, ok := strings.Cut(r.Fields["remote"], ":")
-			if !ok || strings.HasPrefix(next, "/") {
-				ps.folder(d, path.Join("/", r.Fields["remote"], p))
-				return
-			}
-			name, p = next, path.Join(base, p)
-			continue
-		case r.Type == "s3":
-			s3(d, r.Fields["endpoint"])
-			return
-		case slices.Contains(clouds, r.Type):
-			d.What, d.Offsite = "rclone, "+r.Type+" · cloud storage, so it starts as offsite", true
-			return
-		}
-		host := r.Fields["host"]
-		if host == "" {
-			host = hostOf(r.Fields["url"])
-		}
-		if host == "" {
-			d.What = "rclone, " + r.Type
-			return
-		}
-		server(d, "rclone, "+r.Type, host)
+		d.backing = "remote:" + name
 		return
 	}
+	l := ls[0]
+	if l.Name != "" {
+		d.backing = "remote:" + l.Name
+	}
+	switch {
+	case l.Type == "":
+		return
+	case l.Type == "local":
+		ps.folder(d, path.Join("/", l.Path))
+		return
+	case l.Type == "s3":
+		s3(d, l.Fields["endpoint"])
+		return
+	case slices.Contains(clouds, l.Type):
+		d.What, d.Offsite = "rclone, "+l.Type+" · cloud storage, so it starts as offsite", true
+		return
+	}
+	host := l.Fields["host"]
+	if host == "" {
+		host = hostOf(l.Fields["url"])
+	}
+	if host == "" {
+		d.What = "rclone, " + l.Type
+		return
+	}
+	server(d, "rclone, "+l.Type, host)
 }
 
 func (ps places) repo(rs []remotes.Remote, r config.ResticRepo) Dest {

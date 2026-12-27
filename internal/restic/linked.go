@@ -383,6 +383,7 @@ func (m *Manager) planSystems(ctx context.Context, names []string, w *config.Set
 				pl.Notes = append(pl.Notes, "This NAS still has the password of its earlier copies on "+x.Name+", and uses it again.")
 			}
 			if l.Access == "full" {
+				pl.risks = append(pl.risks, "full:"+x.Name)
 				pl.Warnings = append(pl.Warnings, "This NAS has full control of "+x.Name+", so someone who takes over this NAS could still delete the copies there. A watch-only link is enough: change it in System › Systems.")
 			}
 		}

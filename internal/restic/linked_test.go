@@ -278,3 +278,168 @@ func TestOverLink(t *testing.T) {
 		}
 	}
 }
+
+// A linked system's repository isn't one to pick as a repository: saved so,
+// it would vanish on the next write, and the backup with it (#407).
+func TestLinkedIsNoRepository(t *testing.T) {
+	m, _, _, _ := linkedSetup(t)
+	keep := config.Keep{Daily: 14}
+	apply(t, m, SettingsRequest{Action: "set", Systems: []string{"backup-02"}, Time: "04:00", Keep: keep})
+	for _, systems := range [][]string{nil, {"backup-02"}} {
+		_, err := m.PlanSettings(context.Background(), SettingsRequest{Action: "set", Repositories: []string{sys.LinkedRepo("backup-02")}, Systems: systems, Time: "04:00", Keep: keep})
+		if !errors.Is(err, ErrInput) {
+			t.Errorf("with systems %v: %v", systems, err)
+		}
+	}
+	if c, _ := m.Store.Backups(); c.Settings == nil || !slices.Equal(c.Settings.SystemNames(), []string{"backup-02"}) {
+		t.Errorf("settings = %+v", c.Settings)
+	}
+}
+
+// What Apply would do or warn of changed since the review: review again,
+// and nothing is set up before that (#408).
+func TestSettingsReviewIsCurrent(t *testing.T) {
+	m, _, l, _ := linkedSetup(t)
+	ctx, keep := context.Background(), config.Keep{Daily: 14}
+	apply(t, m, SettingsRequest{Action: "set", Systems: []string{"backup-02"}, Time: "04:00", Keep: keep})
+	q := SettingsRequest{Action: "set", Systems: []string{"backup-02"}, Time: "05:00", Keep: keep}
+	plan := func() string {
+		t.Helper()
+		pl, err := m.PlanSettings(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pl.Revision
+	}
+	if plan() != plan() {
+		t.Fatal("the same review has two revisions")
+	}
+	set := l.setUp
+	l.l.OK, l.l.Reason = false, "it doesn't answer"
+	q.Revision = plan()
+	l.l.OK, l.l.Reason = true, ""
+	if _, err := m.ApplySettings(ctx, q); !errors.Is(err, ErrStale) {
+		t.Errorf("answers again: %v", err)
+	}
+	q.Revision = plan()
+	l.l.Access = "full"
+	if _, err := m.ApplySettings(ctx, q); !errors.Is(err, ErrStale) {
+		t.Errorf("full access: %v", err)
+	}
+	if l.setUp != set {
+		t.Error("something was set up")
+	}
+	q.Revision = plan()
+	if res, err := m.ApplySettings(ctx, q); err != nil || !res.OK {
+		t.Errorf("reviewed again: %+v, %v", res, err)
+	}
+}
+
+// Another place, or another order, doesn't start the others' two days
+// again (#409).
+func TestOverduePerPlace(t *testing.T) {
+	m, _, _, _ := linkedSetup(t)
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	m.Now = func() time.Time { return now }
+	m.LastGood = func(string) (time.Time, bool) { return time.Time{}, false }
+	set := func(repos ...string) {
+		t.Helper()
+		if _, res := apply(t, m, SettingsRequest{Action: "set", Repositories: repos, Systems: []string{"backup-02"}, Time: "04:00", Keep: config.Keep{Daily: 14}}); !res.OK {
+			t.Fatal(res.Error)
+		}
+	}
+	want := func(when string, hours map[string]int) {
+		t.Helper()
+		got := m.SettingsOverdue()
+		for n, h := range hours {
+			if got[n] != time.Duration(h)*time.Hour {
+				t.Errorf("%s: %s = %v, want %dh", when, n, got[n], h)
+			}
+		}
+		if len(got) != len(hours) {
+			t.Errorf("%s: %v", when, got)
+		}
+	}
+	set()
+	now = now.Add(100 * time.Hour)
+	set("home-nas")
+	want("one added", map[string]int{"backup-02": 100})
+	now = now.Add(24 * time.Hour)
+	set("away", "home-nas")
+	want("another, and first", map[string]int{"backup-02": 124})
+	now = now.Add(30 * time.Hour)
+	want("later", map[string]int{"backup-02": 154, "home-nas": 54})
+	set("away")
+	now = now.Add(24 * time.Hour)
+	set("away", "home-nas") // gone and back: new again
+	want("back", map[string]int{"backup-02": 178, "away": 54})
+}
+
+// A repository and a linked system may have one name: both are on the
+// sheet, and both are overdue (#410).
+func TestSameNameTwice(t *testing.T) {
+	m, _, l, _ := linkedSetup(t)
+	l.l.Name, l.l.Reached.Name = "home-nas", "home-nas"
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	m.Now = func() time.Time { return now }
+	m.LastGood = func(string) (time.Time, bool) { return time.Time{}, false }
+	apply(t, m, SettingsRequest{Action: "set", Repositories: []string{"home-nas"}, Systems: []string{"home-nas"}, Time: "04:00", Keep: config.Keep{Daily: 14}})
+	s, err := m.SettingsSheet(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Repos) != 2 || s.Repos[0].Lines[0].Value == s.Repos[1].Lines[0].Value {
+		t.Errorf("sheet = %+v", s.Repos)
+	}
+	now = now.Add(72 * time.Hour)
+	if o := m.SettingsOverdue(); len(o) != 2 {
+		t.Errorf("overdue = %v", o)
+	}
+}
+
+// An rclone remote may be a folder on this NAS (#413).
+func TestRemoteSurvives(t *testing.T) {
+	m, f, _, _ := linkedSetup(t)
+	f.Commands[findmnt("/NASPool/backups/restic")] = "mount-naspool.json"
+	f.Commands[findmnt("/var/backups/restic")] = "mount-root.json"
+	for conf, want := range map[string]string{
+		"[back]\ntype = drive\n":                                                            "nas",
+		"[back]\ntype = sftp\nhost = backup.example.net\n":                                  "nas",
+		"[back]\ntype = sftp\nhost = localhost\n":                                           "unknown",
+		"[back]\ntype = webdav\nurl = http://127.0.0.1:8080/dav\n":                          "unknown",
+		"[back]\ntype = alias\nremote = /NASPool/backups\n":                                 "system",
+		"[back]\ntype = crypt\nremote = in:\n\n[in]\ntype = alias\nremote = /var/backups\n": "nothing",
+		"[back]\ntype = alias\nremote = gone:x\n":                                           "unknown",
+		"[back]\ntype = union\nupstreams = d: /NASPool/backups\n\n[d]\ntype = drive\n":      "system",
+		"[other]\ntype = drive\n":                                                           "unknown",
+	} {
+		f.Written[sys.RcloneConfig] = conf
+		if got := m.survives(context.Background(), config.Repo{Kind: "rclone", Remote: "back", Path: "restic"}); got != want {
+			t.Errorf("%q survives %q, want %q", conf, got, want)
+		}
+	}
+	// an alias on the system disk isn't enough on its own
+	f.Written[sys.RcloneConfig] = "[back]\ntype = alias\nremote = /var/backups\n"
+	if err := m.Store.UpdateBackups(func(b *config.Backups) (bool, error) {
+		b.Repos = append(b.Repos, config.ResticRepo{Name: "aliased", Repo: config.Repo{Kind: "rclone", Remote: "back", Path: "restic"}})
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.PlanSettings(context.Background(), SettingsRequest{Action: "set", Repositories: []string{"aliased"}, Time: "04:00", Keep: config.Keep{Daily: 14}}); err == nil || !strings.Contains(err.Error(), "is on the system disk") {
+		t.Errorf("only there: %v", err)
+	}
+}
+
+// A change made here replaces a restored backup that still waits, and says
+// so first (#415).
+func TestSettingsReplaceWaiting(t *testing.T) {
+	m, _, _, _ := linkedSetup(t)
+	dropped := 0
+	m.Waiting = func() []string { return []string{sys.LinkedRepo("backup-02"), "gone"} }
+	m.DropWaiting = func() error { dropped++; return nil }
+	pl, _ := apply(t, m, SettingsRequest{Action: "set", Systems: []string{"backup-02"}, Time: "04:00", Keep: config.Keep{Daily: 14}})
+	if !slices.ContainsFunc(pl.Warnings, func(w string) bool { return strings.Contains(w, "isn't resumed to gone yet") }) || dropped != 1 {
+		t.Errorf("dropped %d, warnings %q", dropped, pl.Warnings)
+	}
+}

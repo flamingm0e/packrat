@@ -3474,7 +3474,7 @@ components:
               name: { type: string }
               kind: { type: string }
               where: { type: string }
-              survives: { type: string, enum: [nas, system, nothing, unknown], description: "What a copy there survives: the loss of the NAS, of the system disk, or neither (it is on the system disk); unknown: its server runs on this NAS" }
+              survives: { type: string, enum: [nas, system, nothing, unknown], description: "What a copy there survives: the loss of the NAS, of the system disk, or neither (it is on the system disk); unknown: its server runs on this NAS, or Packrat can't tell where an rclone remote keeps its files" }
               picked: { type: boolean }
               run: { type: string, description: "The pool of its run (task restic)" }
               revision: { type: string, description: "What a manual run sends" }

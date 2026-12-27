@@ -23,10 +23,10 @@
 	const picked = $derived([...view.systems.filter((r) => r.picked).map((r) => ({ ...r, linked: true })), ...view.repos.filter((r) => r.picked)]);
 	const names = $derived(picked.map((r) => r.name).join(', '));
 	const linkedNames = $derived(picked.filter((r) => r.linked).map((r) => r.name).join(' or '));
-	const helps = { nas: 'The whole NAS is lost', system: 'The system disk fails', unknown: 'Its disk survives (a server on this NAS)', nothing: 'Never: it’s on the system disk' };
+	const helps = { nas: 'The whole NAS is lost', system: 'The system disk fails', unknown: 'Not sure: it may be on this NAS', nothing: 'Never: it’s on the system disk' };
 	const copiesOf = (r) => view.copies.filter((c) => (r.linked ? c.system === r.name : c.repository === r.name)).length;
 	const room = (r) => (r.limit ? `${bytes(r.free_bytes)} free of the ${r.limit.replace(/([KMGTP])$/, ' $1iB')} it allows this NAS` : `${bytes(r.free_bytes)} free`);
-	const survives = (r) => ({ nas: 'Away from this NAS: helps if the whole machine is lost', system: 'On a pool here: helps if the system disk fails', unknown: 'A server on this NAS: helps only if the disk it keeps the copy on survives', nothing: 'On the system disk: lost with the settings if that disk fails' })[r.survives];
+	const survives = (r) => ({ nas: 'Away from this NAS: helps if the whole machine is lost', system: 'On a pool here: helps if the system disk fails', unknown: 'On this NAS, or Packrat can’t tell: helps only if the disk that keeps the copy survives', nothing: 'On the system disk: lost with the settings if that disk fails' })[r.survives];
 	const KINDS = { local: 'Folder', s3: 'S3', b2: 'B2', rclone: 'rclone', rest: 'REST server' };
 	const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 	const inIt = $derived([`Packrat's settings, secrets and ${count(view.in_it.dataset_keys, 'dataset key', 'dataset keys')}`, count(view.in_it.smb_passwords, 'SMB password', 'SMB passwords'),
@@ -203,9 +203,9 @@
 			<p class="note warn">Print it or save it somewhere that isn't this NAS{linkedNames ? `, and not on ${linkedNames}` : ''}. Whoever has it can read every secret in the backup.</p>
 			<div class="sheet" id="recovery-sheet">
 				<div><strong class="title">{sheet.hostname} · recovery sheet</strong><div class="small muted" style="margin-top: 4px">{day(sheet.date)} · Packrat {sheet.packrat} · {sheet.distribution}</div></div>
-				{#each sheet.repos as r (r.name)}
+				{#each sheet.repos as r, i (i)}
 					<div class="part"><strong>{r.name}</strong>
-						<dl>{#each r.lines as l, i (i)}<dt>{l.label}</dt><dd class="mono">{l.value}</dd>{/each}</dl>
+						<dl>{#each r.lines as l, k (k)}<dt>{l.label}</dt><dd class="mono">{l.value}</dd>{/each}</dl>
 					</div>
 				{/each}
 				<div class="part"><strong>To bring this NAS back</strong><ol>{#each sheet.steps as s, i (i)}<li>{s}</li>{/each}</ol></div>
@@ -262,8 +262,8 @@
 		{#each view.in_it.unread ?? [] as u, i (i)}<p class="note warn">Couldn't be read: {u}</p>{/each}
 		<div>
 			<h3>Copies</h3>
-			{#each picked.filter((r) => r.error || r.reading) as r (r.name)}<p class="note {r.error ? 'err' : 'info'}" style="margin-bottom: 8px">{r.error ? `${r.name} can't be read: ${r.error}` : `Reading ${r.name}…`}</p>{/each}
-			{#each view.copies.slice(0, 20) as c ((c.system ?? c.repository) + c.id)}
+			{#each picked.filter((r) => r.error || r.reading) as r (r.run)}<p class="note {r.error ? 'err' : 'info'}" style="margin-bottom: 8px">{r.error ? `${r.name} can't be read: ${r.error}` : `Reading ${r.name}…`}</p>{/each}
+			{#each view.copies.slice(0, 20) as c (`${c.system ? 'linked' : 'repository'} ${c.system ?? c.repository} ${c.id}`)}
 				<div class="point"><span class="at">{when(c.time)}</span><span class="mono small muted">{c.system ?? c.repository}</span><span class="small muted spacer">{c.size_bytes ? bytes(c.size_bytes) : ''}</span></div>
 			{:else}
 				<p class="small muted" style="margin: 0">No copies yet.</p>

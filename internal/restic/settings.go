@@ -19,6 +19,7 @@ import (
 
 	"packrat/internal/config"
 	"packrat/internal/mounts"
+	"packrat/internal/remotes"
 	"packrat/internal/snapshots"
 	"packrat/internal/sys"
 )
@@ -424,21 +425,69 @@ type SettingsInIt struct {
 
 // survives: see SettingsPlace.
 func (m *Manager) survives(ctx context.Context, r config.Repo) string {
-	if a := cmp.Or(r.URL, r.Endpoint); a != "" {
-		if u, err := url.Parse(a); err == nil {
-			h := u.Hostname()
-			if ip := net.ParseIP(h); h == "localhost" || strings.EqualFold(h, m.host()) || ip != nil && ip.IsLoopback() {
-				return "unknown"
-			}
-		}
+	if m.isHere(urlHost(cmp.Or(r.URL, r.Endpoint))) {
+		return "unknown"
 	}
-	if r.Kind != "local" {
-		return "nas"
+	switch r.Kind {
+	case "local":
+		return m.folderSurvives(ctx, r.Path)
+	case "rclone":
+		return m.remoteSurvives(ctx, r)
 	}
-	if on, err := m.onSystemDisk(ctx, r.Path); err == nil && on {
+	return "nas"
+}
+
+func (m *Manager) folderSurvives(ctx context.Context, dir string) string {
+	if on, err := m.onSystemDisk(ctx, dir); err == nil && on {
 		return "nothing"
 	}
 	return "system"
+}
+
+// remoteSurvives follows an rclone remote to where it keeps the files: an
+// alias or a crypt remote may be a folder on this NAS (#413). Of several,
+// the worst counts.
+func (m *Manager) remoteSurvives(ctx context.Context, r config.Repo) string {
+	b, err := m.Host.ReadFile(sys.RcloneConfig)
+	if err != nil {
+		return "unknown"
+	}
+	rs, err := remotes.Read(string(b))
+	if err != nil {
+		return "unknown"
+	}
+	order := []string{"nothing", "unknown", "system", "nas"}
+	worst := len(order) - 1
+	for _, l := range remotes.Leaves(rs, r.Remote, r.Path) {
+		s := "nas"
+		switch {
+		case l.Type == "":
+			s = "unknown"
+		case l.Type == "local":
+			s = m.folderSurvives(ctx, path.Join("/", l.Path))
+		case m.isHere(l.Fields["host"]) || m.isHere(urlHost(l.Fields["url"])) || m.isHere(urlHost(l.Fields["endpoint"])):
+			s = "unknown"
+		}
+		worst = min(worst, slices.Index(order, s))
+	}
+	return order[worst]
+}
+
+// isHere reports whether a server's name or address is this NAS's own.
+func (m *Manager) isHere(host string) bool {
+	ip := net.ParseIP(host)
+	return host != "" && (host == "localhost" || strings.EqualFold(host, m.host()) || ip != nil && ip.IsLoopback())
+}
+
+func urlHost(s string) string {
+	if s != "" && !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // SettingsRead is the settings backup as it is now. Repositories are asked
@@ -605,14 +654,17 @@ func (m *Manager) SettingsOverdue() map[string]time.Duration {
 		return nil
 	}
 	out := map[string]time.Duration{}
-	since, _ := time.Parse(time.RFC3339, cfg.Settings.Created)
 	for _, n := range cfg.Settings.Places() {
-		last := since
+		last, _ := time.Parse(time.RFC3339, cfg.Settings.Started(n))
 		if t, ok := m.LastGood(SettingsRun(n)); ok && t.After(last) {
 			last = t
 		}
 		if !last.IsZero() && m.now().Sub(last) > 48*time.Hour {
-			out[PlaceName(n)] = m.now().Sub(last)
+			name := PlaceName(n)
+			if _, ok := out[name]; ok { // a repository has the linked system's name
+				name = n
+			}
+			out[name] = m.now().Sub(last)
 		}
 	}
 	return out
@@ -643,6 +695,7 @@ type SettingsPlan struct {
 	before   *config.SettingsBackup
 	install  [][]string // restic, for a linked system
 	ready    []string   // the linked systems that can be set up now
+	risks    []string   // warnings that change the revision
 }
 
 // SettingsResult is what an apply did.
@@ -678,7 +731,7 @@ func (m *Manager) PlanSettings(ctx context.Context, q SettingsRequest) (*Setting
 		var all []config.ResticRepo
 		for _, n := range q.Repositories {
 			r, ok := cfg.Repo(n)
-			if !ok {
+			if !ok || r.Repo.Kind == "linked" { // that is for Systems (#407)
 				return nil, inputErr("there is no restic repository %s (Backups › New plan › restic repository sets one up)", n)
 			}
 			if !slices.Contains(w.Repositories, n) {
@@ -735,7 +788,12 @@ func (m *Manager) PlanSettings(ctx context.Context, q SettingsRequest) (*Setting
 				pl.Notes = append(pl.Notes, r.Name+"'s server is append-only, so every copy there is kept.")
 			}
 			if m.survives(ctx, r.Repo) == "unknown" {
-				pl.Warnings = append(pl.Warnings, r.Name+"'s server runs on this NAS: the copy helps only if the disk it keeps it on survives.")
+				w := r.Name + "'s server runs on this NAS: the copy helps only if the disk it keeps it on survives."
+				if r.Repo.Kind == "rclone" {
+					w = r.Name + "'s rclone remote is a server on this NAS, or Packrat can't tell where it keeps its files: don't count on that copy if this NAS is lost."
+				}
+				pl.Warnings = append(pl.Warnings, w)
+				pl.risks = append(pl.risks, w)
 			}
 			if slices.Contains(here, r.Name) {
 				pl.Warnings = append(pl.Warnings, r.Name+" is on the system disk: that copy is lost with the settings.")
@@ -744,7 +802,22 @@ func (m *Manager) PlanSettings(ctx context.Context, q SettingsRequest) (*Setting
 	default:
 		return nil, inputErr("unknown action %q (set, off)", q.Action)
 	}
-	b, _ := json.Marshal([]any{pl.Action, pl.Pkr, pl.want, pl.before, cfg.Repos})
+	if m.Waiting != nil {
+		var names []string
+		for _, n := range m.Waiting() {
+			if pl.want == nil || !slices.Contains(pl.want.Places(), n) {
+				names = append(names, PlaceName(n))
+			}
+		}
+		if len(names) > 0 {
+			w := "The settings backup that was restored here isn't resumed to " + strings.Join(names, ", ") + " yet. After this change it won't be: to have it there again, pick it here."
+			pl.Warnings, pl.risks = append(pl.Warnings, w), append(pl.risks, w)
+		}
+	}
+	// what it runs and warns of too: a linked system may answer only now, or
+	// have given this NAS more access since (#408). Not every warning: who
+	// else uses a repository depends on how fast it answers.
+	b, _ := json.Marshal([]any{pl.Action, pl.Pkr, pl.want, pl.before, cfg.Repos, pl.Commands, pl.ready, pl.risks})
 	h := sha256.Sum256(b)
 	pl.Revision = hex.EncodeToString(h[:8])
 	return pl, nil
@@ -807,10 +880,8 @@ func (m *Manager) ApplySettings(ctx context.Context, q SettingsRequest) (*Settin
 					return false, ErrStale
 				}
 			}
-			// another repository starts its two days now
-			if pl.want.Created = m.now().Format(time.RFC3339); b.Settings != nil && slices.Equal(b.Settings.Places(), pl.want.Places()) {
-				pl.want.Created = b.Settings.Created
-			}
+			// a new place starts its two days now
+			pl.want.Start(b.Settings, m.now().Format(time.RFC3339))
 		}
 		b.Settings = pl.want
 		return true, nil
@@ -828,6 +899,11 @@ func (m *Manager) ApplySettings(ctx context.Context, q SettingsRequest) (*Settin
 		}
 	}
 	res.OK, res.Log = true, append(res.Log, "~ /etc/packrat/backups.toml")
+	if m.DropWaiting != nil {
+		if err := m.DropWaiting(); err != nil {
+			res.Log = append(res.Log, "The restored settings backup is still listed as paused: "+Message(err))
+		}
+	}
 	return res, nil
 }
 

@@ -640,6 +640,7 @@ func main() {
 		Inventory: invSvc.Get, Refresh: invSvc.Invalidate, Managing: func() bool { return !readOnlyNow() }, Submit: runner.SubmitRecovery,
 		Active: func(id int64) bool { j, err := runner.Get(id); return err == nil && j.Active() }}
 	runner.Recovery = recoverer
+	resticMgr.Waiting, resticMgr.DropWaiting = recoverer.SettingsWaiting, recoverer.DropSettings
 	srv := &api.Server{
 		Recovery:  recoverer,
 		Monitor:   mon,

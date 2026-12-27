@@ -605,7 +605,7 @@
 		{@const b = boxOf(w)}
 		{#if a}
 			{@const sec = secOf(w, a)}
-			<div class="win" class:front={front === w.id} class:min={w.min} class:gliding={gliding === w.id} transition:pop|global={{ y: 14, scale: 0.94, duration: 200 }} class:max={w.max || w.half} class:striped={links.length > 0 || w.sys} style="left: {b.x}px; top: {b.y}px; width: {b.w}px; height: {b.h}px; z-index: {10 + w.z}; --wc: var(--sys{colorOf(w.sys)}); --rx: {rail[w.id]?.x ?? 0}px; --ry: {rail[w.id]?.y ?? 0}px" role="dialog" aria-label="{a.label} on {w.sys || host}" onpointerdown={() => raise(w.id)}>
+			<div class="win" class:front={front === w.id} class:min={w.min} class:gliding={gliding === w.id} transition:pop|global={{ y: 14, scale: 0.94, duration: 200 }} class:max={w.max || w.half} class:striped={links.length > 0 || w.sys} style="left: {b.x}px; top: {b.y}px; width: {b.w}px; height: {b.h}px; z-index: {10 + w.z}; --wc: var(--sys{colorOf(w.sys)}); --rx: {rail[w.id]?.x ?? 0}px; --ry: {rail[w.id]?.y ?? 0}px" role="dialog" tabindex="-1" aria-label="{a.label} on {w.sys || host}" onpointerdown={() => raise(w.id)} onfocusin={() => raise(w.id)}>
 				<div class="title" role="presentation" onpointerdown={(e) => drag(e, w, 'move')} ondblclick={() => maximize(w.id)}>
 					<span class="tl"><span class="wchip"><span class="chip" style="background: var(--wc)"></span><span class="mono">{w.sys || host}</span></span>{#if w.sys && linkOf(w.sys)?.access === 'watch'}<span class="small muted">watch only</span>{/if}</span>
 					<span class="tc"><span class="ti"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={a.d} /></svg></span><span class="tt">{w.label ?? a.label}</span></span>
@@ -871,6 +871,7 @@
 	.win.front { box-shadow: var(--popover-shadow); border-color: var(--pa); }
 	.win.max { border-radius: 0; }
 	/* Minimized: into its button on the rail, then hidden. */
+	.win:focus { outline: none; } /* its controls show the focus */
 	.win { transition: transform 0.22s ease-out, opacity 0.22s ease-out, visibility 0s; }
 	.win.min { visibility: hidden; pointer-events: none; opacity: 0; transform: translate(var(--rx), var(--ry)) scale(0.1); transition: transform 0.22s ease-in, opacity 0.22s ease-in, visibility 0s 0.22s; }
 	.win.gliding { transition: left 0.2s ease-out, top 0.2s ease-out, width 0.2s ease-out, height 0.2s ease-out, border-radius 0.2s ease-out; }

@@ -186,7 +186,7 @@ A restic plan can run after an rclone job that copies a remote into a pool folde
 
 ![An rclone job that a restic plan runs after](images/sync-rclone-then.png)
 
-A remote used by a job can't be removed. From a terminal:
+A remote that a job uses, or that another remote is built on (alias, crypt, union…), can't be removed. From a terminal:
 
 ```console
 $ pkr sync create photos-offsite --rclone sync --from /NASPool/photos --to b2-backup:nas-photos --every daily --at 02:30 --bwlimit 20M --yes

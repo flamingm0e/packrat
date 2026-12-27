@@ -54,6 +54,42 @@ type SettingsBackup struct {
 	// Created is when it was turned on: overdue is counted from it until
 	// the first run.
 	Created string `toml:"created,omitempty" json:"created,omitempty"` // RFC 3339
+	// Since is that time for the places added later (#409), by their names
+	// in Places.
+	Since map[string]string `toml:"since,omitempty" json:"since,omitempty"`
+}
+
+// Started is when this place was added.
+func (s SettingsBackup) Started(place string) string {
+	if t := s.Since[place]; t != "" {
+		return t
+	}
+	return s.Created
+}
+
+// Start sets when each place was added: now, or as before for those that
+// were there already (was is nil when it was off).
+func (s *SettingsBackup) Start(was *SettingsBackup, now string) {
+	s.Created, s.Since = now, nil
+	if was == nil {
+		return
+	}
+	had := was.Places()
+	if slices.ContainsFunc(s.Places(), func(p string) bool { return slices.Contains(had, p) }) {
+		s.Created = was.Created
+	}
+	for _, p := range s.Places() {
+		t := now
+		if slices.Contains(had, p) {
+			t = was.Started(p)
+		}
+		if t != s.Created {
+			if s.Since == nil {
+				s.Since = map[string]string{}
+			}
+			s.Since[p] = t
+		}
+	}
 }
 
 // SettingsSystem is a linked system that stores the settings backup. How

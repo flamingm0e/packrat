@@ -74,6 +74,11 @@ type Manager struct {
 	Describe func(ctx context.Context) Machine
 	PoolAt   func(ctx context.Context, dir string) (PoolPlace, bool)
 	LastGood func(name string) (time.Time, bool)
+	// Waiting are the places (config.SettingsBackup.Places) a restored
+	// settings backup isn't resumed to yet, and DropWaiting forgets them:
+	// a change made here replaces it (#415; nil: none).
+	Waiting     func() []string
+	DropWaiting func() error
 	// AppData lists the managed stacks and what a plan can take of them
 	// (package docker; nil: plans take folders only).
 	AppData func(ctx context.Context, plan string, sizes bool) ([]appdata.Stack, error)

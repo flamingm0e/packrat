@@ -790,8 +790,10 @@ If the system disk fails, your pools can be imported again, but users, shares, b
 
 - **On a pool here: helps if the system disk fails.**
 - **Away from this NAS: helps if the whole machine is lost.**
-- **A server on this NAS: helps only if the disk it keeps the copy on survives.** Its address is this NAS's own.
+- **On this NAS, or Packrat can't tell: helps only if the disk that keeps the copy survives.** A server with this NAS's own address, or an rclone remote whose storage can't be found.
 - **On the system disk:** lost together with the settings, so it can't be the only one.
+
+An rclone remote built on another one (alias, crypt, union…) is followed to where it really keeps its files. An alias of a folder on one of your pools counts as on a pool here.
 
 Pick one or more. **Add a repository…** makes one without leaving the form; if there's none on a pool yet, it's filled in with a folder on one of yours. Then the time (03:10 unless you change it) and how many copies to keep (14 daily and 12 monthly). **Turn on and back up now** saves it and starts the first run.
 
@@ -889,7 +891,7 @@ It lists each [share](shares.md) and each [stack](docker.md) Packrat manages, an
 - A copy on another pool of this NAS counts as another device, never as offsite.
 - A copy counts only if the plan's last good run had that folder, and went where the plan goes now. A folder you added to a plan this morning has no copy until it runs.
 - A job that brings files here from another place (a pull, or rclone from a remote) shows as **Comes from**: the other place has them too.
-- Two copies in one place count once.
+- Two copies in one place count once. So do two on one cloud account, also when one goes there through an encrypted (crypt) or alias remote.
 - A job that mirrors without keeping versions counts, with a note: a file deleted here is deleted there too.
 - A stack needs all its parts copied: its compose folder, its folders and its volumes. Folders several stacks share, or that it only reads, aren't asked for. What you left out of the plan that backs it up is noted.
 

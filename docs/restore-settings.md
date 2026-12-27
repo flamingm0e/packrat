@@ -85,7 +85,7 @@ Untick a group to leave it out. **Show the commands** lists every command and fi
 
 The page lists what is left. Look at your files and shares first, then:
 
-- **Resume** each plan, job or schedule, or **Resume all jobs that can run**.
+- **Resume** each plan, job or schedule, or **Resume all jobs that can run**. The settings backup resumes to the places that are here. A linked system that isn't linked again, or a repository that isn't here, stays in the list as waiting: link or add it, then resume again. To go on without it, change the settings backup under Backups › **Settings**; the review names what you drop.
 - **Turn them on**, for remote access and what else must not run twice, once you've confirmed that the old NAS is off or no longer has these settings. The WireGuard server keeps its keys, so your devices don't need new settings. A connection to another site comes up with the usual 60-second rollback: keep it under Network.
 - **Restore what waited**, when a missing pool's disks are in. It uses the same choices.
 

@@ -270,6 +270,7 @@ func (m *Manager) List(ctx context.Context) ([]Remote, error) {
 		if at := mounted[s.Name]; at != "" {
 			r.UsedBy = append(r.UsedBy, "mounted at "+at)
 		}
+		r.UsedBy = append(r.UsedBy, builtOn(secs, s.Name)...)
 		if m.UsedBy != nil {
 			used, err := m.UsedBy(s.Name)
 			r.UsedBy = append(r.UsedBy, used...)
@@ -454,6 +455,7 @@ func (m *Manager) Remove(name string) error {
 			used = append(used, "its mount at "+mt.At)
 		}
 	}
+	used = append(used, builtOn(secs, name)...)
 	if m.UsedBy != nil {
 		more, err := m.UsedBy(name)
 		if err != nil {

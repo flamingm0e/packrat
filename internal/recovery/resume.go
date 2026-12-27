@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"packrat/internal/config"
 	"packrat/internal/ddns"
@@ -17,6 +18,8 @@ import (
 	"packrat/internal/pangolin"
 	"packrat/internal/proxy"
 	"packrat/internal/restic"
+	"packrat/internal/sys"
+	"packrat/internal/tz"
 	"packrat/internal/wireguard"
 )
 
@@ -99,6 +102,11 @@ func (m *Manager) Status(ctx context.Context) (*Status, error) {
 					x.Title = title(p.Kind, pools[i].Name)
 				}
 			}
+			if p.Kind == "settings" {
+				if can, left, err := m.settingsPlaces(); err == nil && len(can) == 0 && len(left) > 0 {
+					x.Waits = settingsWaits(left)
+				}
+			}
 			st.Paused = append(st.Paused, x)
 		}
 		for _, o := range rec.Off {
@@ -171,7 +179,21 @@ func (m *Manager) Resume(ctx context.Context, which []config.PausedJob) ([]strin
 		if !all && !slices.ContainsFunc(which, func(w config.PausedJob) bool { return w.Kind == p.Kind && w.Name == p.Name }) {
 			continue
 		}
-		waits, err := m.resume(p)
+		var waits bool
+		var left []string
+		if p.Kind == "settings" {
+			var to []string
+			to, left, err = m.resumeSettings()
+			waits = err == nil && len(to) == 0 && len(left) > 0
+			if waits {
+				err = inputErr("%s", settingsWaits(left))
+			} else if err == nil && len(left) > 0 { // the rest stays paused
+				did = append(did, title(p.Kind, p.Name)+" to "+strings.Join(to, ", ")+". "+settingsWaits(left))
+				continue
+			}
+		} else {
+			waits, err = m.resume(p)
+		}
 		if waits && all {
 			continue
 		}
@@ -198,6 +220,142 @@ func (m *Manager) Resume(ctx context.Context, which []config.PausedJob) ([]strin
 		return nil, inputErr("that isn't paused by a restore")
 	}
 	return did, errors.Join(errs...)
+}
+
+// heldPlaces is the settings backup that waits to be resumed (nil: none),
+// and which of its places are here to go to.
+func (m *Manager) heldPlaces() (s *config.SettingsBackup, can, left []string, err error) {
+	b, err := os.ReadFile(m.held(heldSettings))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	s = &config.SettingsBackup{}
+	if err := json.Unmarshal(b, s); err != nil {
+		return nil, nil, nil, err
+	}
+	links, err := m.Store.Systems()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	c, err := m.Store.Backups()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	c.Settings = nil // Repo finds only real repositories
+	for _, n := range s.Repositories {
+		if _, ok := c.Repo(n); ok {
+			can = append(can, n)
+		} else {
+			left = append(left, n)
+		}
+	}
+	for _, n := range s.SystemNames() {
+		if slices.ContainsFunc(links.Links, func(l config.SystemLink) bool { return l.Name == n }) {
+			can = append(can, sys.LinkedRepo(n))
+		} else {
+			left = append(left, sys.LinkedRepo(n))
+		}
+	}
+	return s, can, left, nil
+}
+
+func (m *Manager) settingsPlaces() (can, left []string, err error) {
+	_, can, left, err = m.heldPlaces()
+	return can, left, err
+}
+
+// SettingsWaiting are the places a restored settings backup isn't resumed
+// to yet.
+func (m *Manager) SettingsWaiting() []string {
+	can, left, _ := m.settingsPlaces()
+	return append(can, left...)
+}
+
+// DropSettings forgets a restored settings backup that isn't resumed, or
+// only to some of its places: it was set up here by hand.
+func (m *Manager) DropSettings() error {
+	if len(m.SettingsWaiting()) == 0 {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.idle(); err != nil {
+		return err
+	}
+	if err := m.Store.UpdateRestored(func(r *config.Restored) error {
+		r.Paused = slices.DeleteFunc(r.Paused, func(x config.PausedJob) bool { return x.Kind == "settings" })
+		return nil
+	}); err != nil {
+		return err
+	}
+	return os.Remove(m.held(heldSettings))
+}
+
+// settingsWaits says what to do about the places that aren't here.
+func settingsWaits(left []string) string {
+	var repos, links, do []string
+	for _, n := range left {
+		if name := restic.PlaceName(n); name != n {
+			links = append(links, name)
+		} else {
+			repos = append(repos, n)
+		}
+	}
+	if len(links) > 0 {
+		do = append(do, "link "+strings.Join(links, ", ")+" again")
+	}
+	if len(repos) > 0 {
+		do = append(do, "add the repository "+strings.Join(repos, ", ")+" again")
+	}
+	return "Waits for " + strings.Join(append(repos, links...), ", ") + ": " + strings.Join(do, " and ") + ", or set the settings backup up without it"
+}
+
+// resumeSettings sets the settings backup going to the places that are here
+// (to). The others stay held, for the next time (#415).
+func (m *Manager) resumeSettings() (to, left []string, err error) {
+	s, can, left, err := m.heldPlaces()
+	if err != nil || s == nil || len(can) == 0 && len(left) > 0 {
+		return nil, left, err
+	}
+	err = m.Store.UpdateBackups(func(c *config.Backups) (bool, error) {
+		w := config.SettingsBackup{Repositories: []string{}, Time: s.Time, Keep: s.Keep}
+		if c.Settings != nil { // to some of them already
+			w = *c.Settings
+			w.Repositories, w.Systems = slices.Clone(w.Repositories), slices.Clone(w.Systems)
+		}
+		for _, n := range s.Repositories {
+			if slices.Contains(can, n) && !slices.Contains(w.Repositories, n) {
+				w.Repositories = append(w.Repositories, n)
+			}
+		}
+		for _, x := range s.Systems {
+			if slices.Contains(can, sys.LinkedRepo(x.Name)) && !slices.Contains(w.SystemNames(), x.Name) {
+				w.Systems = append(w.Systems, x)
+			}
+		}
+		w.Start(c.Settings, tz.Now().UTC().Format(time.RFC3339)) // not overdue since the old NAS's time
+		c.Settings = &w
+		return true, nil
+	})
+	if err != nil {
+		return nil, left, err
+	}
+	for _, n := range can {
+		to = append(to, restic.PlaceName(n))
+	}
+	if len(left) == 0 {
+		return to, nil, os.Remove(m.held(heldSettings))
+	}
+	s.Repositories = slices.DeleteFunc(s.Repositories, func(n string) bool { return !slices.Contains(left, n) })
+	s.Systems = slices.DeleteFunc(s.Systems, func(x config.SettingsSystem) bool { return !slices.Contains(left, sys.LinkedRepo(x.Name)) })
+	b, err := json.Marshal(s)
+	if err != nil {
+		return nil, left, err
+	}
+	return to, left, writePrivate(m.held(heldSettings), b)
 }
 
 // resume turns one on; waits: its pool isn't here.
@@ -241,45 +399,6 @@ func (m *Manager) resume(p config.PausedJob) (waits bool, err error) {
 			}
 			return found, nil
 		})
-	case "settings":
-		var s config.SettingsBackup
-		b, err := os.ReadFile(m.held(heldSettings))
-		if err == nil {
-			err = json.Unmarshal(b, &s)
-		}
-		if err != nil {
-			return false, err
-		}
-		links, err := m.Store.Systems()
-		if err != nil {
-			return false, err
-		}
-		err = m.Store.UpdateBackups(func(c *config.Backups) (bool, error) {
-			if c.Settings != nil {
-				return false, nil // set up here meanwhile
-			}
-			s.Repositories = slices.DeleteFunc(s.Repositories, func(r string) bool { _, ok := c.Repo(r); return !ok })
-			var gone []string
-			s.Systems = slices.DeleteFunc(s.Systems, func(x config.SettingsSystem) bool {
-				if slices.ContainsFunc(links.Links, func(l config.SystemLink) bool { return l.Name == x.Name }) {
-					return false
-				}
-				gone = append(gone, x.Name)
-				return true
-			})
-			if len(s.Repositories)+len(s.Systems) == 0 {
-				if len(gone) > 0 {
-					return false, inputErr("link %s again first", strings.Join(gone, ", "))
-				}
-				return false, inputErr("the repository it goes to isn't here")
-			}
-			c.Settings = &s
-			return true, nil
-		})
-		if err != nil {
-			return errors.Is(err, ErrInput), err
-		}
-		return false, os.Remove(m.held(heldSettings))
 	case "maintenance", "smart":
 		if p.Kind == "maintenance" {
 			pools, err := m.Store.Pools()
