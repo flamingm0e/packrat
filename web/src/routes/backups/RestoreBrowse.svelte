@@ -21,9 +21,12 @@
 	const cloud = $derived(repo.repo.kind !== 'local');
 	// the snapshot's own folders are its top
 	const tops = $derived((cur?.paths ?? []).map((p) => ({ name: p, path: p, dir: true, now: '' })));
+	// the name, not repo: the page's refresh makes a new object of the same
+	// repository, which must not drop the picks or the review
+	const repoName = $derived(repo.name);
 	let seq = 0;
 	$effect(() => {
-		const s = snap, d = dir, n = ++seq;
+		const name = repoName, s = snap, d = dir, n = ++seq;
 		picked = {}; step = 'browse'; plan = null; err = '';
 		// The rows go at once, not when the answer comes: until then they'd
 		// be the last restore point's or folder's, and a pick, a download
@@ -31,7 +34,7 @@
 		nodes = [];
 		if (!s || !d) { loading = false; return; }
 		loading = true;
-		api.resticLs(repo.name, s, d).then((r) => { if (n === seq) nodes = r.nodes; }).catch((e) => { if (n === seq) { nodes = []; err = e.message; } }).finally(() => { if (n === seq) loading = false; });
+		api.resticLs(name, s, d).then((r) => { if (n === seq) nodes = r.nodes; }).catch((e) => { if (n === seq) { nodes = []; err = e.message; } }).finally(() => { if (n === seq) loading = false; });
 	});
 	// a restore point picked anew starts at its top
 	function pickSnap(id) { snap = id; dir = (snapshots.find((s) => s.id === id)?.paths.length === 1 ? snapshots.find((s) => s.id === id).paths[0] : ''); }

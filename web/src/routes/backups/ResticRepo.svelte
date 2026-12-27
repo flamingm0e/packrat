@@ -22,13 +22,21 @@
 	// restore points (Phase 13): the repository's snapshots, by plan;
 	// browsing: the one opened in RestoreBrowse
 	let points = $state([]), pointsErr = $state(''), pointsLoading = $state(false), tag = $state('All'), browsing = $state('');
-	let pseq = 0;
+	// The page hands over a new repo object at each refresh (20 seconds).
+	// Only another repository starts over; for the same one the points are
+	// read again behind what's shown, which stays until the answer.
+	const openName = $derived(repo && editing === undefined ? repo.name : '');
+	let pseq = 0, pointsOf = '', reading = false;
 	$effect(() => {
-		const r = repo, n = ++pseq;
-		points = []; pointsErr = ''; browsing = ''; tag = 'All';
-		if (!r || editing !== undefined) return;
-		pointsLoading = true;
-		api.resticSnapshots(r.name).then((x) => { if (n === pseq) points = x.snapshots; }).catch((e) => { if (n === pseq) pointsErr = e.message; }).finally(() => { if (n === pseq) pointsLoading = false; });
+		const r = repo, name = openName;
+		if (name !== pointsOf) {
+			pointsOf = name; pseq++; reading = false;
+			points = []; pointsErr = ''; browsing = ''; tag = 'All'; pointsLoading = !!name;
+		}
+		if (!r || !name || reading) return;
+		const n = pseq;
+		reading = true;
+		api.resticSnapshots(name).then((x) => { if (n === pseq) { points = x.snapshots; pointsErr = ''; } }).catch((e) => { if (n === pseq) pointsErr = e.message; }).finally(() => { if (n === pseq) reading = pointsLoading = false; });
 	});
 	// its locks (Phase 14), read when it opens; reviewing: '', 'unlock' or 'check'
 	let locks = $state(null), locksErr = $state(''), locksLoading = $state(false), reviewing = $state(''), full = $state(false);
@@ -40,9 +48,9 @@
 		api.resticLocks(r.name).then((x) => { if (n === lseq) locks = x; }).catch((e) => { if (n === lseq) locksErr = e.message; }).finally(() => { if (n === lseq) locksLoading = false; });
 	}
 	$effect(() => {
-		const r = repo;
+		const name = openName;
 		locks = null; locksErr = ''; reviewing = ''; full = false;
-		if (!r || editing !== undefined) return;
+		if (!name) return;
 		untrack(loadLocks);
 	});
 	const lockList = $derived(locks?.locks ?? []);

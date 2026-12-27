@@ -23,9 +23,12 @@
 	});
 	const took = (s) => { const m = Math.max(1, Math.round(s / 60)), h = Math.floor(m / 60); return h ? `${h} h ${m % 60} min` : `${m} min`; };
 
+	// names, not objects: a refresh of the page makes new objects of the
+	// same copies, which must not drop the review
+	const fromName = $derived(label(cur)), copyName = $derived(sel.name), planName = $derived(plan), systemName = $derived(system);
 	let timer, seq = 0;
 	$effect(() => {
-		const q = { dataset: label(cur), copy: sel.name, as: `${pool}/${name.trim()}`, ...(plan ? { plan } : { system }) };
+		const q = { dataset: fromName, copy: copyName, as: `${pool}/${name.trim()}`, ...(planName ? { plan: planName } : { system: systemName }) };
 		clearTimeout(timer);
 		const n = ++seq;
 		pv = null; planned = null; err = ''; planning = false;
