@@ -30,8 +30,8 @@ type snapAt struct {
 }
 
 func (z *zfsModel) side(cmd []string) (map[string][]snapAt, []string) {
-	if cmd[0] == "ssh" {
-		return z.there, cmd[13:] // after ssh's options, user@host and zfs
+	if cmd[0] == "ssh" { // after ssh's options, user@host and zfs
+		return z.there, cmd[slices.Index(cmd, "zfs")+1:]
 	}
 	if cmd[0] == "zfs" {
 		return z.here, cmd[1:]
@@ -168,7 +168,7 @@ func TestRunFullThenIncremental(t *testing.T) {
 			day := time.Date(2026, 12, 5, 2, 0, 0, 0, time.Local)
 			for d := 0; d < 4; d++ {
 				z.clock = day.AddDate(0, 0, d)
-				if err := Run(context.Background(), z, st, "offsite", rev, z.clock, out); err != nil {
+				if err := Run(context.Background(), z, st, nil, "offsite", rev, z.clock, out); err != nil {
 					t.Fatalf("run %d: %v\n%s", d, err, strings.Join(log, "\n"))
 				}
 			}
@@ -207,7 +207,7 @@ func TestRunRefusesAndFails(t *testing.T) {
 	st := storeWith(t, p)
 	z := &zfsModel{here: map[string][]snapAt{"tank/photos": nil, "backup/vault01": nil, "backup/vault01/photos": {{"mine", time.Now()}}}}
 	z.there, z.clock = z.here, time.Now()
-	err := Run(context.Background(), z, st, "offsite", revision(p), z.clock, func(string) {})
+	err := Run(context.Background(), z, st, nil, "offsite", revision(p), z.clock, func(string) {})
 	if err == nil || !strings.Contains(err.Error(), "isn't this plan's copy") {
 		t.Errorf("existing target: %v", err)
 	}
@@ -216,11 +216,11 @@ func TestRunRefusesAndFails(t *testing.T) {
 	}
 	delete(z.here, "backup/vault01/photos")
 	z.failRecv = true
-	if err := Run(context.Background(), z, st, "offsite", revision(p), z.clock, func(string) {}); err == nil || !strings.Contains(err.Error(), "out of space") {
+	if err := Run(context.Background(), z, st, nil, "offsite", revision(p), z.clock, func(string) {}); err == nil || !strings.Contains(err.Error(), "out of space") {
 		t.Errorf("failed receive: %v", err)
 	}
 	// edited since queued
-	if err := Run(context.Background(), z, st, "offsite", "0000000000000000", z.clock, func(string) {}); err != ErrPlanChanged {
+	if err := Run(context.Background(), z, st, nil, "offsite", "0000000000000000", z.clock, func(string) {}); err != ErrPlanChanged {
 		t.Errorf("changed plan: %v", err)
 	}
 }
@@ -231,7 +231,7 @@ func TestRunResumes(t *testing.T) {
 	st := storeWith(t, p)
 	z := &zfsModel{here: map[string][]snapAt{"tank/photos": nil, "backup/vault01": nil, "backup/vault01/photos": nil}, token: "1-e604ea4bf-e0-789c63a2"}
 	z.there, z.clock = z.here, time.Now()
-	_ = Run(context.Background(), z, st, "offsite", revision(p), z.clock, func(string) {})
+	_ = Run(context.Background(), z, st, nil, "offsite", revision(p), z.clock, func(string) {})
 	if !z.resumed || !strings.Contains(z.calls[2], "zfs send -P -v -t 1-e604ea4bf-e0-789c63a2 | zfs receive -s") {
 		t.Errorf("calls = %v", z.calls)
 	}

@@ -530,7 +530,7 @@ func (m *Manager) inIt(ctx context.Context) SettingsInIt {
 	if err != nil {
 		in.Unread = append(in.Unread, "dataset keys: "+err.Error())
 	}
-	in.DatasetKeys = len(keys)
+	in.DatasetKeys = len(slices.DeleteFunc(keys, sys.IsCopiesKey))
 	users, _, err := m.smbUsers(ctx)
 	if err != nil {
 		in.Unread = append(in.Unread, "Samba's users: "+err.Error())

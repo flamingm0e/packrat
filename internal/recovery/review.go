@@ -731,12 +731,16 @@ func (v *reviewer) jobs() error {
 			}
 		}
 	}
+	linkedTo := map[string]string{} // replication plans to a linked system
 	add := func(kind, name string, on, here bool, places ...string) {
 		it := Item{Kind: kind, Name: name, State: Restored, Why: "paused"}
 		if !on {
 			it.Why = "it was off, and stays off"
 		} else if kind == "replication" || kind == "bisync" {
 			it.Why = "turned off: it must not run on two systems"
+		}
+		if sy := linkedTo[name]; sy != "" && kind == "replication" {
+			it.Why += ", and " + sy + " has to be linked again first"
 		}
 		if here {
 			it.State, it.Why = Same, "this NAS has one called that: it stays as it is"
@@ -765,6 +769,9 @@ func (v *reviewer) jobs() error {
 		places := slices.Clone(p.Datasets)
 		if p.Target.Kind == "local" {
 			places = append(places, p.Target.Dataset)
+		}
+		if p.Target.Kind == "linked" {
+			linkedTo[p.Name] = p.Target.System
 		}
 		add("replication", p.Name, p.Enabled, slices.ContainsFunc(now.Replication, func(x config.ReplicationPlan) bool { return x.Name == p.Name }), places...)
 	}
@@ -881,6 +888,9 @@ func (v *reviewer) notify() error {
 	g.Items = append(g.Items, look)
 	if v.b.has("systems.toml") {
 		g.Items = append(g.Items, Item{Kind: "systems", Name: "Linked systems", State: Cannot, Why: "link them again: they know this NAS by its old certificate"})
+	}
+	if v.b.has("copies.toml") {
+		g.Items = append(g.Items, Item{Kind: "copies", Name: "Copies from other systems", State: Cannot, Why: "allow each system again in System › Systems once it's linked: the copies on the pool are still there"})
 	}
 	if v.b.has("beszel.toml") {
 		g.Items = append(g.Items, Item{Kind: "beszel", Name: "Beszel agent", State: Cannot, Why: "connect it again under System › Beszel agent, with its token from Beszel"})

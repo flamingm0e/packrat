@@ -35,6 +35,9 @@ func AllowedWrite(name string, args []string) error {
 	if replWrite(name, args) {
 		return nil // ZFS replication: see replication.go
 	}
+	if copiesWrite(name, args) {
+		return nil // copies between linked systems: see copies.go
+	}
 	// rclone mounts (#115): start/stop Packrat's mount unit, remove it
 	if name == "systemctl" && len(args) == 3 && (args[0] == "enable" || args[0] == "disable") && args[1] == "--now" && rcloneUnit(args[2]) && !strings.Contains(args[2], "/") {
 		return nil
@@ -776,6 +779,9 @@ func AllowedFile(p string) error {
 	if netBirdFile(p) { // NetBird's package repository
 		return nil
 	}
+	if copiesFile(p) { // copies between linked systems: sshd's rules and keys, host keys
+		return nil
+	}
 	if beszelFile(p) { // the Beszel agent's checksum, service and fingerprint
 		return nil
 	}
@@ -984,6 +990,9 @@ func Allowed(name string, args []string) error {
 	}
 	if replRead(name, args) {
 		return nil // a replication target on another host: see replication.go
+	}
+	if copiesRead(name, args) {
+		return nil // copies on a linked system: see copies.go
 	}
 	if name == "ufw" && len(args) == 1 && args[0] == "status" {
 		return nil // is ufw active, and its rules

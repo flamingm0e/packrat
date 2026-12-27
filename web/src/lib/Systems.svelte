@@ -4,13 +4,19 @@
 	// can open it, a link code for another system, and linking one.
 	import { api, linked } from './api.js';
 	import Modal from './Modal.svelte';
+	import CopiesAllow from './CopiesAllow.svelte';
 
 	// onchange: told the list (the System page's line); startLink: open the
 	// Link dialog at once (the desktop's Link another system…)
 	let { onchange = () => {}, startLink = false } = $props();
 	let v = $state(null), err = $state(''), note = $state(''), busy = $state('');
+	// what linked systems store here (Phase 20)
+	let cps = $state(null), mode = $state('read-only');
 	async function load() {
 		try { v = await api.systems(); err = ''; onchange(v); } catch (e) { err = e.message; }
+		if (linked) return;
+		api.copies().then((x) => (cps = x), () => {});
+		api.authState().then((x) => (mode = x.mode), () => {});
 	}
 	$effect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); });
 
@@ -122,9 +128,10 @@
 								</td>
 								<td><span class="pill {st[1]}" title={l.error ?? ''}>{st[0]}</span><div class="small muted" style="margin-top: 4px">{ago(l.last_contact)}</div></td>
 								<td class="acts">
-									<button class="btn sm danger" onblur={() => (ask = '')} disabled={busy === `r:${l.name}`} onclick={() => twice(`r:${l.name}`, () => api.removeSystem(l.name), (r) => `Removed the link to ${l.name}.${r.warning ? ' ' + r.warning : ''}`)}>{ask === `r:${l.name}` ? 'Click again to remove' : 'Remove link…'}</button>
+									<button class="btn sm danger" onblur={() => (ask = '')} disabled={busy === `r:${l.name}`} onclick={() => twice(`r:${l.name}`, () => api.removeSystem(l.name), (r) => `Removed the link to ${l.name}.${r.warning ? ' ' + r.warning : ''}${r.plans_off?.length ? ` Turned off, because they send copies there: ${r.plans_off.join(', ')}.` : ''}`)}>{ask === `r:${l.name}` ? 'Click again to remove' : 'Remove link…'}</button>
 								</td>
 							</tr>
+							{#if ask === `r:${l.name}` && l.copy_plans?.length}<tr class="why"><td colspan="5" class="small">Removing it turns off the replication {l.copy_plans.length > 1 ? 'plans' : 'plan'} {l.copy_plans.join(', ')}. The copies on {l.name} stay.</td></tr>{/if}
 							{#if l.state !== 'ok' && l.state !== 'unknown' && l.error}<tr class="why"><td colspan="5" class="small">{l.error}</td></tr>{/if}
 						{/each}
 					</tbody>
@@ -149,9 +156,10 @@
 					<button class="btn sm" disabled={busy === `p:${p.name}`} onclick={() => run(`p:${p.name}`, () => api.allowSystem(p.name, 'watch'), `${p.name} can only watch this NAS now.`)}>{p.access === 'watch' ? 'Hold it to watch only' : 'Make it watch only'}</button>
 				{/if}
 				<button class="btn sm danger" onblur={() => (ask = '')} disabled={busy === `v:${p.name}`} onclick={() => twice(`v:${p.name}`, () => api.revokeSystem(p.name), `Revoked ${p.name}'s link: it can no longer open this NAS.`)}>{ask === `v:${p.name}` ? 'Click again to revoke' : 'Revoke…'}</button>
+				<CopiesAllow name={p.name} view={cps} readOnly={mode !== 'managing'} ondone={(m) => { note = m; load(); }} />
 			</div>
 		{/each}
-		{#if v?.peers.length}<p class="small muted">What a linked system does here shows in Jobs and the log as <span class="mono">admin on {v.peers[0].name}</span>. Revoking ends its token at once.</p>{/if}
+		{#if v?.peers.length}<p class="small muted">What a linked system does here shows in Jobs and the log as <span class="mono">admin on {v.peers[0].name}</span>. Revoking the link ends both at once: opening this NAS, and storing copies. Copies already here stay until you remove them.</p>{/if}
 	</section>
 
 	<section aria-labelledby="sc-h" class="card stack">

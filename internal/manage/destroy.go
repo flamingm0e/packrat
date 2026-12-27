@@ -1043,6 +1043,29 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 			}})
 	}
 
+	// Copies this pool holds for linked systems (Phase 20): they go with it
+	if c, err := m.Store.Copies(); err != nil {
+		pl.Warnings = append(pl.Warnings, "cannot read copies.toml: "+err.Error())
+	} else {
+		var diff []string
+		for _, s := range c.Senders {
+			if zfsDS(s.Dataset) {
+				pl.Uses = append(pl.Uses, Use{Kind: "backup", Name: s.Name, Detail: "Copies the linked system " + s.Name + " stores here (" + s.Dataset + ")", Action: "Destroyed with the pool; " + s.Name + " may no longer store copies here"})
+				diff = append(diff, "- copies from "+s.Name)
+			}
+		}
+		if len(diff) > 0 {
+			pl.Warnings = append(pl.Warnings, "This pool holds another system's copies. If that system has lost its data, they may be the only ones left.")
+			pl.Ops = append(pl.Ops, Op{Kind: "settings", Path: m.Store.Dir + "/copies.toml", Why: "Forget the linked systems' copies on the pool", Diff: diff,
+				apply: func() error {
+					return m.Store.UpdateCopies(func(c *config.Copies) error {
+						c.Senders = slices.DeleteFunc(c.Senders, func(s config.CopySender) bool { return zfsDS(s.Dataset) })
+						return nil
+					})
+				}})
+		}
+	}
+
 	// Sync jobs
 	// pruneSyncs takes the pool's jobs out: at review, and again on the
 	// jobs as they are when syncs.toml is written (#169)
@@ -1478,6 +1501,9 @@ func (m *Manager) destroyFailed(ctx context.Context, pl *Plan, did []done, res *
 func replTarget(t config.ReplTarget) string {
 	if t.Kind == "ssh" {
 		return t.User + "@" + t.Host + ":" + t.Dataset
+	}
+	if t.Kind == "linked" {
+		return t.System
 	}
 	return t.Dataset
 }

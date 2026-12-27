@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"os/user"
 	"packrat/internal/appdata"
+	"packrat/internal/copies"
 	"packrat/internal/coverage"
 	"packrat/internal/files"
 	"packrat/internal/remotes"
@@ -92,8 +93,13 @@ func main() {
 	restoreFrom := flag.String("from", "", "with -restore-network: the old setup, ifupdown or netplan")
 	restorePorts := flag.String("ports", "", "with -restore-network: the moved ports, comma-separated")
 	replicate := flag.String("replicate", "", "run a replication plan once (its job's unit runs this)")
+	receive := flag.Bool("receive-copies", false, "store a linked system's copy: what sshd runs for its account")
 	replRev := flag.String("rev", "", "with -replicate: the plan's revision the run was queued with")
 	flag.Parse()
+	if *receive {
+		// Run by sshd as the sender's account, not root (Phase 20)
+		os.Exit(copies.Serve(os.Stdin, os.Stdout, os.Stderr))
+	}
 	if *replicate != "" {
 		// Run by a replication job's unit, as root, through the allowlist.
 		// SIGINT (Cancel) stops zfs send and receive; receive -s keeps
@@ -101,7 +107,8 @@ func main() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		h := sys.Host{ReadOnly: func() bool { return false }, Timeout: 10 * time.Minute}
-		err := replication.Run(ctx, h, &config.Store{Dir: *configDir}, *replicate, *replRev, tz.Now(), func(l string) { fmt.Println(l) })
+		st := &config.Store{Dir: *configDir}
+		err := replication.Run(ctx, h, st, &systems.Manager{Store: st}, *replicate, *replRev, tz.Now(), func(l string) { fmt.Println(l) })
 		if err != nil {
 			fmt.Println("replication failed: " + err.Error())
 			os.Exit(1)
@@ -353,6 +360,9 @@ func main() {
 			return strings.SplitN(h, ".", 2)[0]
 		},
 		About: func() string { return strings.TrimSpace(plat.PrettyName + " · Packrat " + version.Version) }, URL: url}
+	replMgr.Linked = sysMgr
+	copiesMgr := &copies.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 10 * time.Minute}, Store: store, Platform: plat, KV: jobStore,
+		Managing: func() bool { return !readOnlyNow() }, Self: sysMgr.Name}
 	bzMgr := &beszel.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: time.Minute}, Store: store, Jobs: runner, Inventory: invSvc.Get,
 		Managing: func() bool { return !readOnlyNow() }, Arch: runtime.GOARCH}
 	pgMgr := &pangolin.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: time.Minute}, Store: store, Jobs: runner,
@@ -392,6 +402,9 @@ func main() {
 		}
 		for _, v := range sysMgr.Conditions() {
 			c[v.Key] = notify.Condition{Event: "system_unreachable", Title: v.Title, Detail: v.Detail, Link: "/system?show=systems"}
+		}
+		for _, v := range copiesMgr.Conditions(ctx) {
+			c[v.Key] = notify.Condition{Event: "copies_overdue", Title: v.Title, Detail: v.Detail, Link: v.Link}
 		}
 		if p := runner.ScheduleProblem(); p != "" {
 			if c == nil {
@@ -667,6 +680,7 @@ func main() {
 		Docker:      dockerMgr,
 		Apps:        appsMgr,
 		Systems:     sysMgr,
+		Copies:      copiesMgr,
 		// the desktop's pictures (its settings are in /etc/packrat/desktops)
 		WallpaperDir: filepath.Join(*stateDir, "wallpapers"),
 		// Installing Samba or NFS can take a while.
@@ -736,6 +750,8 @@ func main() {
 		}
 	}()
 	go sysMgr.Run(ctx)
+	go replMgr.RunLinked(ctx)
+	go copiesMgr.Run(ctx)
 	go notifier.Run(ctx)
 
 	errc := make(chan error, 3)

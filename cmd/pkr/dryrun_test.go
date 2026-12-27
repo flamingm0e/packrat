@@ -34,13 +34,14 @@ func TestNoDryRun(t *testing.T) {
 		{[]string{"systems", "remove", "nas2"}, false, "systems remove"},
 		{[]string{"systems", "allow", "nas2", "watch"}, false, "systems allow"},
 		{[]string{"systems", "revoke", "nas2"}, false, "systems revoke"},
-		{[]string{"systems"}, false, ""},                       // reads
-		{[]string{"desktop", "reset", "robin"}, false, ""},     // honors --dry-run
-		{[]string{"enclosure", "set", "bays.toml"}, false, ""}, // honors --dry-run
-		{[]string{"enclosure", "clear"}, false, ""},            // honors --dry-run
-		{[]string{"enclosure", "models"}, false, ""},           // reads
-		{[]string{"enclosure", "rack", "ssd4"}, false, ""},     // honors --dry-run
-		{[]string{"enclosure", "rack", "modules"}, false, ""},  // reads
+		{[]string{"systems", "allow-copies", "nas2"}, false, ""}, // plans first
+		{[]string{"systems"}, false, ""},                         // reads
+		{[]string{"desktop", "reset", "robin"}, false, ""},       // honors --dry-run
+		{[]string{"enclosure", "set", "bays.toml"}, false, ""},   // honors --dry-run
+		{[]string{"enclosure", "clear"}, false, ""},              // honors --dry-run
+		{[]string{"enclosure", "models"}, false, ""},             // reads
+		{[]string{"enclosure", "rack", "ssd4"}, false, ""},       // honors --dry-run
+		{[]string{"enclosure", "rack", "modules"}, false, ""},    // reads
 	} {
 		if got := noDryRun(c.args, c.probe); got != c.want {
 			t.Errorf("noDryRun(%q, %v) = %q, want %q", c.args, c.probe, got, c.want)

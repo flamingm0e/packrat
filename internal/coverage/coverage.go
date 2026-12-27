@@ -197,7 +197,7 @@ func repoDest(r config.Repo) string {
 	return strings.Join([]string{r.Kind, r.Path, r.Remote, r.Endpoint, r.Bucket, r.Prefix, r.URL}, "|")
 }
 
-func replDest(t config.ReplTarget) string { return t.Kind + "|" + t.Host + "|" + t.Dataset }
+func replDest(t config.ReplTarget) string { return t.Kind + "|" + t.Host + t.System + "|" + t.Dataset }
 
 func rsyncDest(r config.Remote) string {
 	return r.Host + "|" + r.Module + "|" + r.Path + "|" + strings.Join(r.Paths, "|")
@@ -285,6 +285,8 @@ func (m *Manager) sources(ps places, b config.Backups, s config.Syncs, rs []remo
 		if p.Target.Kind == "ssh" {
 			x.dest = Dest{ID: "host:" + p.Target.Host, Name: p.Target.Host}
 			server(&x.dest, "ZFS replication over SSH", p.Target.Host)
+		} else if p.Target.Kind == "linked" {
+			x.dest = Dest{ID: "system:" + p.Target.System, Name: p.Target.System, What: "Linked system, ZFS replication"}
 		} else {
 			x.dest = ps.pool(p.Target.Dataset)
 		}
@@ -442,7 +444,7 @@ func (m *Manager) items(ctx context.Context, ps places, b config.Backups, s conf
 			}
 			// what replication brings here is a copy already
 			if slices.ContainsFunc(b.Replication, func(r config.ReplicationPlan) bool {
-				return r.Target.Kind != "ssh" && under(d.Name, r.Target.Dataset)
+				return r.Target.Kind == "local" && under(d.Name, r.Target.Dataset)
 			}) {
 				continue
 			}

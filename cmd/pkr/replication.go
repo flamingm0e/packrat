@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"packrat/internal/config"
 	"packrat/internal/replication"
 )
 
@@ -25,7 +26,7 @@ func cmdReplList(c *client, out *printer) error {
 		return err
 	}
 	if len(ov.Plans) == 0 {
-		fmt.Println("No replication plans yet. Create one with: pkr replication create <name> --datasets tank/photos --to backup/vault01 --keep daily=30,monthly=12")
+		fmt.Println("No replication plans yet. Create one with: pkr replication create <name> --datasets tank/photos --to backup/vault01 --keep daily=30,monthly=12 (or --to-system NAME for a linked system)")
 		return nil
 	}
 	rows := [][]string{{"PLAN", "DATASETS", "TARGET", "SCHEDULE", "COPIES THERE", "LAST RUN"}}
@@ -96,7 +97,7 @@ func cmdReplShow(c *client, out *printer, name string) error {
 	return fmt.Errorf("no replication plan %s (pkr replication list shows them)", name)
 }
 
-func cmdReplChange(c *client, out *printer, action, name string, f poolFlags, uf userFlags, mf maintFlags, snf snapFlags, yf syncFlags, df dsFlags, to *string) error {
+func cmdReplChange(c *client, out *printer, action, name string, f poolFlags, uf userFlags, mf maintFlags, snf snapFlags, yf syncFlags, df dsFlags, to *string, toSystem string) error {
 	if name == "" {
 		return fmt.Errorf("usage: pkr replication %s <name> …", action)
 	}
@@ -126,6 +127,12 @@ func cmdReplChange(c *client, out *printer, action, name string, f poolFlags, uf
 		}
 		if uf.set["recursive"] {
 			q.Recursive = *df.recursive
+		}
+		if uf.set["to"] && uf.set["to-system"] {
+			return fmt.Errorf("give --to or --to-system, not both")
+		}
+		if uf.set["to-system"] {
+			q.Target = config.ReplTarget{Kind: "linked", System: toSystem}
 		}
 		if uf.set["to"] {
 			t, err := replication.ParseTarget(*to, *yf.port)

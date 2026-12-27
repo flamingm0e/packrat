@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"packrat/internal/copies"
 	"packrat/internal/coverage"
 	"packrat/internal/files"
 	"packrat/internal/remotes"
@@ -84,6 +85,9 @@ type Server struct {
 	Apps *apps.Manager
 	// Systems links other Packrat systems (nil: not offered).
 	Systems *systems.Manager
+	// Copies stores linked systems' ZFS copies (nil: not offered; needs
+	// Systems).
+	Copies *copies.Manager
 	// WallpaperDir keeps the desktop's pictures (default
 	// /var/lib/packrat/wallpapers).
 	WallpaperDir string
@@ -316,6 +320,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.Replication != nil {
 		mux.HandleFunc("GET /api/v1/replication", s.replicationOverview)
+		mux.HandleFunc("GET /api/v1/replication/systems", s.replicationSystems)
 		mux.HandleFunc("POST /api/v1/replication/plan", s.planReplication)
 		mux.HandleFunc("POST /api/v1/replication/apply", s.changes(s.applyReplication))
 	}
@@ -514,6 +519,16 @@ func (s *Server) Handler() http.Handler {
 	if s.Systems != nil {
 		// linked systems (owner, 2026-12-14)
 		mux.HandleFunc("GET /api/v1/systems", s.listSystems)
+		if s.Copies != nil {
+			mux.HandleFunc("GET /api/v1/copies", s.listCopies)
+			mux.HandleFunc("POST /api/v1/copies/plan", s.planCopies)
+			mux.HandleFunc("POST /api/v1/copies/apply", s.changes(s.applyCopies))
+			mux.HandleFunc("GET /api/v1/systems/peer/copies", s.peerCopies)
+			mux.HandleFunc("POST /api/v1/systems/peer/copies/key", s.changes(s.peerCopiesCall(s.peerCopiesKey)))
+			mux.HandleFunc("POST /api/v1/systems/peer/copies/plans", s.peerCopiesCall(s.peerCopiesPlans))
+			mux.HandleFunc("POST /api/v1/systems/peer/copies/ran", s.changes(s.peerCopiesCall(s.peerCopiesRan)))
+			mux.HandleFunc("POST /api/v1/systems/peer/copies/drop", s.changes(s.peerCopiesCall(s.peerCopiesDrop)))
+		}
 		mux.HandleFunc("POST /api/v1/systems/code", s.makeSystemCode)
 		mux.HandleFunc("POST /api/v1/systems/code/cancel", s.cancelSystemCode)
 		mux.HandleFunc("POST /api/v1/systems/check", s.checkSystem)

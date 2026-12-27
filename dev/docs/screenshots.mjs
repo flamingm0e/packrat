@@ -426,6 +426,17 @@ const SHOTS = [
 			`[...document.querySelectorAll('.dslist label')].find((l) => l.textContent.trim() === 'NASPool/photos').querySelector('input').click()`,
 			click('Another host (SSH)'), 'new Promise((r) => setTimeout(r, 200))', type('input[placeholder="backup-02.lan"]', '127.0.0.1'),
 			type('input[placeholder="rpool/vault01"]', 'NASPool/sshcopies'), 'new Promise((r) => setTimeout(r, 4000))'] },
+	// Copies on a linked system (Phase 20; docs/backups.md, Screenshots): the
+	// photos-backup plan on the dev VM to vault-deb, which allows it; the
+	// -copies ones are taken on vault-deb (PACKRAT_URL)
+	{ name: 'backups-linked-new', extra: true, path: '/backups', size: desk, theme: 'aurora', full: true,
+		steps: [...newPlan(2), type('input[placeholder="e.g. backup-02"]', 'family-backup'),
+			`[...document.querySelectorAll('.dslist label')].find((l) => l.textContent.trim() === 'NASPool/family').querySelector('input').click()`,
+			clickExact('A linked system'), 'new Promise((r) => setTimeout(r, 6000))'] },
+	{ name: 'backups-linked', extra: true, path: '/backups?plan=photos-backup', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 3000))'] },
+	{ name: 'backups-copies', extra: true, path: '/backups?copies=vault-dev', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 1500))'] },
+	{ name: 'systems-copies', extra: true, path: '/system?show=systems', size: desk, theme: 'aurora', full: true,
+		steps: ['new Promise((r) => setTimeout(r, 2500))', clickExact('Change…'), 'new Promise((r) => setTimeout(r, 2500))'] },
 	{ name: 'backups-phone', extra: true, path: '/backups?plan=hourly', size: phone, theme: 'aurora', full: true },
 	// docker*: managing mode, whoami and dozzle adopted, media stopped (docs/docker.md, "Screenshots")
 	// editing whoami's compose file (docs/docker.md, Screenshots): whoami adopted, on port 8090

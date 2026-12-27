@@ -220,6 +220,11 @@ export const api = {
 	replication: (fresh) => get('/api/v1/replication' + (fresh ? '?fresh=1' : '')),
 	planReplication: (q) => post('/api/v1/replication/plan', q),
 	applyReplication: (q) => post('/api/v1/replication/apply', q),
+	// linked systems as targets, and the copies they store here (Phase 20)
+	replicationSystems: () => get('/api/v1/replication/systems'),
+	copies: () => get('/api/v1/copies'),
+	planCopies: (q) => post('/api/v1/copies/plan', q),
+	applyCopies: (q) => post('/api/v1/copies/apply', q),
 	syncs: () => get('/api/v1/syncs'),
 	planSync: (q) => post('/api/v1/syncs/plan', q),
 	applySync: (q) => post('/api/v1/syncs/apply', q),

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -30,6 +31,7 @@ import (
 	"packrat/internal/stale"
 	"packrat/internal/syncs"
 	"packrat/internal/sys"
+	"packrat/internal/systems"
 	"packrat/internal/tz"
 )
 
@@ -50,13 +52,16 @@ type Manager struct {
 	Host  Host
 	Store *config.Store
 	SSH   SSH
-	Now   func() time.Time
+	// Linked reaches the linked systems (nil: none).
+	Linked Linked
+	Now    func() time.Time
 	// LastRun returns a plan's last finished run (from the job history).
 	LastRun func(name string) *snapshots.Run
 	mu      sync.Mutex
 
 	// cache: each plan's restore points, by plan name
 	cache stale.Cache[cached]
+	infos stale.Cache[linkedInfo] // by linked system
 }
 
 type cached struct {
@@ -92,6 +97,12 @@ func Zfs(t config.ReplTarget, args ...string) []string {
 	if t.Kind == "ssh" {
 		return sys.ReplSSH(t.User, t.Host, Port(t), args...)
 	}
+	if t.Kind == "linked" {
+		if t.User == "" { // not asked how to reach it: to show, not to run
+			return append([]string{"ssh", t.System, "zfs"}, args...)
+		}
+		return sys.CopiesSSH(t.System, t.User, t.Host, Port(t), args...)
+	}
 	return append([]string{"zfs"}, args...)
 }
 
@@ -103,6 +114,9 @@ func Where(t config.ReplTarget) string {
 			h += ":" + strconv.Itoa(Port(t))
 		}
 		return t.User + "@" + h + ":" + t.Dataset
+	}
+	if t.Kind == "linked" {
+		return t.System + " (linked) · " + t.Dataset
 	}
 	return t.Dataset + " (this NAS)"
 }
@@ -174,6 +188,9 @@ func runCommands(p config.ReplicationPlan) []string {
 	}
 	for _, d := range p.Datasets {
 		cmds = append(cmds, "zfs destroy"+r+" "+d+"@packrat-repl-"+p.Name+"-…   (the older ones: the newest stays, the next run starts from it)")
+	}
+	if p.Target.Kind == "linked" {
+		return append(cmds, "("+p.Target.System+" removes the copies the plan no longer keeps: "+snapshots.KeepText(p.Keep)+")")
 	}
 	for _, d := range p.Datasets {
 		cmds = append(cmds, strings.Join(Zfs(p.Target, "destroy"+r, TargetOf(p, d)+"@packrat-repl-"+p.Name+"-…"), " ")+"   (the ones the plan no longer keeps: "+snapshots.KeepText(p.Keep)+")")
@@ -316,6 +333,17 @@ var (
 func (m *Manager) readPoints(ctx context.Context, p config.ReplicationPlan) cached {
 	c := cached{points: []Point{}}
 	if len(p.Datasets) > 0 {
+		if p.Target.Kind == "linked" {
+			i := m.info(ctx, p.Target.System, false)
+			if i.err == nil && !i.in.Allowed {
+				i.err = notStored(p.Target.System, i.in)
+			}
+			if i.err != nil {
+				c.err = message(i.err)
+				return c
+			}
+			p.Target = reach(p.Target, i)
+		}
 		snaps, exists, err := listSnaps(ctx, m.Host, p, TargetOf(p, p.Datasets[0]), true)
 		switch {
 		case err != nil:
@@ -344,7 +372,7 @@ type snap struct {
 // remote is set, else here), oldest first; exists is false when ds isn't
 // there.
 func listSnaps(ctx context.Context, h sys.Runner, p config.ReplicationPlan, ds string, remote bool) ([]snap, bool, error) {
-	cmd := []string{"zfs", "list", "-Hp", "-t", "snapshot", "-o", "name,creation,used", "-s", "createtxg", "-d", "1", ds}
+	cmd := append([]string{"zfs"}, sys.ReplListArgs(ds)...)
 	if remote {
 		cmd = Zfs(p.Target, cmd[1:]...)
 	}
@@ -354,7 +382,10 @@ func listSnaps(ctx context.Context, h sys.Runner, p config.ReplicationPlan, ds s
 		if errors.As(err, &ee) && strings.Contains(ee.Stderr, "does not exist") {
 			return nil, false, nil
 		}
-		return nil, false, explain(err)
+		if !remote {
+			return nil, false, explain(config.ReplTarget{}, err)
+		}
+		return nil, false, explain(p.Target, err)
 	}
 	var out2 []snap
 	for _, l := range strings.Split(string(out), "\n") {
@@ -373,17 +404,42 @@ func listSnaps(ctx context.Context, h sys.Runner, p config.ReplicationPlan, ds s
 	return out2, true, nil
 }
 
-// explain turns an ssh or zfs failure into words.
-func explain(err error) error {
+// lostRE: what ssh says when a connection it had ends (or nothing; when it
+// can't connect it always says why).
+var lostRE = regexp.MustCompile(`(?i)broken pipe|closed by|connection reset|not responding`)
+
+// explain turns an ssh or zfs failure into words; t is the target it was on.
+func explain(t config.ReplTarget, err error) error {
 	var ee *sys.ExitError
 	if errors.As(err, &ee) {
 		msg := strings.TrimSpace(ee.Stderr)
+		remote := ee.Cmd == "ssh" || strings.HasPrefix(ee.Cmd, "zfs receive on ")
+		linked, there := remote && t.Kind == "linked", "the target"
+		if linked {
+			there = t.System
+			msg = strings.TrimPrefix(msg, "packrat: ")
+		}
+		ssh := remote && ee.Code == 255
+		lost := strings.HasPrefix(ee.Cmd, "zfs receive on ") && (ee.Code == -1 || ssh && (msg == "" || lostRE.MatchString(msg)))
 		switch {
-		case (ee.Cmd == "ssh" || strings.HasPrefix(ee.Cmd, "zfs receive on ")) && ee.Code == 255:
-			if msg == "" {
-				msg = "ssh couldn't connect"
-			}
-			return fmt.Errorf("can't reach the target over SSH: %s (is Packrat's key in the user's authorized_keys?)", msg)
+		case lost && msg != "":
+			return fmt.Errorf("the connection to %s was lost (%s): what arrived is kept, and the next run resumes from there", there, msg)
+		case lost:
+			return fmt.Errorf("the connection to %s was lost: what arrived is kept, and the next run resumes from there", there)
+		case ssh && linked && strings.Contains(msg, "Permission denied"):
+			return fmt.Errorf("%s refused this NAS's SSH key: check on %s that it still stores copies for this NAS (System › Systems)", there, there)
+		case ssh && linked && strings.Contains(msg, "Host key verification failed"):
+			return fmt.Errorf("the machine that answers SSH for %s doesn't have the host key %s gave over the link: nothing was sent", there, there)
+		case ssh && linked:
+			return fmt.Errorf("can't reach %s over SSH (%s): on %s, SSH has to be on (System › Services) and open to this NAS (Network › Firewall)", there, orWhat(msg), there)
+		case ssh:
+			return fmt.Errorf("can't reach the target over SSH: %s (is Packrat's key in the user's authorized_keys?)", orWhat(msg))
+		case strings.Contains(msg, "unsupported feature"):
+			return fmt.Errorf("the ZFS on %s is older and can't take this copy: a dataset here uses a feature it doesn't know. Update ZFS there (%s)", there, msg)
+		case linked && strings.Contains(msg, "quota exceeded"):
+			return fmt.Errorf("this NAS's copies reached the limit %s set for them: raise it on %s (System › Systems), or keep fewer copies (%s)", there, there, msg)
+		case linked && msg != "":
+			return fmt.Errorf("%s: %s", there, msg)
 		case strings.Contains(msg, "permission denied") || strings.Contains(msg, "Permission denied"):
 			return fmt.Errorf("%s (the user on the target needs zfs rights there: root, or zfs allow)", msg)
 		case msg != "":
@@ -391,6 +447,13 @@ func explain(err error) error {
 		}
 	}
 	return err
+}
+
+func orWhat(msg string) string {
+	if msg == "" {
+		return "ssh couldn't connect"
+	}
+	return msg
 }
 
 // ---- Plan and apply ---------------------------------------------------------
@@ -419,6 +482,9 @@ type Plan struct {
 	cfg      config.Backups
 	read     []config.ReplicationPlan // the replication plans as reviewed: saved only over these (#169)
 	access   *syncs.Access
+	// linked: a linked target's answer, and target how to reach it
+	linked *linkedInfo
+	target config.ReplTarget
 }
 
 // Result is what Apply did.
@@ -471,7 +537,21 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		if err := m.valid(ctx, &p, cfg.Replication, i); err != nil {
 			return nil, err
 		}
-		if p.Target.Kind == "ssh" {
+		switch p.Target.Kind {
+		case "linked":
+			var old *config.ReplicationPlan
+			if i >= 0 {
+				old = &cfg.Replication[i]
+			}
+			if err := m.planLinked(ctx, &p, old, pl); err != nil {
+				return nil, err
+			}
+			if pl.linked != nil && pl.linked.in.Key != "" && pl.linked.in.Key == publicKey(m.Host, p.Target.System) {
+				at := p
+				at.Target = pl.target
+				checks = m.checkTargets(ctx, at)
+			}
+		case "ssh":
 			if m.SSH == nil {
 				return nil, inputErr("replicating to another host isn't available")
 			}
@@ -495,7 +575,7 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 			if a.Trusted && len(a.Cmds) == 0 {
 				checks = m.checkTargets(ctx, p)
 			}
-		} else {
+		default:
 			checks = m.checkTargets(ctx, p)
 		}
 		if i >= 0 {
@@ -503,7 +583,11 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		} else {
 			cfg.Replication = append(cfg.Replication, p)
 		}
-		pl.Commands = append(pl.Commands, runCommands(p)...)
+		shown := p
+		if pl.linked != nil {
+			shown.Target = pl.target
+		}
+		pl.Commands = append(pl.Commands, runCommands(shown)...)
 		pl.Pkr = pkr(q.Action, p)
 		var arrive []string
 		for _, d := range p.Datasets {
@@ -516,6 +600,9 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		host := "this NAS"
 		if p.Target.Kind == "ssh" {
 			host = p.Target.Host
+		}
+		if p.Target.Kind == "linked" {
+			host = p.Target.System
 		}
 		pl.Notes = append(pl.Notes,
 			fmt.Sprintf("%s: sends %s%s to %s, as %s. The first run sends everything; each later run only what changed since the previous one. The target keeps %s of this plan's snapshots; here only the newest stays, for the next run to start from.",
@@ -565,7 +652,7 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 func (m *Manager) checkTargets(ctx context.Context, p config.ReplicationPlan) []string {
 	c := Zfs(p.Target, "list", "-H", "-o", "name", p.Target.Dataset)
 	if _, err := m.Host.Run(ctx, c[0], c[1:]...); err != nil {
-		err = explain(err)
+		err = explain(p.Target, err)
 		if strings.Contains(err.Error(), "does not exist") {
 			return []string{p.Target.Dataset + " doesn't exist on the target yet: make it there first (zfs create " + p.Target.Dataset + "), or runs fail."}
 		}
@@ -612,6 +699,15 @@ func (m *Manager) valid(ctx context.Context, p *config.ReplicationPlan, all []co
 		}
 	}
 	t := &p.Target
+	if t.Kind == "linked" {
+		// where copies go there is that system's choice (planLinked)
+		*t = config.ReplTarget{Kind: "linked", System: t.System}
+		if !systems.ValidName(t.System) {
+			return inputErr("choose the linked system to send the copies to")
+		}
+		return m.validRest(p, all, self)
+	}
+	t.System = ""
 	t.Dataset = strings.Trim(t.Dataset, "/")
 	if !sys.DatasetName(t.Dataset) || strings.Contains(t.Dataset, "@") {
 		return inputErr("%q isn't a dataset name, like backup/vault01", t.Dataset)
@@ -638,16 +734,24 @@ func (m *Manager) valid(ctx context.Context, p *config.ReplicationPlan, all []co
 			t.Port = 0
 		}
 	default:
-		return inputErr("target: local or ssh")
+		return inputErr("target: local, ssh or linked")
 	}
+	return m.validRest(p, all, self)
+}
+
+func (m *Manager) validRest(p *config.ReplicationPlan, all []config.ReplicationPlan, self int) error {
+	t := &p.Target
 	// two plans must not write the same copy
 	for k, o := range all {
 		if k == self {
 			continue
 		}
+		if b, clash := linkedClash(*p, o); clash {
+			return inputErr("the plan %s already sends a dataset called %s to %s", o.Name, b, t.System)
+		}
 		for _, d := range p.Datasets {
 			for _, od := range o.Datasets {
-				if o.Target.Kind == t.Kind && o.Target.Host == t.Host && TargetOf(o, od) == TargetOf(*p, d) {
+				if t.Kind != "linked" && o.Target.Kind == t.Kind && o.Target.Host == t.Host && TargetOf(o, od) == TargetOf(*p, d) {
 					return inputErr("the plan %s already replicates to %s", o.Name, TargetOf(*p, d))
 				}
 			}
@@ -680,7 +784,11 @@ func pkr(action string, p config.ReplicationPlan) string {
 	if p.Recursive {
 		s += " --recursive"
 	}
-	s += " --to " + TargetArg(p.Target)
+	if p.Target.Kind == "linked" {
+		s += " --to-system " + p.Target.System
+	} else {
+		s += " --to " + TargetArg(p.Target)
+	}
 	if p.Target.Kind == "ssh" && Port(p.Target) != 22 {
 		s += " --port " + strconv.Itoa(Port(p.Target))
 	}
@@ -742,6 +850,14 @@ func (m *Manager) Apply(ctx context.Context, q Request) (*Result, error) {
 			res.Log = append(res.Log, "~ "+sys.SyncKnownHosts)
 		}
 	}
+	if pl.linked != nil {
+		// the key, the host keys and a try of the connection come before
+		// the plan is saved
+		if err := setUp(ctx, m.Host, m.Linked, pl.target.System, *pl.linked, func(l string) { res.Log = append(res.Log, l) }); err != nil {
+			res.OK, res.Error = false, err.Error()
+			return res, nil
+		}
+	}
 	if err := m.Store.UpdateBackups(func(b *config.Backups) (bool, error) {
 		if !config.SamePlans(b.Replication, pl.read) {
 			return false, config.ErrPlansChanged
@@ -754,6 +870,23 @@ func (m *Manager) Apply(ctx context.Context, q Request) (*Result, error) {
 	}
 	res.Log = append(res.Log, "~ /etc/packrat/backups.toml")
 	m.Forget(q.Name)
+	// the systems the plan sends to, or did
+	for _, l := range m.links() {
+		sends := func(ps []config.ReplicationPlan) bool {
+			return slices.ContainsFunc(ps, func(p config.ReplicationPlan) bool {
+				return p.Name == q.Name && p.Target.Kind == "linked" && p.Target.System == l.Name
+			})
+		}
+		if !sends(pl.read) && !sends(pl.cfg.Replication) {
+			continue
+		}
+		m.infos.Forget(l.Name)
+		if err := m.Linked.CopyPlans(ctx, l.Name, copyPlans(pl.cfg.Replication, l.Name)); err != nil {
+			res.Log = append(res.Log, l.Name+" couldn't be told yet, and is told again every few minutes: "+message(err))
+		} else {
+			res.Log = append(res.Log, "Told "+l.Name+" the plans that send to it, over the link")
+		}
+	}
 	return res, nil
 }
 
@@ -844,6 +977,9 @@ func (m *Manager) Reserves(name string) []string {
 		t := TargetOf(p, d)
 		if p.Target.Kind == "ssh" {
 			t = p.Target.Host + ":" + t
+		}
+		if p.Target.Kind == "linked" {
+			t = p.Target.System + ":" + t
 		}
 		out = append(out, "replica "+t)
 	}

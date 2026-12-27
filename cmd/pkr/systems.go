@@ -63,7 +63,7 @@ func cmdSystems(c *client, out *printer) error {
 	} else {
 		rows := [][]string{{"  NAME", "ADDRESS", "OVER", "ACCESS", "STATUS", "LAST CONTACT"}}
 		for _, l := range v.Links {
-			rows = append(rows, []string{"  " + l.Name, strings.TrimPrefix(l.URL, "https://"), orDash(l.How), accessWord(l.Access), sysState(l), sysAgo(l.LastContact)})
+			rows = append(rows, []string{"  " + l.Name, strings.TrimPrefix(l.URL, "https://"), orDash(l.How), accessWord(l.Access), sysState(l.Link), sysAgo(l.LastContact)})
 		}
 		out.table(rows)
 	}
@@ -189,7 +189,8 @@ func cmdSystemRemove(c *client, out *printer, name string) error {
 		return fmt.Errorf("usage: pkr systems remove NAME")
 	}
 	var res struct {
-		Warning string `json:"warning"`
+		Warning string   `json:"warning"`
+		Off     []string `json:"plans_off"`
 	}
 	body, err := c.postRaw("/api/v1/systems/remove", api.SystemName{Name: name}, &res)
 	if err != nil || out.raw(body) {
@@ -198,6 +199,9 @@ func cmdSystemRemove(c *client, out *printer, name string) error {
 	fmt.Printf("Removed the link to %s.\n", name)
 	if res.Warning != "" {
 		fmt.Println(res.Warning)
+	}
+	if len(res.Off) > 0 {
+		fmt.Printf("Turned off the replication plans that sent copies there: %s.\n", strings.Join(res.Off, ", "))
 	}
 	return nil
 }

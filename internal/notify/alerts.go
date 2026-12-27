@@ -53,6 +53,7 @@ var Events = []EventInfo{
 	{"wireguard_down", "A WireGuard connection to another site is down", "warning"},
 	{"pangolin_down", "The Pangolin tunnel is down for 10 minutes", "warning"},
 	{"system_unreachable", "A linked system isn't answering", "warning"},
+	{"copies_overdue", "A linked system's copies here are overdue", "warning"},
 }
 
 func eventInfo(e string) EventInfo {

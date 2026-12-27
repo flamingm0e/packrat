@@ -34,7 +34,7 @@ pkr [flags] <noun> <verb> [arguments] [flags]
 |---|---|
 | [`pkr status`](#pkr-status) | Summary of this Packrat system |
 | [`pkr top`](#pkr-top) | CPU, memory, GPUs, disks and network now, and what's using them |
-| [`pkr systems …`](#pkr-systems) | Linked systems: the links both ways, a link code, link, change, remove, allow, revoke; `--system NAME` on any command |
+| [`pkr systems …`](#pkr-systems) | Linked systems: the links both ways, a link code, link, change, remove, allow, revoke, the copies they store here; `--system NAME` on any command |
 | [`pkr desktop …`](#pkr-desktop) | The desktop: who has one, one person's, reset one, the default desktop |
 | [`pkr enclosure …`](#pkr-enclosure) | Where each disk sits: the bays and their disks, the known cases, build a 10-inch rack, save a layout or a case's, remove it |
 | [`pkr apps …`](#pkr-apps) | Overview's apps: list, the containers you can add, add, set, remove, order, rename a group |
@@ -1305,7 +1305,7 @@ $ sudo pkr restic check damaged --full --wait
 ```
 pkr replication list                    ZFS replication plans, their targets and copies there
 pkr replication show <plan>             datasets and where they arrive, target, retention, next and last run, newest copies
-pkr replication create <plan> --datasets POOL/DS[,…] [--recursive] --to POOL/DS | USER@HOST:POOL/DS [--port N]
+pkr replication create <plan> --datasets POOL/DS[,…] [--recursive] --to POOL/DS | USER@HOST:POOL/DS [--port N] | --to-system NAME
                         [--trust SHA256:…] [--every manual|hourly|daily [--at HH:MM]] --keep KIND=N[,…] [--off]
 pkr replication set <plan> [the same flags] [--on]
 pkr replication delete <plan>           stop the plan; the copies and the newest snapshot here stay
@@ -1317,6 +1317,7 @@ pkr replication run <plan> [--wait]     replicate now
 | `--datasets A,B` | The ZFS datasets to send; each arrives as the target's dataset plus its last name part |
 | `--recursive` | Also every dataset inside them (`zfs send -R`) |
 | `--to` | A dataset on another pool here (`backup/vault01`), or on another host over SSH (`root@backup-02:rpool/vault01`) |
+| `--to-system NAME` | A [linked system](backups.md#send-copies-to-a-linked-system) that allows this NAS to store copies there; it picks the dataset |
 | `--port N` | The other host's SSH port (default 22) |
 | `--trust SHA256:…` | The other host's key fingerprint you checked. Without it, `pkr` shows the host's keys and asks for the first 8 characters of one. |
 | `--every`, `--at` | `manual`, `hourly` or `daily` (default, at 02:00) |
@@ -1438,10 +1439,16 @@ pkr systems set NAME [--access full|watch] [--color 1-6]
 pkr systems remove NAME                 remove a link, here and on the other system when it answers
 pkr systems allow NAME full|watch       the most a system that can open this NAS may do (watch: at once; full: it may ask again)
 pkr systems revoke NAME                 end a system's link to this NAS: its token stops working at once
+pkr systems copies [NAME]               linked systems whose ZFS copies are stored here: state, newest copy, space, limit
+pkr systems allow-copies NAME --pool POOL [--limit 12T|none] [--always-keep daily=7] [--dry-run] [--yes]
+                                        let a linked system store its copies here, or change the limit and what's always kept
+pkr systems stop-copies NAME            take no more copies from it; the ones here stay
+pkr systems remove-copies NAME [--confirm NAME]
+                                        delete its copies here (type its name, or give it with --confirm)
 pkr --system NAME <command> …           run any command on a linked system, through this NAS (watch-only links refuse changes)
 ```
 
-The links are kept in `/etc/packrat/systems.toml` (root-only: it holds the tokens), and these work in read-only mode. What a command does on a linked system, that system decides in its own mode; it logs it as `local on THIS-NAS`. See [Linked systems](systems.md).
+The links are kept in `/etc/packrat/systems.toml` (root-only: it holds the tokens), and these work in read-only mode, except the `-copies` ones that change something: those need managing mode. What a command does on a linked system, that system decides in its own mode; it logs it as `local on THIS-NAS`. See [Linked systems](systems.md).
 
 ```
 $ sudo pkr systems

@@ -60,6 +60,11 @@ Commands:
   systems allow NAME full|watch
                        The most a system that can open this NAS may do (watch: at once)
   systems revoke NAME  End a system's link to this NAS
+  systems copies [NAME]  Linked systems whose ZFS copies are stored here, and whether they're on time
+  systems allow-copies NAME --pool POOL [--limit 12T|none] [--always-keep daily=7]
+                       Let a linked system store its copies here (also changes the limit and what's kept)
+  systems stop-copies NAME    Take no more copies from it (the ones here stay)
+  systems remove-copies NAME  Delete its copies here [--confirm NAME]
   --system NAME …      Run any command on a linked system, through this NAS
   desktop              The default desktop, and who has changed theirs
   desktop show NAME [--share-user]
@@ -308,6 +313,7 @@ Commands:
   replication list     ZFS replication plans and their targets
   replication show <plan>  One plan: datasets, target, retention, last run, copies there
   replication create <plan> --datasets POOL/DS[,…] [--recursive] --to POOL/DS | USER@HOST:POOL/DS [--port N]
+               | --to-system NAME (a linked system that stores this NAS's copies)
                [--trust SHA256:…] [--every manual|hourly|daily [--at HH:MM]] --keep daily=30,monthly=12 [--off]
   replication set <plan> [the same flags] [--on]
   replication delete <plan>  Delete the plan (the copies and the newest snapshot here stay)
@@ -523,6 +529,9 @@ func main() {
 		fingerprint: fs.String("fingerprint", "", "systems link: the other system's fingerprint, checked instead of asking"),
 		color:       fs.Int("color", 0, "systems link/set: the link's color, 1 to 6"),
 		watchOnly:   fs.Bool("watch-only", false, "systems code: at most watch only; systems link: ask for watch only")}
+	cpf := copyFlags{pool: fs.String("pool", "", "systems allow-copies: the ZFS pool its copies go to"), limit: fs.String("limit", "", "systems allow-copies: the most space they may take, like 12T or 500G (none: no limit)"),
+		always: fs.String("always-keep", "", "systems allow-copies: what this NAS never removes, whatever the other system's plans say, e.g. daily=7")}
+	toSystem := fs.String("to-system", "", "replication create/set: send the copies to this linked system")
 	po := poolFlags{
 		as: fs.String("as", "", "pool import, pool adopt (mdadm): new name"), mount: fs.String("mount", "", "pool import, adopt, mount (mdadm): mount point"),
 		dryRun: fs.Bool("dry-run", false, "show the plan only"), yes: fs.Bool("yes", false, "apply without asking"),
@@ -868,7 +877,7 @@ func main() {
 	case "replication show":
 		err = cmdReplShow(c, out, at(args, 2))
 	case "replication create", "replication set", "replication delete":
-		err = cmdReplChange(c, out, args[1], at(args, 2), po, uf, mf, snf, yf, df, nf.to)
+		err = cmdReplChange(c, out, args[1], at(args, 2), po, uf, mf, snf, yf, df, nf.to, *toSystem)
 	case "replication run":
 		err = cmdRunJob(c, out, jobs.Request{Pool: at(args, 2), Task: "replication"}, po, mf)
 	case "settings list", "settings ls", "settings":
@@ -965,6 +974,10 @@ func main() {
 		err = cmdSystemRemove(c, out, at(args, 2))
 	case "systems allow":
 		err = cmdSystemAllow(c, out, at(args, 2), at(args, 3))
+	case "systems copies":
+		err = cmdCopies(c, out, at(args, 2))
+	case "systems allow-copies", "systems stop-copies", "systems remove-copies":
+		err = cmdCopiesChange(c, out, strings.TrimSuffix(args[1], "-copies"), at(args, 2), cpf, po, uf.set)
 	case "systems revoke":
 		err = cmdSystemRevoke(c, out, at(args, 2))
 	case "desktop", "desktop list", "desktops":

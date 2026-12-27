@@ -764,6 +764,12 @@ paths:
       parameters: [{ name: fresh, in: query, schema: { type: string, enum: ["1"] } }]
       responses:
         "200": { description: Replication plans, content: { application/json: { schema: { $ref: "#/components/schemas/ReplicationOverview" } } } }
+  /api/v1/replication/systems:
+    get:
+      summary: "The linked systems as replication targets, asked now: name, color, access, how, ok (it stores this NAS's copies) or the reason why not, pool, dataset, free_bytes, limit, always_keep. Works in read-only mode."
+      operationId: replicationSystems
+      responses:
+        "200": { description: "{ systems }" }
   /api/v1/replication/plan:
     post:
       summary: "Plan a replication plan change (create, set, delete). A target on another host is reached over SSH with Packrat's sync key; a host Packrat doesn't know yet returns host_keys, and one must be confirmed (trust_key) before applying. Run a replication with POST /api/v1/jobs (task replication, pool = the plan's name). Changes nothing; works in read-only mode."
@@ -2036,6 +2042,71 @@ paths:
       responses:
         "200": { description: "{ ok }" }
         "403": { description: "peers_only: not called with a link's token" }
+  /api/v1/systems/peer/copies:
+    get:
+      summary: "A linked system asks whether this NAS stores its ZFS copies (Authorization: Bearer its token; a watch-only link is enough): { name, allowed, reason, pool, dataset, account, port, host_keys (\"type base64\"), key (its public key, as known here), limit, used_bytes, free_bytes, always_keep, plans (a digest of its plans known here) }."
+      operationId: peerCopies
+      responses:
+        "200": { description: "Whether, where and how it may store copies" }
+        "403": { description: "peers_only: not called with a link's token" }
+  /api/v1/systems/peer/copies/key:
+    post:
+      summary: "A linked system gives the SSH public key it sends copies with: { key }. Only once this NAS allows it to store copies. Needs managing mode."
+      operationId: peerCopiesKey
+      responses:
+        "200": { description: "{ ok }" }
+        "400": { description: "invalid: not a public key, or it may not store copies here" }
+        "403": { description: "peers_only" }
+        "409": { description: "read_only" }
+  /api/v1/systems/peer/copies/plans:
+    post:
+      summary: "A linked system tells this NAS every replication plan of its that sends copies here: { plans: [{ name, datasets, recursive, every, time, enabled, keep }] }. This NAS removes old copies by keep, and warns when a scheduled copy is overdue. Works in read-only mode."
+      operationId: peerCopiesPlans
+      responses:
+        "200": { description: "{ ok }" }
+        "400": { description: "invalid" }
+        "403": { description: "peers_only" }
+  /api/v1/systems/peer/copies/ran:
+    post:
+      summary: "A linked system says a run of { plan } ended: this NAS removes that plan's old copies, by its keep rules but never below what it always keeps. Needs managing mode."
+      operationId: peerCopiesRan
+      responses:
+        "200": { description: "{ removed, log, problem }" }
+        "400": { description: "invalid: it may not store copies here" }
+        "403": { description: "peers_only" }
+        "409": { description: "read_only" }
+  /api/v1/systems/peer/copies/drop:
+    post:
+      summary: "A linked system ends a half-received copy of its own that can't be resumed: { dataset } (zfs receive -A). Needs managing mode."
+      operationId: peerCopiesDrop
+      responses:
+        "200": { description: "{ ok }" }
+        "400": { description: "invalid: not one of its datasets" }
+        "403": { description: "peers_only" }
+        "409": { description: "read_only" }
+  /api/v1/copies:
+    get:
+      summary: "Copies linked systems store here: per sender its permission (allowed, why not), state (ok, waiting, overdue, off, unread), dataset, limit and space used, what's always kept, its plans with when their newest copy arrived, and its datasets; and the ZFS pools here. Works in read-only mode."
+      operationId: listCopies
+      responses:
+        "200": { description: "{ senders, pools, time_zone }" }
+  /api/v1/copies/plan:
+    post:
+      summary: "Plan a change to what a linked system may store here: { action: allow (also changes the settings), stop or remove, name, pool, limit (a ZFS size like 12T; empty: none), always_keep }. Answers the commands, notes, warnings, the pkr command and a revision. Changes nothing; works in read-only mode. A linked system can't call it, whatever its access (403 not_for_links)."
+      operationId: planCopies
+      responses:
+        "200": { description: "The plan" }
+        "400": { description: "invalid: not linked, no such pool, a bad limit" }
+        "403": { description: "not_for_links" }
+  /api/v1/copies/apply:
+    post:
+      summary: "Apply a reviewed change with its revision. allow makes an account for the sender, its dataset POOL/replicas/NAME (not mounted, with the limit), the ZFS rights to receive into it, and sshd's rules. remove destroys its copies and needs confirm, the system's name. Needs managing mode."
+      operationId: applyCopies
+      responses:
+        "200": { description: "{ ok, plan, log, error }" }
+        "400": { description: "invalid" }
+        "403": { description: "not_for_links" }
+        "409": { description: "plan_changed or read_only" }
   /api/v1/systems/{name}/api/{path}:
     get:
       summary: "Forward a request to the linked system NAME, any method: /api/v1/systems/NAME/api/v1/pools is its /api/v1/pools, with its token and the asking user's name (X-Packrat-As); this NAS's cookies stay here. A watch-only link refuses anything but GET and HEAD (and WebSockets) with 403 watch_only, here and on the linked system. The linked system answers as an admin \"USER on THIS-NAS\", in its own mode, and refuses its own links, logins, setup and accounts' own settings (403 not_for_links); 502 system_unreachable when it doesn't answer or presents another certificate."
@@ -3577,7 +3648,8 @@ components:
         target:
           type: object
           properties:
-            kind: { type: string, enum: [local, ssh] }
+            kind: { type: string, enum: [local, ssh, linked] }
+            system: { type: string, description: "linked: the linked system's name; it chooses the dataset, and its address, account and host keys come over the link" }
             host: { type: string }
             port: { type: integer, description: "ssh; 0 is 22" }
             user: { type: string }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path"
 	"regexp"
@@ -260,7 +261,17 @@ func (h Host) Pipe(ctx context.Context, from, to []string, progress func(string)
 	send := exec.CommandContext(ctx, fp, from[1:]...)
 	recv := exec.CommandContext(ctx, tp, to[1:]...)
 	send.Env, recv.Env = env, env
-	r, w := io.Pipe()
+	return pipe(ctx, send, recv, to, progress)
+}
+
+// pipe runs send into recv. They share an operating system pipe: when recv
+// ends early (no space, a lost connection), send's next write fails and it
+// ends too, instead of waiting for a reader that's gone.
+func pipe(ctx context.Context, send, recv *exec.Cmd, to []string, progress func(string)) error {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return err
+	}
 	send.Stdout, recv.Stdin = w, r
 	sendErr, recvErr := &tailBuffer{}, &tailBuffer{}
 	pr, pw := io.Pipe()
@@ -279,10 +290,13 @@ func (h Host) Pipe(ctx context.Context, from, to []string, progress func(string)
 		io.Copy(io.Discard, pr) //nolint:errcheck
 	}()
 	if err := recv.Start(); err != nil {
+		r.Close()
+		w.Close()
 		pw.Close()
 		wg.Wait()
 		return err
 	}
+	r.Close() // recv's copy is the only reader
 	if err := send.Start(); err != nil {
 		w.Close()
 		recv.Wait() //nolint:errcheck
@@ -290,10 +304,9 @@ func (h Host) Pipe(ctx context.Context, from, to []string, progress func(string)
 		wg.Wait()
 		return err
 	}
+	w.Close() // and send's the only writer: its end is recv's end of input
 	se := send.Wait()
-	w.CloseWithError(se)
 	re := recv.Wait()
-	r.Close()
 	pw.Close()
 	wg.Wait()
 	exitErr := func(name string, err error, b *tailBuffer) error {
@@ -310,8 +323,12 @@ func (h Host) Pipe(ctx context.Context, from, to []string, progress func(string)
 	}
 	if re != nil {
 		name := "zfs receive"
-		if to[0] == "ssh" && len(to) > 11 {
-			name += " on " + strings.SplitN(to[11], "@", 2)[1]
+		if to[0] == "ssh" {
+			for i, a := range to {
+				if u, h, ok := strings.Cut(a, "@"); ok && u != "" && i+1 < len(to) && to[i+1] == "zfs" {
+					name += " on " + h
+				}
+			}
 		}
 		return exitErr(name, re, recvErr)
 	}

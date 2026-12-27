@@ -282,7 +282,9 @@ func (j *job) pools(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("pausing the pools' maintenance: %w", err)
 	}
 	// the keys of encrypted datasets first: the import unlocks them
-	err := j.copyIn(j.in(sys.KeysDir, func(n string) bool { return !strings.HasPrefix(n, path.Base(sys.SyncKey)) })...)
+	err := j.copyIn(j.in(sys.KeysDir, func(n string) bool {
+		return !strings.HasPrefix(n, path.Base(sys.SyncKey)) && !sys.IsCopiesKey(sys.KeysDir+"/"+n)
+	})...)
 	errs := []error{err}
 	names, n := j.want(GroupPools, "pool"), 0
 	for _, name := range names {

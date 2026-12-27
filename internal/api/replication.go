@@ -30,6 +30,12 @@ func (s *Server) replicationOverview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ov)
 }
 
+// replicationSystems asks the linked systems which of them store this
+// NAS's copies: the targets to pick from.
+func (s *Server) replicationSystems(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"systems": s.Replication.Systems(r.Context())})
+}
+
 // planReplication works in read-only mode: plans change nothing.
 func (s *Server) planReplication(w http.ResponseWriter, r *http.Request) {
 	var q replication.Request

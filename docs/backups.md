@@ -210,7 +210,7 @@ Other snapshots (not Packrat's), by name:
 
 ## Replication plans
 
-A **replication plan** sends ZFS datasets to a dataset on another pool here, or on another host over SSH, with `zfs send` and `zfs receive`. Each dataset arrives under the target's dataset with its own last name part: `NASPool/photos` sent to `backup/vault01` becomes `backup/vault01/photos`. Tick **With every dataset inside them** to send the datasets inside too (`zfs send -R`).
+A **replication plan** sends ZFS datasets to a dataset on another pool here, on a [linked system](#send-copies-to-a-linked-system), or on another host over SSH, with `zfs send` and `zfs receive`. Each dataset arrives under the target's dataset with its own last name part: `NASPool/photos` sent to `backup/vault01` becomes `backup/vault01/photos`. Tick **With every dataset inside them** to send the datasets inside too (`zfs send -R`).
 
 ### How a run works
 
@@ -224,6 +224,7 @@ The copies are received **read-only** and not mounted by the run (`zfs receive -
 
 - **A dataset already at the target** that isn't the plan's copy is never written to: the run stops and says so. Packrat never uses `zfs receive -F`, which would roll the target back.
 - **An interrupted run** (Cancel, a dropped connection, a restart) keeps what arrived (`zfs receive -s`). The next run resumes it first, then sends what changed since.
+- **A target that's full** ends the run with the reason, and also keeps what arrived: make room, and the next run goes on from there.
 - **Each run is a job** on the [Jobs](jobs.md) page, with its progress and log. It runs in its own systemd unit, so it keeps going if packratd restarts. Runs of plans that write the same copy take turns.
 - **A run uses the plan as it was when queued.** If you change the datasets, the target or the keep rules before a queued run starts, it fails with "the plan changed after this run was queued: run it again to use the new settings". Changing only the schedule doesn't affect it.
 - **With every dataset inside them:** the first run also copies the snapshots those datasets already have. Packrat never removes those on the target.
@@ -236,7 +237,7 @@ The copies are received **read-only** and not mounted by the run (`zfs receive -
 
 - a name;
 - the datasets;
-- where to send them: **Another pool here**, with the dataset there (it must exist), or **Another host (SSH)**, with the user, host, port and dataset there;
+- where to send them: **Another pool here**, with the dataset there (it must exist), **A linked system** ([below](#send-copies-to-a-linked-system)), or **Another host (SSH)**, with the user, host, port and dataset there;
 - when (manual, every hour, or daily at a time);
 - how many copies the target keeps.
 
@@ -259,6 +260,66 @@ backup-02's host keys:
   ED25519  SHA256:dwt4DbMzSdzQzN4Y5c3WB4/+TQmwJyVy7hcZcwHuVw8
 …
 Does backup-02's key match what that machine shows? Type its fingerprint's first 8 characters after SHA256: to trust it:
+```
+
+### Send copies to a linked system
+
+If the other NAS runs Packrat and is [linked](systems.md) to this one, there's no address, user or key to type. The link sets it all up. A watch-only link is enough, and is the safer choice for a backup box: someone who takes over this NAS then can't use the link to change the other one.
+
+1. **On the NAS that will keep the copies,** allow this one: **System › Systems › May store backup copies here**, with a pool and a limit ([how](systems.md#let-a-linked-system-store-its-copies-here)).
+2. **On this NAS,** make a replication plan and pick **A linked system**. Each linked system is listed with its pool and the space left, or the reason it can't be picked.
+
+![The New replication plan form with A linked system picked: vault-deb, its pool and free space](images/backups-linked-new.png)
+
+Both systems need ZFS and Packrat 1.12 or newer. The copies travel over SSH, so SSH has to be on there (System › Services) and open to this NAS (Network › Firewall). The plan tries the connection before anything is saved, and says what to open.
+
+What's different from another host:
+
+- **The other NAS picks the place:** `POOL/replicas/THIS-NAS/…`, so copies from two systems never clash.
+- **The key can only add copies.** It's made for this one linked system, and there it can do nothing but receive into that place: no shell, no other dataset, no deleting, and no reading the copies back.
+- **The other NAS removes the old copies,** by the plan's keep rules, but never below what it always keeps (7 daily, unless it was set differently). So a mistake or a break-in here can't empty the backups.
+- **It warns too.** If this NAS is off or broken, its own alerts can't tell you. The other one notices that no copies come ([below](#copies-from-other-systems)).
+- **An encrypted dataset** arrives encrypted, and its key stays here. Keep a copy of that key somewhere else as well: without it the copies can't be read.
+
+![The photos-backup plan, with its restore points on vault-deb](images/backups-linked.png)
+
+```console
+$ sudo pkr replication create photos-backup --datasets NASPool/documents,NASPool/team \
+    --to-system vault-deb --every daily --at 02:00 --keep daily=14,monthly=6
+
+$ sudo pkr replication run photos-backup --wait
+  04:07:55  done · Replicated 2 datasets to vault-deb (linked) · NASPool/replicas/vault-dev: 515.9 MiB sent (snapshot packrat-repl-photos-backup-20261227-040730)
+```
+
+When a run fails, its message says which side to look at:
+
+| Message | What to do |
+|---|---|
+| can't reach vault-deb over SSH … | On vault-deb, turn SSH on and open it to this NAS |
+| this NAS's copies reached the limit vault-deb set for them | Raise the limit there, or keep fewer copies. What arrived is kept |
+| the connection to vault-deb was lost | Nothing: the next run resumes from there |
+| vault-deb no longer accepts this NAS's link | It was revoked there: link again, and allow the copies again |
+| the ZFS on vault-deb is older and can't take this copy | Update ZFS there |
+
+Removing the link here turns off the plans that use it, and says which. The copies there stay.
+
+### Copies from other systems
+
+On the NAS that keeps the copies, Backups lists each sender under **Copies from other systems**: its schedule, the newest copy, how many are kept, the space used of its limit, and each dataset.
+
+![Backups on vault-deb: the copies vault-dev stores there](images/backups-copies.png)
+
+- **Overdue:** when a scheduled copy is more than 48 hours late, its state says so and an alert goes out, **A linked system's copies here are overdue** ([Notifications](notifications.md)). Nothing is removed while none arrive.
+- **Stopped:** the link or the permission has ended. The copies stay until you remove them.
+- **Remove these copies…** deletes them all, and ends the permission. It asks you to type the system's name.
+- They're read-only, not mounted and in no share. Destroying the pool says whose copies are on it. The dataset that holds them all can't be destroyed or renamed under Storage: use **Remove these copies…**.
+
+`pkr systems copies` shows the same:
+
+```console
+$ sudo pkr systems copies
+FROM       DATASET                     STATE  NEWEST     USED     LIMIT  ALWAYS KEPT
+vault-dev  NASPool/replicas/vault-dev  ok     2 min ago  516 MiB  8G     7 daily
 ```
 
 ### From the command line
@@ -792,6 +853,7 @@ $ sudo pkr backup coverage offsite nas-parents.example.net yes
 
 ## Not yet supported
 
+- Bringing a copy back from a linked system from the web UI or `pkr`, and handing a reinstalled NAS its old copies.
 - Not yet: replicating to a host that only takes `sudo zfs`, pulling a replica from another host, and Time Machine status.
 - Restoring a restic backup over what's there now (a restore never overwrites: compare and replace by hand), restoring to another computer, and downloading several items from a backup as one `.zip`.
 - Deleting a plan's snapshots together with the plan (remove them afterward: [Remove snapshots](#remove-snapshots)), and removing a group of snapshots as a background job: a removal runs while the page waits, so keep it open until it answers.
@@ -803,6 +865,8 @@ The screenshots come from the dev VM after `dev/vm/scenarios/docs-sync.sh`, `dev
 ```sh
 make docs-screenshots SHOTS="backups-remove-snapshots datasets-remove-snapshots backups backups-summary backups-choose backups-new backups-restic backups-restic-new backups-repo backups-repo-new backups-restic-picker backups-restic-remote backups-restic-after-new backups-restic-after backups-replication backups-replication-new backups-phone"
 ```
+
+`backups-linked` and `backups-linked-new` also need the Debian dev VM linked as `vault-deb` and allowing copies, and the `photos-backup` plan to it, run once. `backups-copies` and `systems-copies` are taken there: set `PACKRAT_URL` to that VM.
 
 `backups-settings-setup` is taken while the settings backup is off; the other two after `pkr settings backup --repository local,cloud --yes --wait` and `pkr settings sheet FILE`:
 

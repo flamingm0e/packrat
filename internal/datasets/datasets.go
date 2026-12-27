@@ -475,6 +475,24 @@ func (m *Manager) plan(ctx context.Context, q Request) (*Plan, error) {
 	default:
 		return nil, inputErr("unknown action %q (create, set, rename, destroy)", q.Action)
 	}
+	if (q.Action == "destroy" || q.Action == "rename") && m.Store != nil {
+		// copies held for linked systems (Phase 20)
+		c, err := m.Store.Copies()
+		if err != nil {
+			return nil, err
+		}
+		if names, whole := c.HeldFor(q.Name); len(names) > 0 {
+			who := strings.Join(names, ", ")
+			switch {
+			case whole:
+				pl.Blocked = fmt.Sprintf("It holds the copies %s stores here. To remove them, use Backups › Copies from other systems (pkr systems remove-copies %s).", who, names[0])
+			case q.Action == "rename":
+				pl.Blocked = fmt.Sprintf("It's a copy %s stores here: its next run looks for it under this name.", who)
+			default:
+				pl.Warnings = append(pl.Warnings, fmt.Sprintf("This is a copy that %s stores here, not data of this NAS. If %s has lost its data, it may be the only one left. The next run of its plan sends everything again.", who, who))
+			}
+		}
+	}
 	for _, o := range pl.ops {
 		c := strings.Join(o.cmd, " ")
 		if o.file != "" {

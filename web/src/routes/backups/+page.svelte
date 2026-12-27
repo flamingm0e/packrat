@@ -19,6 +19,7 @@
 	import Restic from './Restic.svelte';
 	import ResticRepo from './ResticRepo.svelte';
 	import Replication from './Replication.svelte';
+	import Copies from './Copies.svelte';
 	import Settings from './Settings.svelte';
 	import SnapshotRemove from '#lib/SnapshotRemove.svelte';
 
@@ -50,20 +51,21 @@
 		tick().then(() => detailEl?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
 	}
 	// ssel: a picked sync job (its key); choosing: the New plan choice is open
-	let ssel = $state(''), choosing = $state(false), filter = $state('all'), q = $state(''), detailEl = $state(null), first = true;
+	let ssel = $state(''), csel = $state(''), cps = $state({ senders: [] }), choosing = $state(false), filter = $state('all'), q = $state(''), detailEl = $state(null), first = true;
 
 	// ?plan= and ?repo= open one. A link to them on this page itself (a
 	// plan's "open the repository", a repository's "Used by") only changes
 	// the address, so it is read again after every navigation.
 	function fromAddress() {
 		const want = page.url.searchParams.get('plan'), repo = page.url.searchParams.get('repo');
-		const own = page.url.searchParams.get('settings');
+		const own = page.url.searchParams.get('settings'), from = page.url.searchParams.get('copies');
 		covering = !!page.url.searchParams.get('coverage');
 		if (covering) { only('', ''); covering = true; return; }
 		if (own && nas) { only('nas', 'Settings'); nstart = own === 'setup' && !nas.on ? 'setup' : ''; }
 		else if (want && ov?.plans.some((p) => p.name === want)) only('snap', want);
 		else if (want && rov.plans.some((p) => p.name === want)) only('restic', want);
 		else if (want && pov.plans.some((p) => p.name === want)) only('repl', want);
+		else if (from && cps.senders.some((x) => x.name === from)) only('copies', from);
 		else if (repo && (rov.repos ?? []).some((x) => x.name === repo)) only('repo', repo);
 		else return;
 		if (matchMedia('(max-width: 760px)').matches) tick().then(() => detailEl?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
@@ -72,11 +74,12 @@
 
 	async function load(fresh = false) {
 		try {
-			const [o, s, r, y, z, n] = await Promise.all([api.snapshotPlans(), api.authState(), api.restic(fresh), api.syncs().catch(() => null), api.replication(fresh).catch(() => null), api.settingsBackup(fresh).catch(() => null)]);
+			const [o, s, r, y, z, n, c] = await Promise.all([api.snapshotPlans(), api.authState(), api.restic(fresh), api.syncs().catch(() => null), api.replication(fresh).catch(() => null), api.settingsBackup(fresh).catch(() => null), api.copies().catch(() => null)]);
 			ov = o; mode = s.mode; rov = r; error = '';
 			if (y) sv = y;
 			if (z) pov = z;
 			if (n) nas = n;
+			if (c) cps = c;
 			// nothing is picked at first (owner 2026-12-09); ?plan= opens one
 			if (first) {
 				first = false;
@@ -86,6 +89,7 @@
 			if (rsel && !r.plans.some((p) => p.name === rsel)) rsel = '';
 			if (psel && !pov.plans.some((p) => p.name === psel)) psel = '';
 			if (xsel && !(r.repos ?? []).some((x) => x.name === xsel)) xsel = '';
+			if (csel && !cps.senders.some((x) => x.name === csel)) csel = '';
 			if (ssel && !syncs.some((j) => j.key === ssel)) ssel = '';
 			// a repository or target that hasn't answered yet: its answer is
 			// asked for again soon instead of at the next 20 seconds
@@ -111,10 +115,11 @@
 	const rcur = $derived(rov.plans.find((p) => p.name === rsel));
 	const pcur = $derived(pov.plans.find((p) => p.name === psel));
 	const xcur = $derived((rov.repos ?? []).find((x) => x.name === xsel));
+	const ccur = $derived(cps.senders.find((x) => x.name === csel));
 	const scur = $derived(syncs.find((j) => j.key === ssel));
 	// one picked at a time; the forms and the New plan choice close
 	function only(k, name) {
-		sel = k === 'snap' ? name : ''; rsel = k === 'restic' ? name : ''; psel = k === 'repl' ? name : ''; ssel = k === 'sync' ? name : ''; xsel = k === 'repo' ? name : ''; nsel = k === 'nas'; nstart = ''; covering = false; fill = null;
+		sel = k === 'snap' ? name : ''; rsel = k === 'restic' ? name : ''; psel = k === 'repl' ? name : ''; ssel = k === 'sync' ? name : ''; csel = k === 'copies' ? name : ''; xsel = k === 'repo' ? name : ''; nsel = k === 'nas'; nstart = ''; covering = false; fill = null;
 		form = null; rEdit = undefined; pEdit = undefined; xEdit = undefined; choosing = false; confirmDelete = false; runMsg = '';
 	}
 	function pickSnap(name) { only('snap', name); }
@@ -136,6 +141,8 @@
 		if (p.last.state === 'failed') return ['Failed', 'err'];
 		return p.last.outcome === 'warn' ? ['Check', 'warn'] : ['OK', 'ok'];
 	}
+	// copies from a linked system (Phase 20)
+	const cstatus = (s) => ({ ok: ['OK', 'ok'], waiting: ['Nothing yet', 'idle'], overdue: ['Overdue', 'warn'], unread: ['Can\'t be read', 'err'] })[s.state] ?? ['Stopped', 'idle'];
 	function rstatus(p) {
 		if (!p.enabled) return ['Off', 'idle'];
 		if (p.repo_error) return ['Repository?', 'err'];
@@ -199,10 +206,11 @@
 	const rows = $derived(ov ? (nasRow ? [nasRow] : []).concat([
 		...ov.plans.map((p) => ({ kind: 'snap', name: p.name, method: 'ZFS snapshots', st: status(p), p, what: [...p.datasets, ...(p.subvolumes ?? [])].join(', ') })),
 		...rov.plans.map((p) => ({ kind: 'restic', name: p.name, method: method(p), st: rstatus(p), p, what: sources(p) })),
-		...pov.plans.map((p) => ({ kind: 'repl', name: p.name, method: 'ZFS send / receive', st: pstatus(p), p, what: p.datasets.join(', ') }))
-	].sort(order).concat((rov.repos ?? []).map((x) => ({ kind: 'repo', name: x.name, method: repoKind(x), st: xstatus(x), p: { ...x, last: x.last_check, schedule: x.plans.length ? x.plans.length + (x.plans.length === 1 ? ' plan' : ' plans') : x.settings ? "this NAS's settings" : 'no plan' }, what: x.where + ' ' + x.plans.join(' ') })).sort((a, b) => a.name.localeCompare(b.name))).concat(syncs.map((j) => ({ kind: 'sync', name: j.key, label: j.name, method: j.method, st: sstatus(j), p: j, what: j.what })).sort(order))
-		.map((r) => ({ ...r, label: r.label ?? r.name, picked: r.kind === 'nas' ? nsel : r.kind === 'snap' ? sel === r.name : r.kind === 'restic' ? rsel === r.name : r.kind === 'repl' ? psel === r.name : r.kind === 'repo' ? xsel === r.name : ssel === r.name }))) : []);
-	const FILTERS = [['all', 'All', () => true], ['snap', 'Snapshots', (r) => r.kind === 'snap'], ['repl', 'Replication', (r) => r.kind === 'repl'], ['restic', 'restic', (r) => r.kind === 'restic' || r.kind === 'nas'], ['repo', 'Repositories', (r) => r.kind === 'repo'], ['sync', 'Sync jobs', (r) => r.kind === 'sync'], ['attention', 'Needs attention', attention]];
+		...pov.plans.map((p) => ({ kind: 'repl', name: p.name, method: p.target.kind === 'linked' ? 'ZFS → ' + p.target.system : 'ZFS send / receive', st: pstatus(p), p, what: p.datasets.join(', ') }))
+	].sort(order).concat((rov.repos ?? []).map((x) => ({ kind: 'repo', name: x.name, method: repoKind(x), st: xstatus(x), p: { ...x, last: x.last_check, schedule: x.plans.length ? x.plans.length + (x.plans.length === 1 ? ' plan' : ' plans') : x.settings ? "this NAS's settings" : 'no plan' }, what: x.where + ' ' + x.plans.join(' ') })).sort((a, b) => a.name.localeCompare(b.name))).concat(syncs.map((j) => ({ kind: 'sync', name: j.key, label: j.name, method: j.method, st: sstatus(j), p: j, what: j.what })).sort(order)).concat(cps.senders.map((s) => ({ kind: 'copies', name: s.name, method: s.used_bytes ? bytes(s.used_bytes) : 'ZFS copies', st: cstatus(s),
+		p: { ...s, enabled: s.state !== 'off', last: s.newest ? { finished: s.newest, result: s.plans.find((x) => x.overdue)?.detail || s.why } : null, schedule: s.datasets.length + (s.datasets.length === 1 ? ' dataset' : ' datasets') }, what: s.dataset })).sort(order))
+		.map((r) => ({ ...r, label: r.label ?? r.name, picked: r.kind === 'nas' ? nsel : r.kind === 'snap' ? sel === r.name : r.kind === 'restic' ? rsel === r.name : r.kind === 'repl' ? psel === r.name : r.kind === 'repo' ? xsel === r.name : r.kind === 'copies' ? csel === r.name : ssel === r.name }))) : []);
+	const FILTERS = [['all', 'All', () => true], ['snap', 'Snapshots', (r) => r.kind === 'snap'], ['repl', 'Replication', (r) => r.kind === 'repl' || r.kind === 'copies'], ['restic', 'restic', (r) => r.kind === 'restic' || r.kind === 'nas'], ['repo', 'Repositories', (r) => r.kind === 'repo'], ['sync', 'Sync jobs', (r) => r.kind === 'sync'], ['attention', 'Needs attention', attention]];
 	const shownRows = $derived.by(() => {
 		const f = FILTERS.find((x) => x[0] === filter)[2], t = q.trim().toLowerCase();
 		return rows.filter((r) => f(r) && (!t || [r.label, r.what, r.method].some((x) => (x ?? '').toLowerCase().includes(t))));
@@ -321,7 +329,7 @@
 		<div class="split">
 			{#if rows.length}
 				<section class="card list" aria-label="Plans">
-					{#each [['This NAS', shownRows.filter((r) => r.kind === 'nas')], ['Backup plans', shownRows.filter((r) => r.kind !== 'nas' && r.kind !== 'sync' && r.kind !== 'repo')], ['restic repositories', shownRows.filter((r) => r.kind === 'repo')], ['Sync jobs', shownRows.filter((r) => r.kind === 'sync')]] as [g, rs] (g)}
+					{#each [['This NAS', shownRows.filter((r) => r.kind === 'nas')], ['Copies from other systems', shownRows.filter((r) => r.kind === 'copies')], ['Backup plans', shownRows.filter((r) => r.kind !== 'nas' && !['sync', 'repo', 'copies'].includes(r.kind))], ['restic repositories', shownRows.filter((r) => r.kind === 'repo')], ['Sync jobs', shownRows.filter((r) => r.kind === 'sync')]] as [g, rs] (g)}
 						{#if rs.length}
 							<h2 class="grp">{g}</h2>
 							{#each rs as r (r.kind + r.name)}
@@ -346,7 +354,7 @@
 						<h2 id="n-h">New plan</h2>
 						<div class="kinds">
 							<button onclick={() => newPlan('snap')}><strong>Snapshot plan</strong><span class="small">ZFS snapshots (and Btrfs subvolume snapshots) on a schedule, kept by hour, day, week and month. Instant, on the same pool.</span></button>
-							<button onclick={() => newPlan('repl')}><strong>Replication plan</strong><span class="small">Copies ZFS datasets to another pool here or another host with zfs send, keeping restore points there.</span></button>
+							<button onclick={() => newPlan('repl')}><strong>Replication plan</strong><span class="small">Copies ZFS datasets to another pool here, a linked system or another host with zfs send, keeping restore points there.</span></button>
 							<button onclick={() => newPlan('restic')}><strong>restic plan</strong><span class="small">Backs folders up, encrypted, to a restic repository: a folder, S3, B2, an rclone remote or a REST server.</span></button>
 							<button onclick={() => newPlan('repo')}><strong>restic repository</strong><span class="small">Set up where restic plans back up to, once: plans pick it and can share it.</span></button>
 						</div>
@@ -425,6 +433,8 @@
 					<Restic plan={rcur} onstale={() => load()} {readOnly} {when} rclone={sv.rclone} repos={rov.repos ?? []} status={rstatus} onclose={() => (rEdit = rcur)} onsaved={(name) => { rsel = name; load(true); }} />
 				{:else if xcur}
 					<ResticRepo repo={xcur} onstale={() => load()} {readOnly} {when} onedit={() => (xEdit = xcur)} onsaved={() => { xsel = ''; load(true); }} />
+				{:else if ccur}
+					{#key csel}<Copies sender={ccur} {readOnly} {when} status={cstatus} onsaved={() => { csel = ''; load(true); }} />{/key}
 				{:else if nsel && nas}
 					<Settings view={nas} {readOnly} {when} start={nstart} status={nstatus} onchanged={(fresh) => load(!!fresh)} onediting={(on) => (settingsBusy = on)} onpassword={(pw) => { newPassword = pw; pwCopied = false; }} />
 				{:else if scur}

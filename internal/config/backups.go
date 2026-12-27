@@ -97,11 +97,14 @@ type ReplicationPlan struct {
 
 // ReplTarget is where a replication plan sends its datasets.
 type ReplTarget struct {
-	Kind    string `toml:"kind" json:"kind"`                     // local, ssh
+	Kind    string `toml:"kind" json:"kind"`                     // local, ssh, linked
 	Host    string `toml:"host,omitempty" json:"host,omitempty"` // ssh
 	Port    int    `toml:"port,omitempty" json:"port,omitempty"` // ssh; 0 is 22
 	User    string `toml:"user,omitempty" json:"user,omitempty"` // ssh
 	Dataset string `toml:"dataset" json:"dataset"`               // the parent dataset there
+	// System: linked, the linked system's name (Phase 20). Its address,
+	// account and SSH port come from the link when they're needed.
+	System string `toml:"system,omitempty" json:"system,omitempty"`
 }
 
 // ResticPlan backs folders up with restic to a repository: a folder,

@@ -194,6 +194,9 @@ func cmdDatasetChange(c *client, out *printer, action string, args []string, f p
 		fmt.Fprintln(os.Stderr, "\nWarning: "+w)
 	}
 	if *f.dryRun {
+		if pl.Blocked != "" {
+			fmt.Fprintln(os.Stderr, "\nThis can't be done now: "+pl.Blocked)
+		}
 		fmt.Println("\n(dry run: nothing was changed)")
 		return nil
 	}
@@ -203,6 +206,9 @@ func cmdDatasetChange(c *client, out *printer, action string, args []string, f p
 			if h.Share != "" {
 				stop = append(stop, "pkr share delete "+h.Share)
 			}
+		}
+		if len(stop) == 0 {
+			return fmt.Errorf("%s", pl.Blocked)
 		}
 		return fmt.Errorf("%s\n  Stop sharing it with: %s", pl.Blocked, strings.Join(stop, "; "))
 	}

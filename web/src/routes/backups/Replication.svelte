@@ -21,26 +21,41 @@
 		result = null;
 		if (p === undefined) { form = null; return; }
 		form = p
-			? { action: 'set', name: p.name, datasets: [...p.datasets], recursive: p.recursive, kind: p.target.kind, host: p.target.host || '', port: p.target.port || '', user: p.target.user || 'root',
+			? { action: 'set', name: p.name, datasets: [...p.datasets], recursive: p.recursive, kind: p.target.kind, system: p.target.system || '', host: p.target.host || '', port: p.target.port || '', user: p.target.user || 'root',
 				dataset: p.target.dataset, every: p.every, time: p.time || '02:00', enabled: p.enabled, keep: { ...p.keep }, trust: '' }
-			: { action: 'create', name: '', datasets: [], recursive: false, kind: 'local', host: '', port: '', user: 'root', dataset: '', every: 'daily', time: '02:00', enabled: true,
+			: { action: 'create', name: '', datasets: [], recursive: false, kind: 'local', system: '', host: '', port: '', user: 'root', dataset: '', every: 'daily', time: '02:00', enabled: true,
 				keep: { frequent: 0, hourly: 0, daily: 30, weekly: 0, monthly: 12, yearly: 0 }, trust: '' };
 	});
 
 	const base = (d) => d.split('/').pop();
-	const arrive = (f, d) => `${f.dataset || '…'}/${base(d)}`;
+	// the linked systems (Phase 20), asked when that choice is made; the
+	// dataset there is the system's to choose
+	let systems = $state(null), sysErr = $state('');
+	$effect(() => {
+		if (form?.kind !== 'linked' || systems || sysErr) return;
+		api.replicationSystems().then((x) => {
+			systems = x.systems;
+			const can = systems.filter((s) => s.ok);
+			if (form?.kind === 'linked' && !form.system && can.length) form.system = can[0].name;
+		}, (e) => (sysErr = e.message));
+	});
+	const picked = $derived(form?.kind === 'linked' ? systems?.find((s) => s.name === form.system) : null);
+	const there = $derived(form?.kind === 'linked' ? (picked?.dataset ?? '') : (form?.dataset.trim() ?? ''));
+	const arrive = (d) => `${there || '…'}/${base(d)}`;
+	const room = (s) => `Pool ${s.pool} · ${bytes(s.free_bytes)} free${s.limit ? ` of the ${s.limit.replace(/([KMGTP])$/, ' $1iB')} it allows this NAS` : ''}`;
 	// where a copy can go here: the pools and their datasets
 	const targets = $derived([...new Set(datasets.flatMap((d) => [d.split('/')[0], d]))].sort());
 	function toggleDs(d) { form.datasets = form.datasets.includes(d) ? form.datasets.filter((x) => x !== d) : [...form.datasets, d]; }
 
 	function request() {
 		if (confirmDelete && plan) return { action: 'delete', name: plan.name };
-		if (!form || !form.name || !form.datasets.length || !form.dataset.trim()) return null;
+		if (!form || !form.name || !form.datasets.length) return null;
+		if (form.kind === 'linked' ? !form.system : !form.dataset.trim()) return null;
 		if (form.kind === 'ssh' && (!form.host.trim() || !form.user.trim())) return null;
 		const keep = Object.fromEntries(Object.entries(form.keep).map(([a, b]) => [a, Math.max(0, parseInt(b) || 0)]));
 		return {
 			action: form.action, name: form.name.trim(), datasets: form.datasets, recursive: form.recursive,
-			target: form.kind === 'ssh' ? { kind: 'ssh', host: form.host.trim(), user: form.user.trim(), port: parseInt(form.port) || 0, dataset: form.dataset.trim() } : { kind: 'local', dataset: form.dataset.trim() },
+			target: form.kind === 'ssh' ? { kind: 'ssh', host: form.host.trim(), user: form.user.trim(), port: parseInt(form.port) || 0, dataset: form.dataset.trim() } : form.kind === 'linked' ? { kind: 'linked', system: form.system, dataset: '' } : { kind: 'local', dataset: form.dataset.trim() },
 			every: form.every, time: form.every === 'daily' ? form.time : '', enabled: form.enabled, keep, trust_key: form.trust
 		};
 	}
@@ -96,10 +111,26 @@
 		<div class="fld">Send the copies to
 			<div class="seg" role="group" aria-label="Target">
 				<button aria-pressed={form.kind === 'local'} onclick={() => (form.kind = 'local')}>Another pool here</button>
+				<button aria-pressed={form.kind === 'linked'} onclick={() => { sysErr = ''; form.kind = 'linked'; }}>A linked system</button>
 				<button aria-pressed={form.kind === 'ssh'} onclick={() => (form.kind = 'ssh')}>Another host (SSH)</button>
 			</div>
 		</div>
-		{#if form.kind === 'ssh'}
+		{#if form.kind === 'linked'}
+			{#if sysErr}<p class="note err">{sysErr}</p>
+			{:else if !systems}<p class="small muted" style="margin: 0">Asking the linked systems…</p>
+			{:else if !systems.length}<p class="small muted" style="margin: 0">No linked systems yet. Link the NAS that will keep the copies on <a href="/system?show=systems">System › Systems</a>, then allow this NAS there.</p>
+			{:else}
+				<div class="syslist" role="radiogroup" aria-label="Linked systems">
+					{#each systems as s (s.name)}
+						<label class="sysrow" class:off={!s.ok} class:on={form.system === s.name}>
+							<input type="radio" name="repl-system" value={s.name} bind:group={form.system} disabled={!s.ok} />
+							<span class="sq" style="background: var(--sys{s.color})" aria-hidden="true"></span>
+							<span class="sd"><span class="sh"><b class="mono">{s.name}</b><span class="small muted">{s.access === 'watch' ? 'Watch only' : 'Full control'}{s.how ? ` · ${s.how}` : ''}</span></span><span class="small muted">{s.ok ? room(s) : s.reason}</span></span>
+						</label>
+					{/each}
+				</div>
+			{/if}
+		{:else if form.kind === 'ssh'}
 			<div class="fields">
 				<label class="fld">User<input class="mono short" bind:value={form.user} spellcheck="false" autocomplete="off" /></label>
 				<label class="fld grow">Host<input class="mono" bind:value={form.host} placeholder="backup-02.lan" spellcheck="false" autocomplete="off" /></label>
@@ -112,8 +143,8 @@
 				<datalist id="repl-targets">{#each targets as t (t)}<option value={t}></option>{/each}</datalist>
 				<span class="hint">It must exist. Best on another pool: a copy on the same pool doesn't survive losing the pool.</span></label>
 		{/if}
-		{#if form.datasets.length && form.dataset.trim()}
-			<p class="small muted" style="margin: 0">Arrives as {#each form.datasets as d, i (d)}{i ? ', ' : ''}<span class="mono">{arrive(form, d)}</span>{/each}, read-only.</p>
+		{#if form.datasets.length && there}
+			<p class="small muted" style="margin: 0">Arrives as {#each form.datasets as d, i (d)}{i ? ', ' : ''}<span class="mono">{arrive(d)}</span>{/each}, read-only.{picked ? ` ${picked.name} chose the pool.` : ''}</p>
 		{/if}
 		<div class="fields">
 			<div class="fld">When
@@ -123,9 +154,10 @@
 			</div>
 			{#if form.every === 'daily'}<label class="fld">At<input class="mono" type="time" bind:value={form.time} /></label>{/if}
 		</div>
-		<div class="fld">Keep on the target
+		<div class="fld">Keep on {picked ? picked.name : 'the target'}
 			<div class="keeps">{#each KEEPS as [k, l] (k)}<label class="fld small">{l}<input inputmode="numeric" bind:value={form.keep[k]} /></label>{/each}</div>
-			<span class="hint">How many of the plan's snapshots the copy keeps. Here only the newest stays: the next run starts from it.</span>
+			{#if picked}<span class="hint">{picked.name} removes the older ones itself{picked.always_keep ? `, and always keeps at least ${picked.always_keep}` : ''}. This NAS can't delete copies there. Here only the newest snapshot stays: the next run starts from it.</span>
+			{:else}<span class="hint">How many of the plan's snapshots the copy keeps. Here only the newest stays: the next run starts from it.</span>{/if}
 		</div>
 		<label class="check"><input type="checkbox" bind:checked={form.enabled} /> Plan on</label>
 		{#if planErr}<p class="note err">{planErr}</p>{/if}
@@ -153,7 +185,7 @@
 {:else if plan}
 	<section class="card detail" aria-labelledby="pd-h">
 		<div class="row" style="align-items: flex-start">
-			<div style="min-width: 0"><div class="small muted">ZFS send / receive</div><h2 id="pd-h" class="mono big-name">{plan.name}</h2></div>
+			<div style="min-width: 0"><div class="small muted">ZFS send / receive{plan.target.kind === 'linked' ? ' · to a linked system' : ''}</div><h2 id="pd-h" class="mono big-name">{plan.name}</h2></div>
 			{#if status(plan)[0]}<span class="pill {status(plan)[1]} spacer">{status(plan)[0]}</span>{/if}
 		</div>
 		<dl class="facts big">
@@ -172,7 +204,7 @@
 			</div>
 		{/if}
 		<div>
-			<h3>Restore points on the target <span class="small muted">· {plan.points.length}{plan.points.length === 10 ? '+' : ''}</span></h3>
+			<h3>Restore points on {plan.target.kind === 'linked' ? plan.target.system : 'the target'} <span class="small muted">· {plan.points.length}{plan.points.length === 10 ? '+' : ''}</span></h3>
 			{#each plan.points as s (s.name)}
 				<div class="point"><span>{when(s.created)}</span><span class="mono small muted">{s.name}</span><span class="small muted spacer">{bytes(s.used_bytes)}</span></div>
 			{:else}
@@ -210,6 +242,13 @@
 	.fld.small input { width: 84px; }
 	.hint { font-size: 12px; font-weight: 400; color: var(--mu); }
 	.dslist { display: grid; gap: 4px 16px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); max-height: 220px; overflow-y: auto; padding: 8px 10px; border: 1px solid var(--bd); border-radius: 8px; }
+	.syslist { display: flex; flex-direction: column; gap: 8px; }
+	.sysrow { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--bd); font-size: 14px; cursor: pointer; }
+	.sysrow.on { border-color: var(--ac); }
+	.sysrow.off { background: var(--bg); cursor: default; }
+	.sq { flex: none; width: 12px; height: 12px; border-radius: 4px; margin-top: 4px; }
+	.sd { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+	.sh { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; justify-content: space-between; }
 	.keeps { display: flex; flex-wrap: wrap; gap: 12px; }
 	.check { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 400; min-height: 32px; }
 	.hostkeys { margin: 0; padding: 10px 12px; border: 1px solid var(--bd); border-radius: 8px; font-size: 13px; }

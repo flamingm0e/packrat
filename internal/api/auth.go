@@ -643,6 +643,7 @@ func (s *Server) setMode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "mode", err.Error())
 		return
 	}
+	s.syncCopies()
 	slog.Warn("mode changed", "mode", mode, "by", User(r.Context()))
 	writeJSON(w, http.StatusOK, map[string]any{"mode": s.Modes.Get()})
 }

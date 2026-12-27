@@ -64,11 +64,32 @@ The classic view (with the side menu) always shows this NAS. Linked systems open
   - **Make it watch only** works at once: changes from that system are refused from its next request. When the link is already watch only, the button reads **Hold it to watch only**.
   - **Allow full control** lets that system ask for full control again, from its own System › Systems.
   - **Revoke…** (it asks for a second click) ends the link at once.
+  - **May store backup copies here:** [below](#let-a-linked-system-store-its-copies-here).
 - **Let another system link to this one:** the link code, as in [Link a system](#link-a-system). **Cancel the code** drops it before it's used.
 
 A window of a linked system can't manage links: open that system's own web UI to change its links.
 
 **Keep linked systems on the same version.** A linked system's windows are this NAS's own web UI, talking to the other system. If the other one is newer, some buttons here may be refused: from v1.7.15, a snapshot, replication or restic run started by hand names the settings that were reviewed, which an older web UI doesn't send ("changed or needs a review"). Update this NAS too, or use the other system's own web UI until then.
+
+## Let a linked system store its copies here
+
+A linked system can send its ZFS copies to a pool on this NAS. That is a permission of its own, apart from full control or watch only, and it's off until you turn it on here. The other system can't turn it on for itself, whatever its access.
+
+Under **Systems that can open this NAS**, turn on **May store backup copies here**:
+
+- **Pool:** where the copies go, as `POOL/replicas/NAME`.
+- **At most:** the most space they may take, such as `12 TiB`. Leave it empty for no limit.
+- **Always keep:** the copies this NAS never removes, whatever the other system's plans say, such as `7 daily` or `7 daily, 6 monthly`.
+
+![System › Systems on vault-deb: vault-dev may store backup copies here](images/systems-copies.png)
+
+Packrat shows what it will change, then makes an account for that system with rights on that one dataset, and lets it sign in over SSH with its own key for one purpose: adding copies. It gets no shell and no other dataset, and can't change or delete a copy once it's there. This needs [managing mode](read-only-mode.md), and SSH open to the other system.
+
+Then make the plan on the other system: [Send copies to a linked system](backups.md#send-copies-to-a-linked-system). What arrives here is under [Backups › Copies from other systems](backups.md#copies-from-other-systems).
+
+**Watch only is the safer link for a backup box.** Copies work the same, and someone who takes over the other system can't delete them through the link. With full control they could, and Packrat warns about it.
+
+**To end it,** turn the switch off, or revoke the link: the key stops working at once. The copies stay until you remove them. A system that links again under the same name has to be allowed again.
 
 ## From the command line
 
@@ -80,10 +101,14 @@ pkr systems set NAME [--access full|watch] [--color 1-6]
 pkr systems remove NAME          remove a link, here and on the other system
 pkr systems allow NAME full|watch   the most a system that can open this NAS may do
 pkr systems revoke NAME          end a system's link to this NAS
+pkr systems copies [NAME]        linked systems whose copies are stored here
+pkr systems allow-copies NAME --pool POOL [--limit 12T] [--always-keep daily=7]
+pkr systems stop-copies NAME     take no more copies from it (the ones here stay)
+pkr systems remove-copies NAME   delete its copies here
 pkr --system NAME …              run any command on a linked system, through this NAS
 ```
 
-These change a link at once, so they refuse `--dry-run` without sending anything. `pkr systems link` checks the other system first and shows its fingerprint. It links only after you answer `y`, or straight away when the `--fingerprint` you give matches, or with `--yes`. With `--json` it never asks, so it needs `--fingerprint` or `--yes`, and prints one JSON result.
+The commands that change a link do it at once, so they refuse `--dry-run` without sending anything. The `-copies` ones show their plan first, and take `--dry-run`. `pkr systems link` checks the other system first and shows its fingerprint. It links only after you answer `y`, or straight away when the `--fingerprint` you give matches, or with `--yes`. With `--json` it never asks, so it needs `--fingerprint` or `--yes`, and prints one JSON result.
 
 ```console
 $ sudo pkr systems code        # on vault-deb

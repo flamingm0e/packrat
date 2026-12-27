@@ -16,7 +16,7 @@ import (
 
 // RunHost runs a replication: commands, and zfs send piped into receive.
 type RunHost interface {
-	sys.Runner
+	Host
 	Pipe(ctx context.Context, from, to []string, progress func(string)) error
 }
 
@@ -36,7 +36,7 @@ const (
 
 // Run is one run of the plan name (packratd -replicate, in the job's unit),
 // if the plan still has the revision rev. It writes its log with out.
-func Run(ctx context.Context, h RunHost, store *config.Store, name, rev string, now time.Time, out func(string)) error {
+func Run(ctx context.Context, h RunHost, store *config.Store, l Linked, name, rev string, now time.Time, out func(string)) error {
 	cfg, err := store.Backups()
 	if err != nil {
 		return err
@@ -55,6 +55,14 @@ func Run(ctx context.Context, h RunHost, store *config.Store, name, rev string, 
 		return ErrPlanChanged
 	}
 	r := &run{ctx: ctx, h: h, p: p, out: out, snap: sys.ReplSnapshotName(p.Name, now.In(tz.Local()).Format("20060102-150405"))}
+	if p.Target.Kind == "linked" {
+		// before the snapshot: a system that no longer stores copies
+		// leaves nothing behind here
+		if err := r.begin(l); err != nil {
+			return err
+		}
+		p = r.p
+	}
 	args := []string{"snapshot"}
 	if p.Recursive {
 		args = append(args, "-r")
@@ -71,6 +79,9 @@ func Run(ctx context.Context, h RunHost, store *config.Store, name, rev string, 
 			return fmt.Errorf("%s: %w", d, err)
 		}
 	}
+	if r.linked != nil {
+		r.end()
+	}
 	what := fmt.Sprintf("%d datasets", len(p.Datasets))
 	if len(p.Datasets) == 1 {
 		what = p.Datasets[0]
@@ -86,8 +97,10 @@ type run struct {
 	out         func(string)
 	snap        string
 	part, parts int
+	waits       bool // the last transfer can be resumed later
 	sent        int64
 	lastShown   time.Time
+	linked      Linked // a linked target
 }
 
 func (r *run) cmd(c []string) error {
@@ -97,7 +110,7 @@ func (r *run) cmd(c []string) error {
 		if s := strings.TrimSpace(string(o)); s != "" {
 			r.out("  " + s)
 		}
-		return explain(err)
+		return explain(r.p.Target, err)
 	}
 	return nil
 }
@@ -109,9 +122,17 @@ func (r *run) dataset(ds, tgt string) error {
 	if tok := r.token(tgt); tok != "" {
 		r.out("A transfer to " + tgt + " was interrupted: resuming it")
 		if err := r.pipe([]string{"zfs", "send", "-P", "-v", "-t", tok}, Zfs(p.Target, receiveArgs(tgt)...)); err != nil {
+			if r.waits {
+				return err // it can still go on from here: keep what arrived
+			}
 			// what it resumes may be gone here: drop the partial copy's state
 			r.out("Resuming failed (" + err.Error() + "): dropping the interrupted transfer")
-			if err := r.cmd(Zfs(p.Target, "receive", "-A", tgt)); err != nil {
+			if r.linked != nil {
+				err = r.linked.CopyDrop(r.ctx, p.Target.System, tgt)
+			} else {
+				err = r.cmd(Zfs(p.Target, "receive", "-A", tgt))
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -138,6 +159,9 @@ func (r *run) dataset(ds, tgt string) error {
 	if exists && base == "" {
 		if len(dst) == 0 {
 			return fmt.Errorf("%s already exists and isn't this plan's copy: nothing was sent. Pick another target dataset, or remove it", tgt)
+		}
+		if r.linked != nil {
+			return fmt.Errorf("%s on %s has none of the snapshots this plan kept here, so nothing can be sent on top of it. To start the copy again, destroy it on %s", tgt, p.Target.System, p.Target.System)
 		}
 		return fmt.Errorf("%s has none of the snapshots this plan kept here, so nothing can be sent on top of it. To start the copy again, remove it (zfs destroy -r %s)", tgt, tgt)
 	}
@@ -168,6 +192,9 @@ func (r *run) dataset(ds, tgt string) error {
 			r.out(WarningLine + "the older snapshots here couldn't be removed: " + err.Error())
 		}
 	}
+	if r.linked != nil {
+		return nil // the linked system removes old copies itself (end)
+	}
 	// there: the plan's keep rules (the newest is always kept)
 	dst, _, err = listSnaps(r.ctx, r.h, p, tgt, true)
 	if err != nil {
@@ -191,6 +218,17 @@ func (r *run) dataset(ds, tgt string) error {
 		}
 	}
 	return nil
+}
+
+// interrupted: a transfer ended for a reason that passes (no space there,
+// a lost connection), so what arrived is worth resuming.
+func interrupted(err error) bool {
+	var ee *sys.ExitError
+	if !errors.As(err, &ee) {
+		return false
+	}
+	return strings.Contains(ee.Stderr, "quota exceeded") || strings.Contains(ee.Stderr, "out of space") ||
+		strings.HasPrefix(ee.Cmd, "zfs receive on ") && (ee.Code == 255 || ee.Code == -1)
 }
 
 // token is the target's resume token ("" for none, or no such dataset).
@@ -228,7 +266,8 @@ func (r *run) pipe(send, recv []string) error {
 		if r.ctx.Err() != nil {
 			return errors.New("stopped: what arrived so far is kept, and the next run resumes from there")
 		}
-		return explain(err)
+		r.waits = interrupted(err)
+		return explain(r.p.Target, err)
 	}
 	if total > 0 {
 		done = total

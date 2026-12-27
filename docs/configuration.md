@@ -20,6 +20,7 @@ Packrat keeps its settings as plain files in `/etc/packrat`. `packratd` writes t
 | `enclosure.toml` | Where each disk sits: groups of bays, each bay with a disk's `/dev/disk/by-id/…` path or none, and the known case the layout is, if it is one, or the 10-inch rack it was built as; the format is in [`pkr enclosure`](cli.md#pkr-enclosure) |
 | `desktops/` | Each person's desktop: `default.toml` (the default desktop), `admins/<name>.toml` and `users/<name>.toml`; the file format is in [The desktop](desktop.md#saved-on-the-nas) |
 | `systems.toml` | Linked systems: the links this NAS holds and the systems that may open it, with their tokens (mode 0600; see below) |
+| `copies.toml` | Linked systems that store their ZFS copies here (mode 0600; see [Linked systems](systems.md#let-a-linked-system-store-its-copies-here)): pool, dataset, limit, what's always kept, the account and public key, and the plans each one sends |
 | `proxy.toml` | The reverse proxy: names for apps and how each gets its certificate (see below) |
 | `ddns.toml` | Dynamic DNS: the provider and the name kept pointing at the public address (see below) |
 | `beszel.toml` | The Beszel agent: the hub it reports to, and whether it shows containers (see below) |
@@ -27,10 +28,11 @@ Packrat keeps its settings as plain files in `/etc/packrat`. `packratd` writes t
 | `wireguard.toml` | The WireGuard server: port, VPN network, devices (see below) |
 | `wireguard-connections.toml` | Connections to other sites (the NAS as a WireGuard client): name, interface, the other side, networks, state. Public data only: each private key is in `/etc/wireguard/wgN.conf`, root only |
 | `known_hosts` | SSH host keys trusted for sync jobs |
+| `known_hosts.d/` | A linked system's SSH host keys, from the link, one file for each system this NAS sends copies to |
 | `secrets/` | Everything secret, never in the files above (folder 0700, files 0600): rsync daemon passwords (`rsync-<job>`), restic repository passwords and keys (`restic-<repository>.password`, `.env`, `.cacert`), the rclone remotes (`rclone.conf`), the Dynamic DNS token (`ddns.token`), the reverse proxy's DNS token and Let's Encrypt account key (`proxy-dns.token`, `acme-account.key`), the Pangolin site's endpoint, ID and secret for Newt (`pangolin.env`) and Pangolin's API key (`pangolin-api.key`), the Beszel hub's key and the system's token for the agent (`beszel.env`), the release feed token (`release-feed.token`) |
 | `staging/smb.conf` | The next `smb.conf`, checked with `testparm` before it replaces the real one |
 | `tls/cert.pem`, `tls/key.pem` | The HTTPS certificate Packrat made on first start |
-| `keys/` | Encryption keys for datasets created with **Key file** encryption, one per dataset (folder 0700, files 0400; see [Datasets](datasets.md#create-a-dataset)); keep a copy elsewhere. Also `sync_ed25519`, the SSH key sync jobs and replication use |
+| `keys/` | Encryption keys for datasets created with **Key file** encryption, one per dataset (folder 0700, files 0400; see [Datasets](datasets.md#create-a-dataset)); keep a copy elsewhere. Also `sync_ed25519`, the SSH key sync jobs and replication use, and `copies_<system>`, one for each linked system this NAS sends copies to |
 | `backup/` | Copies of files Packrat edited outside `/etc/packrat` (crontabs, and the hand-written `smb.conf` and `/etc/exports` it took over), taken before the edit; and a copy of all of `/etc` before every system update (`update-<date>-<time>.tar.gz`, root only) |
 
 ## packrat.toml
@@ -336,7 +338,7 @@ Backup plans ([Backups](backups.md)). Each `[[snapshot]]` is a ZFS snapshot plan
     engine = "zfs"
 ```
 
-Each `[[replication]]` is a ZFS replication plan: the datasets it sends, to another pool here (`kind = "local"`) or another host over SSH (`kind = "ssh"`, with `host`, `port`, `user`), how often, and how many snapshots to keep:
+Each `[[replication]]` is a ZFS replication plan: the datasets it sends, to another pool here (`kind = "local"`) or another host over SSH (`kind = "ssh"`, with `host`, `port`, `user`), or to a linked system (`kind = "linked"`, with `system`), how often, and how many snapshots to keep:
 
 ```toml
 [[replication]]
@@ -531,6 +533,7 @@ Some host files that reviewed operations may edit are listed below. The feature 
 - `/etc/fstab` once more for an imported SnapRAID array: its first sync takes `ro` out of the parity disks' lines (backup in `/etc/packrat/backup/`)
 - `/etc/fstab` and `/etc/snapraid.conf`, when you import a SnapRAID array from its disks (Packrat refuses if `/etc/snapraid.conf` already exists)
 - `/etc/samba/smb.conf` and `/etc/exports`, once you create or adopt a share (the hand-written files are backed up first)
+- `/etc/ssh/sshd_config.d/51-packrat-copies.conf` and `/etc/ssh/packrat-copies/<account>`, once a linked system may store copies here: rules for the accounts `packrat-copies-N` only, and their keys.
 - `/etc/ssh/sshd_config.d/50-packrat.conf` and `/etc/ssh/packrat/<user>`, once a user has SFTP or rsync: a `Match User` block for those users only, and their keys. `sshd -t` checks the settings before the SSH server reloads; if it fails, the old file goes back
 
 While the NAS shares networks with your tailnet or is a Tailscale exit node, Packrat keeps `/etc/sysctl.d/90-packrat-tailscale.conf`, which turns on IP forwarding ([Tailscale](network.md#share-your-network-or-be-an-exit-node)); it removes the file when you stop.

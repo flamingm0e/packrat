@@ -30,9 +30,16 @@ type SystemsView struct {
 	// proxy's name (#338)
 	URL   string             `json:"url"`
 	Port  string             `json:"port"`
-	Links []systems.Link     `json:"links"`
+	Links []LinkView         `json:"links"`
 	Peers []systems.Peer     `json:"peers"`
 	Code  *systems.CodeState `json:"code"`
+}
+
+// LinkView is a linked system, with this NAS's replication plans that send
+// copies to it.
+type LinkView struct {
+	systems.Link
+	CopyPlans []string `json:"copy_plans,omitempty"`
 }
 
 // SystemCheck is POST /api/v1/systems/check and the code in hello and join.
@@ -80,11 +87,19 @@ func (s *Server) listSystems(w http.ResponseWriter, r *http.Request) {
 		writeSystemsError(w, err)
 		return
 	}
+	lv := []LinkView{}
+	for _, l := range links {
+		v := LinkView{Link: l}
+		if s.Replication != nil {
+			v.CopyPlans = s.Replication.PlansTo(l.Name)
+		}
+		lv = append(lv, v)
+	}
 	port := ""
 	if u, err := url.Parse(s.Systems.URL); err == nil {
 		port = u.Port()
 	}
-	writeJSON(w, http.StatusOK, SystemsView{Name: s.Systems.Name(), Fingerprint: s.Systems.Fingerprint, URL: s.Systems.URL, Port: port, Links: links, Peers: peers, Code: s.Systems.PendingCode()})
+	writeJSON(w, http.StatusOK, SystemsView{Name: s.Systems.Name(), Fingerprint: s.Systems.Fingerprint, URL: s.Systems.URL, Port: port, Links: lv, Peers: peers, Code: s.Systems.PendingCode()})
 }
 
 func (s *Server) makeSystemCode(w http.ResponseWriter, r *http.Request) {
@@ -163,7 +178,16 @@ func (s *Server) removeSystem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("system link removed", "name", q.Name, "user", User(r.Context()))
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "warning": warn})
+	off := []string{}
+	if s.Replication != nil {
+		// nothing can be sent there any more: its plans are turned off
+		names, err := s.Replication.LinkRemoved(q.Name)
+		if err != nil {
+			slog.Warn("turning off the plans to an unlinked system", "system", q.Name, "err", err)
+		}
+		off = append(off, names...)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "warning": warn, "plans_off": off})
 }
 
 func (s *Server) setSystemPeer(w http.ResponseWriter, r *http.Request) {
@@ -190,6 +214,7 @@ func (s *Server) revokeSystemPeer(w http.ResponseWriter, r *http.Request) {
 		writeSystemsError(w, err)
 		return
 	}
+	s.syncCopies()
 	slog.Info("linked system revoked", "name", q.Name, "user", User(r.Context()))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -224,6 +249,7 @@ func (s *Server) systemJoin(w http.ResponseWriter, r *http.Request) {
 		writeSystemsError(w, err)
 		return
 	}
+	s.syncCopies()
 	slog.Info("a system linked to this NAS", "from", q.Name, "access", j.Access, "addr", clientAddr(r))
 	writeJSON(w, http.StatusOK, j)
 }
@@ -260,6 +286,7 @@ func (s *Server) peerUnlink(w http.ResponseWriter, r *http.Request) {
 		writeSystemsError(w, err)
 		return
 	}
+	s.syncCopies()
 	slog.Info("a linked system removed its link to this NAS", "name", name)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
