@@ -1292,12 +1292,21 @@ type Published struct {
 // WebPorts lists the running containers' published web ports, from one
 // docker ps (quick: no stats, no compose files). None without Docker.
 func (m *Manager) WebPorts(ctx context.Context) []Published {
-	return m.published(ctx, webPorts, true)
+	web, _ := m.ProxyView(ctx)
+	return web
 }
 
-// ProxyPorts includes loopback and port ranges that block Caddy's binds.
-func (m *Manager) ProxyPorts(ctx context.Context) []Published {
-	return m.published(ctx, proxyPorts, false) // a host-networked one holding 80 or 443 shows in ss itself
+// ProxyView is what the reverse proxy asks of Docker, from one docker ps:
+// the web ports, and who holds 80 and 443 (with loopback and port ranges,
+// which block Caddy's binds too).
+func (m *Manager) ProxyView(ctx context.Context) (web, holders []Published) {
+	out, err := m.Host.Run(ctx, "docker", "ps", "-a", "--no-trunc", "--format", "json")
+	if err != nil {
+		return nil, nil
+	}
+	lines := strings.Split(string(out), "\n")
+	// a host-networked one holding 80 or 443 shows in ss itself
+	return published(lines, webPorts, m.hostListens(ctx, lines)), published(lines, proxyPorts, nil)
 }
 
 func proxyPorts(bindings string) []Web {
@@ -1329,23 +1338,16 @@ func proxyPorts(bindings string) []Web {
 	return ports
 }
 
-func (m *Manager) published(ctx context.Context, ports func(string) []Web, withHost bool) []Published {
-	out, err := m.Host.Run(ctx, "docker", "ps", "-a", "--no-trunc", "--format", "json")
-	if err != nil {
-		return nil
-	}
+// published reads docker ps's lines; host is the ports of host-networked
+// containers, which docker ps doesn't show.
+func published(lines []string, ports func(string) []Web, host map[string]string) []Published {
 	var res []Published
-	lines := strings.Split(string(out), "\n")
-	var host map[string]string
-	if withHost {
-		host = m.hostListens(ctx, lines)
-	}
 	for _, l := range lines {
 		var c struct{ ID, Names, State, Ports, Labels string }
 		if json.Unmarshal([]byte(l), &c) != nil || c.State != "running" {
 			continue
 		}
-		if b, ok := host[c.ID]; ok && withHost {
+		if b, ok := host[c.ID]; ok {
 			c.Ports = b
 		}
 		lb := labels(c.Labels)

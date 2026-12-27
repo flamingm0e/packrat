@@ -553,9 +553,10 @@ func main() {
 	proxyMgr = &proxy.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 2 * time.Minute}, Platform: plat, Store: store, Jobs: runner,
 		HTTP: &http.Client{Timeout: 30 * time.Second}, KV: jobStore, Managing: func() bool { return !readOnlyNow() },
 		FirewallZone: wgMgr.FirewallZone, SelfPort: portOf(*listen),
-		Apps: func(ctx context.Context) []proxy.App {
+		Containers: func(ctx context.Context) ([]proxy.App, []proxy.Holder) {
 			var apps []proxy.App
-			for _, p := range dockerMgr.WebPorts(ctx) {
+			web, held := dockerMgr.ProxyView(ctx)
+			for _, p := range web {
 				if p.Port == 80 || p.Port == 443 {
 					continue
 				}
@@ -569,14 +570,11 @@ func main() {
 				}
 				apps = append(apps, proxy.App{Label: label + " · " + strconv.Itoa(p.Port), To: to})
 			}
-			return apps
-		},
-		Published: func(ctx context.Context) []proxy.Holder {
 			var hs []proxy.Holder
-			for _, p := range dockerMgr.ProxyPorts(ctx) {
+			for _, p := range held {
 				hs = append(hs, proxy.Holder{Port: p.Port, Service: p.Service, Stack: p.Stack})
 			}
-			return hs
+			return apps, hs
 		}}
 	// the Docker page's CPU and memory come from the system monitor (owner, 2026-12-13)
 	dockerMgr.Usage = func() map[string]docker.Usage {
@@ -766,7 +764,7 @@ func main() {
 		} else {
 			tlsLn, plainLn := tlscert.Split(ln)
 			slog.Info("listening", "url", url)
-			serve(&http.Server{Handler: hsts(mux), ReadHeaderTimeout: 10 * time.Second}, tls.NewListener(tlsLn, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}))
+			serve(&http.Server{Handler: forgetHSTS(mux), ReadHeaderTimeout: 10 * time.Second}, tls.NewListener(tlsLn, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}))
 			serve(&http.Server{Handler: tlscert.RedirectHandler(), ReadHeaderTimeout: 10 * time.Second}, plainLn)
 		}
 	}
@@ -827,9 +825,15 @@ func securityHeaders(h http.Handler) http.Handler {
 	})
 }
 
-func hsts(h http.Handler) http.Handler {
+// forgetHSTS tells browsers to drop an HTTPS-only rule for this name.
+// Packrat used to set one for a year, but the rule covers the name on
+// every port: opened by a name with a trusted certificate, it turned the
+// shortcuts to apps' own http ports into https, which they don't speak.
+// max-age=0 rather than no header, so browsers that kept the rule forget
+// it. Packrat's port redirects http to https itself.
+func forgetHSTS(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		w.Header().Set("Strict-Transport-Security", "max-age=0")
 		h.ServeHTTP(w, r)
 	})
 }

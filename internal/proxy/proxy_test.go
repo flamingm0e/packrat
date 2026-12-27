@@ -66,13 +66,13 @@ func TestOn(t *testing.T) {
 		t.Errorf("busy: %v", err)
 	}
 	m, _ = rig(t, "ss-free.txt")
-	m.Published = func(context.Context) []Holder {
-		return []Holder{{Port: 443, Service: "app", Stack: "npm"}, {Port: 8096, Service: "jellyfin", Stack: "media"}}
+	m.Containers = func(context.Context) ([]App, []Holder) {
+		return nil, []Holder{{Port: 443, Service: "app", Stack: "npm"}, {Port: 8096, Service: "jellyfin", Stack: "media"}}
 	}
 	if _, err := m.PlanChange(ctx, Request{Action: "on"}); err == nil || !strings.Contains(err.Error(), "app (a container in the stack npm) on port 443") {
 		t.Errorf("a container on 443: %v", err)
 	}
-	m.Published = nil
+	m.Containers = nil
 	ch, err := m.plan(ctx, Request{Action: "on"})
 	if err != nil {
 		t.Fatal(err)

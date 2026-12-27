@@ -76,6 +76,8 @@ Icon: opnsense (dashboard-icons).
 
 Each tile's **Edit** opens its settings: name, group, description, and for a Docker app where it **Opens at**: one of its ports (with http or https), a [reverse-proxy](network.md) name that points at that port, or another address. **Icon** keeps the icon, matches it again, takes another dashboard-icons name, an upload, or the initials. **Remove from Apps** takes the tile off the Overview; the container keeps running.
 
+**A tile that opens a port changes to `https://` and fails** when you open Packrat by a domain name: up to v1.11.8, Packrat told browsers to use HTTPS for its whole name, which covers the apps' ports too. After updating, open Packrat once by that name and the browser forgets it. If it still happens, a reverse proxy in front of Packrat may be sending its own `Strict-Transport-Security` header: turn it off there. If the address stays `http://` and doesn't answer, that name doesn't lead to the app's port (a tunnel, or a router that forwards only 443): give the app its own [reverse-proxy](network.md#reverse-proxy) name and point the tile at it.
+
 ![Edit a tile](images/apps-edit.png)
 
 ```

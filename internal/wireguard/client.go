@@ -431,9 +431,10 @@ func (m *Manager) ReadConnections(ctx context.Context) (*Connections, error) {
 	out := &Connections{Supported: st.Supported, Job: st.Job, Connections: []Connection{}}
 	_, toolErr := m.Host.ModTime("/usr/bin/wg")
 	out.Tools = toolErr == nil
-	if m.FirewallZone != nil {
-		out.Firewall = m.FirewallZone(ctx) != ""
-	}
+	// only whether it runs: firewall-cmd takes a quarter of a second of
+	// processor time, and pages read this often
+	active, _ := m.Host.Run(ctx, "systemctl", "is-active", "firewalld")
+	out.Firewall = strings.TrimSpace(string(active)) == "active"
 	for _, c := range conns {
 		st := m.connState(ctx, c)
 		if out.Firewall {

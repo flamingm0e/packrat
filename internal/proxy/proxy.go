@@ -76,11 +76,11 @@ type Manager struct {
 	// FirewallZone is firewalld's default zone while it runs ("": not
 	// running): http and https are allowed there.
 	FirewallZone func(ctx context.Context) string
-	// Apps lists the stacks' published web ports; Published says which
+	// Containers lists the stacks' published web ports, and which
 	// container publishes ports 80 and 443 (Docker may publish them
-	// without a program listening: no userland proxy).
-	Apps      func(ctx context.Context) []App
-	Published func(ctx context.Context) []Holder
+	// without a program listening: no userland proxy). One call, since
+	// each asks Docker for every container.
+	Containers func(ctx context.Context) ([]App, []Holder)
 	// SelfPort is Packrat's own port (its web UI), offered as an app.
 	SelfPort int
 
@@ -206,8 +206,11 @@ func (m *Manager) Read(ctx context.Context) (*Status, error) {
 	out, _ := m.Host.Run(ctx, "systemctl", "is-active", sys.CaddyUnit)
 	st.Running = strings.TrimSpace(string(out)) == "active"
 	out, st.listenerErr = m.Host.Run(ctx, "ss", "-Hltnp")
-	if m.Published != nil {
-		for _, h := range m.Published(ctx) {
+	var apps []App
+	if m.Containers != nil {
+		var held []Holder
+		apps, held = m.Containers(ctx)
+		for _, h := range held {
 			if h.Port == 80 || h.Port == 443 {
 				st.Holders = append(st.Holders, h)
 			}
@@ -258,9 +261,7 @@ func (m *Manager) Read(ctx context.Context) (*Status, error) {
 	if m.SelfPort > 0 {
 		st.Apps = append(st.Apps, App{Label: "Packrat (this web UI) · " + strconv.Itoa(m.SelfPort), To: "https://127.0.0.1:" + strconv.Itoa(m.SelfPort)})
 	}
-	if m.Apps != nil {
-		st.Apps = append(st.Apps, m.Apps(ctx)...)
-	}
+	st.Apps = append(st.Apps, apps...)
 	if m.Jobs != nil {
 		if act, err := m.Jobs.Store.Active(); err == nil {
 			for _, j := range act {

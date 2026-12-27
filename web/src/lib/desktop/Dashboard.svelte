@@ -6,7 +6,7 @@
 	// room and gaps close, so nothing overlaps.
 	import { api } from '../api.js';
 	import { bytes, pct, uptime, mbps, whenIn, cap } from '../format.js';
-	import { poll } from '../poll.js';
+	import { poll, inTurn } from '../poll.js';
 	import { TYPES, COLS, ROW, GAP, clamp, shape, fitsDashboard, MAX_WIDGETS, maintenanceState, settle, placeWidgets, firstFit, lanesOf, placeLanes, moveToLane, moveInList, slotAt } from './apps.js';
 
 	// column (owner, 2026-12-17; design: canvas/desktop-rail): the desktop's
@@ -16,13 +16,20 @@
 	// lanes: 2 puts the column's widgets in two lanes side by side (owner,
 	// 2026-12-17: "one column of widgets is a little sparse"); 1 on a
 	// narrow screen, where both lanes show as one list.
-	let { widgets = $bindable(), edit = $bindable(false), column = false, lanes = 1, onopen = () => {}, onchange = () => {} } = $props();
+	// paused: nothing is fetched (the shutdown dialog is open).
+	let { widgets = $bindable(), edit = $bindable(false), column = false, lanes = 1, paused = false, onopen = () => {}, onchange = () => {} } = $props();
 
 	// A layout from before the grid (a browser's copy) gets places once.
 	$effect.pre(() => { if (widgets.some((w) => !w.w)) widgets = placeWidgets(widgets); });
 
-	// What the widgets show, fetched only for the widgets there are.
-	let d = $state({});
+	// What the widgets show, fetched only for the widgets there are. The
+	// first time a few at once; after that one by one with a pause between,
+	// and not at all while paused or in a hidden tab: fetching everything
+	// at once every 15 s drove a small processor to 100 °C (2026-12-26).
+	// What changes seldom and costs most is kept for a minute (KEEP).
+	let d = $state({}), loaded = false;
+	const KEEP = { wgc: 60000, proxy: 60000 }, readAt = {};
+	const resting = () => paused || document.hidden;
 	const has = (...t) => widgets.some((w) => t.includes(w.type));
 	async function fetchAll() {
 		const want = {
@@ -56,13 +63,13 @@
 			ts: api.tailscale, zt: api.zerotier, nb: api.netbird, wg: api.wireguard, wgc: api.wgConnections, proxy: api.proxy,
 			clients: api.netClients, updates: api.updates, systems: () => api.systems()
 		};
-		const keys = Object.keys(want).filter((k) => want[k]);
-		const got = await Promise.all(keys.map((k) => get[k]().catch(() => d[k] ?? null)));
-		const n = { ...d };
-		keys.forEach((k, i) => (n[k] = got[i]));
-		d = n;
+		const keys = Object.keys(want).filter((k) => want[k] && !(KEEP[k] && Date.now() - (readAt[k] ?? 0) < KEEP[k]));
+		await inTurn(keys, async (k) => {
+			try { d[k] = await get[k](); readAt[k] = Date.now(); } catch { d[k] ??= null; }
+		}, loaded ? { gap: 250, stop: resting } : { lanes: 4, stop: resting });
+		if (!resting()) loaded = true;
 	}
-	$effect(() => poll(fetchAll, () => 15000));
+	$effect(() => poll(fetchAll, () => 15000, resting));
 
 	// The clock widget's time.
 	let now = $state(new Date());

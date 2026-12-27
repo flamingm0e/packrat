@@ -169,8 +169,17 @@ func TestLogs(t *testing.T) {
 // WebPorts: the running containers' published web ports, by stack and
 // service, from docker ps alone (the reverse proxy's apps).
 func TestRunningWebPorts(t *testing.T) {
-	m, _ := setup(t)
-	ps := m.WebPorts(context.Background())
+	m, f := setup(t)
+	ps, _ := m.ProxyView(context.Background())
+	n := 0
+	for _, c := range f.Calls {
+		if strings.HasPrefix(c, "docker ps") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("docker ps ran %d times", n)
+	}
 	if len(ps) == 0 {
 		t.Fatal("no ports")
 	}

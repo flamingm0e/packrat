@@ -264,6 +264,7 @@ func TestDropZoneAsListed(t *testing.T) {
 	rec := savedClient(t, f)
 	rec.Kept = true
 	m.Store.SaveWGConnections([]config.WGConnection{rec})
+	f.Commands["systemctl is-active firewalld"] = "active.txt"
 	f.Commands["firewall-cmd --zone=drop --list-interfaces"] = ""
 	f.Commands["firewall-cmd --permanent --zone=drop --list-interfaces"] = ""
 	p, err := m.PlanConnection(ctx, ConnRequest{Action: "remove", Name: "offsite"})

@@ -160,7 +160,7 @@
 			const [m, n] = await Promise.all([api.monitor('live', true, 'cpu').catch(() => null), api.throughput().catch(() => null)]);
 			if (m) live = m;
 			if (n) flow = n;
-		}, () => 10000);
+		}, () => 10000, () => off || document.hidden);
 	});
 	const cpuNow = $derived(live?.cpu?.now ? Math.min(100, Math.round(live.cpu.now.user + live.cpu.now.system + live.cpu.now.iowait)) : null);
 	const memNow = $derived(live?.memory?.total ? Math.round(pct(live.memory.apps, live.memory.total)) : null);
@@ -597,7 +597,7 @@
 		{#key who.user}<Icons {prefs} limited={isUser} onopen={openApp} onweb={openWeb} onsettings={() => openApp('desktop')} onnew={newShortcut} onedit={editShortcut} />{/key}
 	</section>
 	{#if column}
-		<aside class="col" aria-label="Widgets" out:pop={{ x: 24 }} style="width: {colW}px; --colw: {colW}px"><Dashboard column {lanes} bind:widgets={prefs.widgets} bind:edit onopen={openApp} /></aside>
+		<aside class="col" aria-label="Widgets" out:pop={{ x: 24 }} style="width: {colW}px; --colw: {colW}px"><Dashboard column {lanes} paused={off} bind:widgets={prefs.widgets} bind:edit onopen={openApp} /></aside>
 	{/if}
 
 	{#if snapBox}<div class="snap" aria-hidden="true" style="left: {snapBox.x + 8}px; top: {snapBox.y + 8}px; width: {snapBox.w - 16}px; height: {snapBox.h - 16}px"></div>{/if}
