@@ -770,6 +770,27 @@ paths:
       operationId: replicationSystems
       responses:
         "200": { description: "{ systems }" }
+  /api/v1/replication/held:
+    get:
+      summary: "This NAS's copies on the linked systems, asked now: { systems: [{ system, color, ok, reason, waits, datasets: [{ name, dataset, source, encrypted, plan (the plan here that sends it), copies: [{ name, created, size_bytes }] }] }], pools: [{ name, free_bytes }] (here, where one can go) }. Works in read-only mode."
+      operationId: replicationHeld
+      responses:
+        "200": { description: "{ systems, pools }" }
+  /api/v1/replication/bring-back/plan:
+    post:
+      summary: "Plan bringing one copy back from a linked system as a new dataset: { plan or system, dataset (tank/photos, or its name there; can be left out for a plan of one dataset), copy (the snapshot; empty: the newest), as (the new dataset; empty: POOL/NAME-from-SYSTEM) }. Datasets inside it that were copied in the same run come too. Answers system, dataset, copy, created, newest, as, parts, size_bytes, free_bytes, seconds (at the last run's speed; 0: not known), resumes, commands, notes, the pkr command and a revision. Refused when the dataset exists, except the rest of the same copy after an interruption. Changes nothing; works in read-only mode."
+      operationId: planBringBack
+      responses:
+        "200": { description: "The plan" }
+        "400": { description: "invalid: no such copy, the dataset exists, no room, or the linked system can't send it (with what it needs)" }
+  /api/v1/replication/bring-back/apply:
+    post:
+      summary: "Queue the reviewed one, with its revision, as a job (task bring-back): zfs send there, over SSH, into zfs receive here. It arrives read-only and in no share; a lost connection is tried again, and an interrupted one goes on when it's asked for again. Needs managing mode."
+      operationId: applyBringBack
+      responses:
+        "200": { description: "{ plan, job }" }
+        "400": { description: "invalid" }
+        "409": { description: "plan_changed or read_only" }
   /api/v1/replication/plan:
     post:
       summary: "Plan a replication plan change (create, set, delete). A target on another host is reached over SSH with Packrat's sync key; a host Packrat doesn't know yet returns host_keys, and one must be confirmed (trust_key) before applying. Run a replication with POST /api/v1/jobs (task replication, pool = the plan's name). Changes nothing; works in read-only mode."
@@ -2044,11 +2065,19 @@ paths:
         "403": { description: "peers_only: not called with a link's token" }
   /api/v1/systems/peer/copies:
     get:
-      summary: "A linked system asks whether this NAS stores its ZFS copies (Authorization: Bearer its token; a watch-only link is enough): { name, allowed, reason, pool, dataset, account, port, host_keys (\"type base64\"), key (its public key, as known here), limit, used_bytes, free_bytes, always_keep, plans (a digest of its plans known here) }."
+      summary: "A linked system asks whether this NAS stores its ZFS copies (Authorization: Bearer its token; a watch-only link is enough): { name, allowed, reason, waits (copies of an earlier system of its name are here, and an admin hasn't said whose they are), pool, dataset, account, port, host_keys (\"type base64\"), key (its public key, as known here), limit, used_bytes, free_bytes, always_keep, plans (a digest of its plans known here) }."
       operationId: peerCopies
       responses:
         "200": { description: "Whether, where and how it may store copies" }
         "403": { description: "peers_only: not called with a link's token" }
+  /api/v1/systems/peer/copies/held:
+    get:
+      summary: "A linked system lists its own copies here, to bring one back: { datasets: [{ name (under its own dataset here), dataset, source (its own name for it, when a plan of its sends it), encrypted, copies: [{ name (the snapshot), created, size_bytes }], newest first }] }. Since Packrat 1.12.1; an older one answers 404."
+      operationId: peerCopiesHeld
+      responses:
+        "200": { description: "{ datasets }" }
+        "400": { description: "invalid: it may not store copies here, it was allowed before copies could be sent back, or this NAS is in read-only mode" }
+        "403": { description: "peers_only" }
   /api/v1/systems/peer/copies/key:
     post:
       summary: "A linked system gives the SSH public key it sends copies with: { key }. Only once this NAS allows it to store copies. Needs managing mode."
@@ -2086,13 +2115,13 @@ paths:
         "409": { description: "read_only" }
   /api/v1/copies:
     get:
-      summary: "Copies linked systems store here: per sender its permission (allowed, why not), state (ok, waiting, overdue, off, unread), dataset, limit and space used, what's always kept, its plans with when their newest copy arrived, and its datasets; and the ZFS pools here. Works in read-only mode."
+      summary: "Copies linked systems store here: per sender its permission (allowed, why not), state (ok, waiting, overdue, asks, off, unread), dataset, limit and space used, what's always kept, whether it may bring its copies back (read_back), its plans with when their newest copy arrived, and its datasets; asks when a system linked again under its name and whose the copies are is to be answered: { from (NAME@DATE), refused, old and now ({ linked_at, last_seen, addr, certificate }), readable, encrypted (dataset names) }; and the ZFS pools here. Works in read-only mode."
       operationId: listCopies
       responses:
         "200": { description: "{ senders, pools, time_zone }" }
   /api/v1/copies/plan:
     post:
-      summary: "Plan a change to what a linked system may store here: { action: allow (also changes the settings), stop or remove, name, pool, limit (a ZFS size like 12T; empty: none), always_keep }. Answers the commands, notes, warnings, the pkr command and a revision. Changes nothing; works in read-only mode. A linked system can't call it, whatever its access (403 not_for_links)."
+      summary: "Plan a change to what a linked system may store here: { action: allow (also changes the settings), stop, remove, hand_over (a system that linked again under a sender's name gets the copies the earlier one left; the old key stops working) or refuse (it doesn't), name, pool, limit (a ZFS size like 12T; empty: none), always_keep, from }. allow is refused for a system that linked again while the earlier one's copies are here: that is hand_over's question, and its plan answers from, to send back. Answers the commands, notes, warnings, the pkr command and a revision. Changes nothing; works in read-only mode. A linked system can't call it, whatever its access (403 not_for_links)."
       operationId: planCopies
       responses:
         "200": { description: "The plan" }
@@ -2100,7 +2129,7 @@ paths:
         "403": { description: "not_for_links" }
   /api/v1/copies/apply:
     post:
-      summary: "Apply a reviewed change with its revision. allow makes an account for the sender, its dataset POOL/replicas/NAME (not mounted, with the limit), the ZFS rights to receive into it, and sshd's rules. remove destroys its copies and needs confirm, the system's name. Needs managing mode."
+      summary: "Apply a reviewed change with its revision. allow makes an account for the sender, its dataset POOL/replicas/NAME (not mounted, with the limit), the ZFS rights to receive into it and to send its own copies back, and sshd's rules. remove destroys its copies and needs confirm, the system's name. hand_over needs from, the plan's. Needs managing mode."
       operationId: applyCopies
       responses:
         "200": { description: "{ ok, plan, log, error }" }

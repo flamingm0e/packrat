@@ -22,6 +22,9 @@ type zfsModel struct {
 	failRecv    bool   // receive fails (no space)
 	token       string // a resume token on the target
 	resumed     bool
+	lose        int               // copies coming back that lose their connection first
+	live        map[string]bool   // here: written to, not a copy
+	halves      map[string]string // here: half a copy → its resume token
 }
 
 type snapAt struct {
@@ -51,8 +54,11 @@ func (z *zfsModel) Run(_ context.Context, name string, args ...string) ([]byte, 
 	switch a[0] {
 	case "list":
 		snaps, ok := m[last]
-		if !ok {
+		if !ok && !slices.Contains(a, "name,available") {
 			return nil, missing
+		}
+		if slices.Contains(a, "name,available") {
+			return []byte("tank\t9000\nvault\t10\n"), nil
 		}
 		if !slices.Contains(a, "snapshot") {
 			return []byte(last + "\n"), nil
@@ -65,6 +71,15 @@ func (z *zfsModel) Run(_ context.Context, name string, args ...string) ([]byte, 
 	case "get":
 		if _, ok := m[last]; !ok {
 			return nil, missing
+		}
+		if slices.Contains(a, "readonly") {
+			if z.live[last] {
+				return []byte("off\n"), nil
+			}
+			return []byte("on\n"), nil
+		}
+		if t := z.halves[last]; t != "" && name == "zfs" {
+			return []byte(t + "\n"), nil
 		}
 		if z.token != "" {
 			return []byte(z.token + "\n"), nil
@@ -98,6 +113,26 @@ func (z *zfsModel) Pipe(_ context.Context, from, to []string, progress func(stri
 		}
 	}
 	z.calls = append(z.calls, strings.Join(from, " ")+" | "+strings.Join(to, " "))
+	if from[0] == "ssh" { // a copy comes back
+		tgt, what := to[len(to)-1], from[len(from)-1]
+		if _, ok := z.here[tgt]; ok && z.halves[tgt] != what {
+			return &sys.ExitError{Cmd: "zfs receive", Code: 1, Stderr: "destination exists"}
+		}
+		if z.lose > 0 {
+			z.lose--
+			z.here[tgt], z.halves[tgt] = nil, token
+			return &sys.ExitError{Cmd: "zfs send on backup-02.lan", Code: 255, Stderr: "size\t5\n12:00:00\t1\tx\nclient_loop: Connection reset"}
+		}
+		if what == token {
+			what = sys.ResumeCopy(token)
+			z.resumed = true
+		}
+		delete(z.halves, tgt)
+		_, s, _ := strings.Cut(what, "@")
+		z.here[tgt] = []snapAt{{s, z.clock}}
+		progress("size\t1048576")
+		return nil
+	}
 	if slices.Contains(from, "-t") {
 		z.token, z.resumed = "", true
 		return nil

@@ -31,6 +31,7 @@ type Linked interface {
 	CopyPlans(ctx context.Context, name string, ps []config.CopyPlan) error
 	CopiesRan(ctx context.Context, name, plan string) (copies.Pruned, error)
 	CopyDrop(ctx context.Context, name, ds string) error
+	CopiesHeld(ctx context.Context, name string) (copies.Held, error)
 }
 
 // linkedInfo is a linked system's answer, kept a short while.
@@ -144,21 +145,10 @@ func (m *Manager) planLinked(ctx context.Context, p *config.ReplicationPlan, old
 	t.Dataset = i.in.Dataset
 	pl.linked = &i
 	pl.target = reach(*t, i)
-	pub := publicKey(m.Host, t.System)
-	if pub == "" {
-		for _, c := range makeKey(t.System) {
-			pl.Commands = append(pl.Commands, showCmd(c))
-		}
-	}
-	if pub == "" || pub != i.in.Key {
-		pl.Commands = append(pl.Commands, "give "+t.System+" the key's public half, over the link")
-	}
-	if b, err := m.Host.ReadFile(sys.CopiesKnownHosts(t.System)); err != nil || string(b) != knownHosts(t.System, i.in) {
-		pl.Commands = append(pl.Commands, "write "+sys.CopiesKnownHosts(t.System)+" ("+t.System+"'s host keys, from the link)")
-	}
+	pl.Commands = append(pl.Commands, m.setUpCommands(t.System, i)...)
 	pl.Commands = append(pl.Commands, "tell "+t.System+" the plan's schedule and what to keep, over the link")
 	pl.Notes = append(pl.Notes,
-		fmt.Sprintf("Set up over the link, nothing to compare or paste: an SSH key used only for %s, which there may only add copies to %s.", t.System, t.Dataset),
+		fmt.Sprintf("Set up over the link, nothing to compare or paste: an SSH key used only for %s, which there may only add copies to %s and bring them back.", t.System, t.Dataset),
 		fmt.Sprintf("%s removes the older copies itself, and always keeps at least %s. This NAS can't delete copies there.", t.System, i.in.AlwaysKeep))
 	for _, l := range m.links() {
 		if l.Name == t.System && l.Access == systems.Full {
@@ -189,6 +179,23 @@ func showCmd(c []string) string {
 // makeKey: the folder first, which a NAS that never had a key doesn't have.
 func makeKey(system string) [][]string {
 	return [][]string{{"mkdir", "-p", "-m", "700", sys.KeysDir}, sys.CopiesKeygen(system)}
+}
+
+// setUpCommands is what setUp will do.
+func (m *Manager) setUpCommands(system string, i linkedInfo) (out []string) {
+	pub := publicKey(m.Host, system)
+	if pub == "" {
+		for _, c := range makeKey(system) {
+			out = append(out, showCmd(c))
+		}
+	}
+	if pub == "" || pub != i.in.Key {
+		out = append(out, "give "+system+" the key's public half, over the link")
+	}
+	if b, err := m.Host.ReadFile(sys.CopiesKnownHosts(system)); err != nil || string(b) != knownHosts(system, i.in) {
+		out = append(out, "write "+sys.CopiesKnownHosts(system)+" ("+system+"'s host keys, from the link)")
+	}
+	return out
 }
 
 // setUp gives the linked system this NAS's key and keeps its host keys,

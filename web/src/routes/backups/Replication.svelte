@@ -6,9 +6,10 @@
 	// (its host key trusted once its fingerprint is checked, as for sync
 	// jobs). Plan → review → apply.
 	import { api } from '#lib/api.js';
-	import { bytes } from '#lib/format.js';
+	import { bytes, size } from '#lib/format.js';
+	import BringBack from './BringBack.svelte';
 
-	let { plan = null, editing = undefined, readOnly = true, datasets = [], key = '', onclose, onsaved, onstale, when = (t) => t ?? '—', status = () => ['', 'idle'] } = $props();
+	let { plan = null, editing = undefined, readOnly = true, datasets = [], key = '', held = null, pools = [], onclose, onsaved, onstale, when = (t) => t ?? '—', status = () => ['', 'idle'] } = $props();
 
 	let form = $state(null), preview = $state(null), planned = null, planErr = $state(''), planning = $state(false), busy = $state(false), result = $state(null);
 	let confirmDelete = $state(false), runMsg = $state(''), copied = $state(false);
@@ -88,6 +89,11 @@
 		try { const j = await api.runJob({ task: 'replication', pool: plan.name, revision: plan.revision }); runMsg = `Started job ${j.id}. Follow it on the Jobs page.`; }
 		catch (e) { runMsg = e.message; onstale?.(); }
 	}
+	// held: this plan's linked system and the copies there; null until it
+	// answers (Phase 20). A row of the first dataset stands for the run.
+	const mine = $derived(plan?.target.kind === 'linked' ? (held?.datasets ?? []).filter((d) => d.plan === plan.name) : []);
+	const points = $derived(mine.find((d) => d.name === base(plan.datasets[0]))?.copies);
+	let back = $state(null), showAll = $state(false), backJob = $state(null);
 	async function copy(t) { try { await navigator.clipboard.writeText(t); copied = true; } catch { copied = false; } }
 </script>
 
@@ -182,6 +188,8 @@
 		</div>
 		{#if readOnly}<p class="small muted" style="margin: 0">Read-only mode: you can see the plan; saving needs managing mode.</p>{/if}
 	</section>
+{:else if plan && back && mine.length}
+	<BringBack system={plan.target.system} datasets={mine} plan={plan.name} start={back} {pools} {readOnly} {when} onclose={() => (back = null)} onstarted={(j) => { back = null; backJob = j; }} />
 {:else if plan}
 	<section class="card detail" aria-labelledby="pd-h">
 		<div class="row" style="align-items: flex-start">
@@ -204,13 +212,22 @@
 			</div>
 		{/if}
 		<div>
-			<h3>Restore points on {plan.target.kind === 'linked' ? plan.target.system : 'the target'} <span class="small muted">· {plan.points.length}{plan.points.length === 10 ? '+' : ''}</span></h3>
-			{#each plan.points as s (s.name)}
-				<div class="point"><span>{when(s.created)}</span><span class="mono small muted">{s.name}</span><span class="small muted spacer">{bytes(s.used_bytes)}</span></div>
+			<h3>Restore points on {plan.target.kind === 'linked' ? plan.target.system : 'the target'} <span class="small muted">· {points ? points.length : plan.points.length + (plan.points.length === 10 ? '+' : '')}</span></h3>
+			{#if points}
+				{#each showAll ? points : points.slice(0, 5) as s (s.name)}
+					<div class="point back"><span title={s.name}>{when(s.created)}</span><span class="mono small muted">{size(s.size_bytes)}</span><button class="btn sm spacer" aria-label="Bring back the copy of {when(s.created)}" onclick={() => { backJob = null; back = { dataset: base(plan.datasets[0]), copy: s.name }; }}>Bring back…</button></div>
+				{/each}
+				{#if points.length > 5 && !showAll}<button class="btn sm" style="margin-top: 6px" onclick={() => (showAll = true)}>Show all {points.length}</button>{/if}
 			{:else}
-				<p class="small muted">{plan.reading ? 'Reading the target…' : plan.target_error ? 'Not known: the target can\'t be read.' : 'No copies yet: the first run sends everything.'}</p>
-			{/each}
+				{#each plan.points as s (s.name)}
+					<div class="point"><span>{when(s.created)}</span><span class="mono small muted">{s.name}</span><span class="small muted spacer">{bytes(s.used_bytes)}</span></div>
+				{:else}
+					<p class="small muted">{plan.reading ? 'Reading the target…' : plan.target_error ? 'Not known: the target can\'t be read.' : 'No copies yet: the first run sends everything.'}</p>
+				{/each}
+				{#if plan.points.length && held && !held.ok}<p class="small muted" style="margin: 8px 0 0">A copy can't be brought back now. {held.reason}</p>{/if}
+			{/if}
 		</div>
+		{#if backJob}<p class="note info" role="status">Started job {backJob.id}: {backJob.title}. Follow it on the <a href="/jobs">Jobs page</a>.</p>{/if}
 		{#if runMsg}<p class="note info" role="status">{runMsg}</p>{/if}
 		{#if confirmDelete}
 			<p class="note warn">Delete the plan <strong>{plan.name}</strong>? Packrat stops replicating. The copies on the target stay, and so does the newest of the plan's snapshots here.</p>
@@ -255,6 +272,8 @@
 	.big-name { margin: 0; font-size: 22px; font-weight: 500; }
 	dl.facts.big { font-size: 13px; gap: 8px 16px; }
 	.point { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--bd); font-size: 13px; }
+	.point.back { align-items: center; }
+	.sm { min-height: 32px; padding: 0 10px; font-size: 13px; }
 	.keyline { word-break: break-all; }
 	.note { margin: 0; padding: 10px 12px; border-radius: 8px; font-size: 13px; line-height: 1.45; }
 	.note.warn { background: var(--ws); color: var(--wn); }

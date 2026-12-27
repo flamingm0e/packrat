@@ -1310,6 +1310,9 @@ pkr replication create <plan> --datasets POOL/DS[,…] [--recursive] --to POOL/D
 pkr replication set <plan> [the same flags] [--on]
 pkr replication delete <plan>           stop the plan; the copies and the newest snapshot here stay
 pkr replication run <plan> [--wait]     replicate now
+pkr replication copies [SYSTEM]         this NAS's copies on linked systems, those no plan here sends included
+pkr replication bring-back <plan> | --from SYSTEM [--dataset DS] [--snapshot SNAPSHOT] [--as POOL/NEW] [--wait]
+                                        bring one copy back from a linked system, as a new dataset
 ```
 
 | Flag | Meaning |
@@ -1321,9 +1324,13 @@ pkr replication run <plan> [--wait]     replicate now
 | `--port N` | The other host's SSH port (default 22) |
 | `--trust SHA256:…` | The other host's key fingerprint you checked. Without it, `pkr` shows the host's keys and asks for the first 8 characters of one. |
 | `--every`, `--at` | `manual`, `hourly` or `daily` (default, at 02:00) |
+| `--from SYSTEM` | `bring-back`: a linked system, for copies no plan here sends |
+| `--dataset DS` | `bring-back`: the dataset to bring back (needed when there's more than one) |
+| `--snapshot SNAPSHOT` | `bring-back`: which copy (default: the newest) |
+| `--as POOL/NEW` | `bring-back`: the new dataset (default: the old name with `-from-SYSTEM`). It must not exist |
 | `--keep` | How many of the plan's snapshots the target keeps: `last` (or `frequent`), `hourly`, `daily`, `weekly`, `monthly`, `yearly` |
 
-See [Backups](backups.md#replication-plans).
+`bring-back` shows its plan and asks first; it takes `--dry-run` and `--yes`. See [Backups](backups.md#replication-plans), and [Bring a copy back](backups.md#bring-a-copy-back).
 
 ### pkr sync
 
@@ -1443,12 +1450,16 @@ pkr systems copies [NAME]               linked systems whose ZFS copies are stor
 pkr systems allow-copies NAME --pool POOL [--limit 12T|none] [--always-keep daily=7] [--dry-run] [--yes]
                                         let a linked system store its copies here, or change the limit and what's always kept
 pkr systems stop-copies NAME            take no more copies from it; the ones here stay
+pkr systems hand-over NAME --from NAME@DATE [--dry-run] [--yes]
+                                        NAME was reinstalled and linked again: give it the copies the old one left here
+                                        (DATE: the day the old one was linked, as pkr systems copies NAME shows)
+pkr systems refuse-copies NAME          it isn't the one that sent the copies here: they stay, closed to it
 pkr systems remove-copies NAME [--confirm NAME]
                                         delete its copies here (type its name, or give it with --confirm)
 pkr --system NAME <command> …           run any command on a linked system, through this NAS (watch-only links refuse changes)
 ```
 
-The links are kept in `/etc/packrat/systems.toml` (root-only: it holds the tokens), and these work in read-only mode, except the `-copies` ones that change something: those need managing mode. What a command does on a linked system, that system decides in its own mode; it logs it as `local on THIS-NAS`. See [Linked systems](systems.md).
+The links are kept in `/etc/packrat/systems.toml` (root-only: it holds the tokens), and these work in read-only mode, except `hand-over` and the `-copies` ones that change something: those need managing mode. What a command does on a linked system, that system decides in its own mode; it logs it as `local on THIS-NAS`. See [Linked systems](systems.md).
 
 ```
 $ sudo pkr systems

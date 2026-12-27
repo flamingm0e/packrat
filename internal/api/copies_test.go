@@ -82,6 +82,9 @@ func TestPeerCopies(t *testing.T) {
 	if err := a.Systems.CopyKey(ctx, "vault-b", key); err != nil {
 		t.Errorf("over a watch-only link: %v", err)
 	}
+	if h, err := a.Systems.CopiesHeld(ctx, "vault-b"); err != nil || h.Datasets == nil {
+		t.Errorf("its own copies over a watch-only link: %+v %v", h, err)
+	}
 	ps := []config.CopyPlan{{Name: "p", Datasets: []string{"tank/a"}, Every: "daily", Time: "02:00", Enabled: true, Keep: config.Keep{Daily: 1}}}
 	if err := a.Systems.CopyPlans(ctx, "vault-b", ps); err != nil {
 		t.Error(err)
@@ -130,6 +133,9 @@ func TestPeerCopiesOldPackrat(t *testing.T) {
 	a, cookie, b, url, _ := linkedPair(t)
 	linkUp(t, a, cookie, b, url, systems.Watch)
 	if _, _, err := a.Systems.CopyInfo(context.Background(), "vault-b"); err == nil || !strings.Contains(err.Error(), "needs Packrat "+copies.NeedsVersion) {
+		t.Errorf("%v", err)
+	}
+	if _, err := a.Systems.CopiesHeld(context.Background(), "vault-b"); err == nil || !strings.Contains(err.Error(), "needs Packrat "+copies.BackVersion+" or newer to send copies back") {
 		t.Errorf("%v", err)
 	}
 }

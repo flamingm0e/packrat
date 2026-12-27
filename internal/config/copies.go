@@ -29,9 +29,26 @@ type CopySender struct {
 	Pool    string `toml:"pool"`
 	Dataset string `toml:"dataset"`         // POOL/replicas/NAME
 	Limit   string `toml:"limit,omitempty"` // a ZFS quota (12T); "" is none
+	// ReadBack: its account may send its own copies back (allowed since
+	// Packrat 1.12.1; the ones allowed before get it when they're saved again).
+	ReadBack bool `toml:"read_back,omitempty"`
+	// Refused: the token hash of a system that linked under this name and
+	// was refused the copies the earlier one left.
+	Refused string `toml:"refused,omitempty"`
+	// Link is what this NAS saw of the link Peer names, to tell that system
+	// from one that links under its name later.
+	Link CopyLink `toml:"link,omitzero"`
 	// AlwaysKeep: what's never removed, whatever the sender's plans say.
 	AlwaysKeep Keep       `toml:"always_keep"`
 	Plans      []CopyPlan `toml:"plan"`
+}
+
+// CopyLink describes a sender's link.
+type CopyLink struct {
+	LinkedAt    time.Time `toml:"linked_at,omitzero"`
+	LastSeen    time.Time `toml:"last_seen,omitzero"`
+	Addr        string    `toml:"addr,omitempty"`
+	Certificate string    `toml:"certificate,omitempty"` // SHA-256, AA:BB:…
 }
 
 // CopyPlan is a sender's replication plan, as it told this NAS.

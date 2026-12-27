@@ -95,12 +95,15 @@ func main() {
 	replicate := flag.String("replicate", "", "run a replication plan once (its job's unit runs this)")
 	receive := flag.Bool("receive-copies", false, "store a linked system's copy: what sshd runs for its account")
 	replRev := flag.String("rev", "", "with -replicate: the plan's revision the run was queued with")
+	bringBack := flag.String("bring-back", "", "bring a copy back from this linked system once (its job's unit runs this)")
+	backCopy := flag.String("copy", "", "with -bring-back: the copy there, dataset@snapshot")
+	backAs := flag.String("as", "", "with -bring-back: the new dataset here")
 	flag.Parse()
 	if *receive {
 		// Run by sshd as the sender's account, not root (Phase 20)
 		os.Exit(copies.Serve(os.Stdin, os.Stdout, os.Stderr))
 	}
-	if *replicate != "" {
+	if *replicate != "" || *bringBack != "" {
 		// Run by a replication job's unit, as root, through the allowlist.
 		// SIGINT (Cancel) stops zfs send and receive; receive -s keeps
 		// what arrived, and the next run resumes it.
@@ -108,7 +111,13 @@ func main() {
 		defer stop()
 		h := sys.Host{ReadOnly: func() bool { return false }, Timeout: 10 * time.Minute}
 		st := &config.Store{Dir: *configDir}
-		err := replication.Run(ctx, h, st, &systems.Manager{Store: st}, *replicate, *replRev, tz.Now(), func(l string) { fmt.Println(l) })
+		say := func(l string) { fmt.Println(l) }
+		var err error
+		if *bringBack != "" {
+			err = replication.RunBack(ctx, h, &systems.Manager{Store: st}, *bringBack, *backCopy, *backAs, say)
+		} else {
+			err = replication.Run(ctx, h, st, &systems.Manager{Store: st}, *replicate, *replRev, tz.Now(), say)
+		}
 		if err != nil {
 			fmt.Println("replication failed: " + err.Error())
 			os.Exit(1)
@@ -181,8 +190,8 @@ func main() {
 		LastSync: jobStore.LastSynced}
 	var dockerMgr *docker.Manager // set below, before any job runs
 	runner.OnFinish = func(j *jobs.Job) {
-		if j.Kind == "disk" {
-			invSvc.Invalidate() // the pool's disks changed: show it as it is now
+		if j.Kind == "disk" || j.Task == jobs.BringBack {
+			invSvc.Invalidate() // the pool's disks, or its datasets, changed: show it as it is now
 		}
 		notifier.JobFinished(j)
 		dockerMgr.JobDone(j)
@@ -312,6 +321,13 @@ func main() {
 			}
 			return &snapshots.Run{ID: j.ID, State: j.State, Outcome: j.Outcome, Result: j.Result, Finished: *j.Finished}
 		}}
+	replMgr.Speed = func(name string) int64 {
+		j, err := jobStore.LastFinished("repl-"+name, "replication")
+		if err != nil || j == nil || j.Finished == nil || j.Started == nil {
+			return 0
+		}
+		return replication.RunSpeed(j.Result, j.Finished.Sub(*j.Started))
+	}
 	runner.Replication = replJobs{replMgr}
 	mgr.Busy = runner.Busy
 	guard := &kernelguard.Guard{Host: sys.Host{ReadOnly: readOnlyNow}, Platform: plat, KV: jobStore, Managing: func() bool { return !readOnlyNow() },
@@ -362,7 +378,7 @@ func main() {
 		About: func() string { return strings.TrimSpace(plat.PrettyName + " · Packrat " + version.Version) }, URL: url}
 	replMgr.Linked = sysMgr
 	copiesMgr := &copies.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 10 * time.Minute}, Store: store, Platform: plat, KV: jobStore,
-		Managing: func() bool { return !readOnlyNow() }, Self: sysMgr.Name}
+		Managing: func() bool { return !readOnlyNow() }, Self: sysMgr.Name, Cert: systems.CertificateAt}
 	bzMgr := &beszel.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: time.Minute}, Store: store, Jobs: runner, Inventory: invSvc.Get,
 		Managing: func() bool { return !readOnlyNow() }, Arch: runtime.GOARCH}
 	pgMgr := &pangolin.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: time.Minute}, Store: store, Jobs: runner,

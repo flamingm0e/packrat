@@ -26,6 +26,7 @@ import (
 	"packrat/internal/inventory"
 	"packrat/internal/jobs"
 	"packrat/internal/manage"
+	"packrat/internal/replication"
 	"packrat/internal/status"
 	"packrat/internal/version"
 	"packrat/internal/wireguard"
@@ -65,6 +66,9 @@ Commands:
                        Let a linked system store its copies here (also changes the limit and what's kept)
   systems stop-copies NAME    Take no more copies from it (the ones here stay)
   systems remove-copies NAME  Delete its copies here [--confirm NAME]
+  systems hand-over NAME --from NAME@DATE
+                       A reinstalled NAS linked again: let it have the copies the earlier one left here
+  systems refuse-copies NAME  It isn't the same NAS: it gets none of them (they stay here)
   --system NAME …      Run any command on a linked system, through this NAS
   desktop              The default desktop, and who has changed theirs
   desktop show NAME [--share-user]
@@ -318,6 +322,10 @@ Commands:
   replication set <plan> [the same flags] [--on]
   replication delete <plan>  Delete the plan (the copies and the newest snapshot here stay)
   replication run <plan>  Replicate now [--wait]
+  replication copies [SYSTEM]  This NAS's copies on the linked systems
+  replication bring-back <plan> [--dataset POOL/DS] [--snapshot SNAPSHOT] [--as POOL/NEW] [--wait]
+                       Send one copy back from a linked system, as a new dataset (the newest unless --snapshot)
+  replication bring-back --from SYSTEM --dataset NAME …   The same, without a plan here
   sync list            rsync sync jobs, and Packrat's SSH key for them
   sync show <job>      One job: both sides, schedule, last run, versions
   sync create <job> (--push | --pull) --local DIR --remote USER@HOST:/PATH | rsync://[USER@]HOST[:PORT]/MODULE/PATH
@@ -533,7 +541,7 @@ func main() {
 		always: fs.String("always-keep", "", "systems allow-copies: what this NAS never removes, whatever the other system's plans say, e.g. daily=7")}
 	toSystem := fs.String("to-system", "", "replication create/set: send the copies to this linked system")
 	po := poolFlags{
-		as: fs.String("as", "", "pool import, pool adopt (mdadm): new name"), mount: fs.String("mount", "", "pool import, adopt, mount (mdadm): mount point"),
+		as: fs.String("as", "", "pool import, pool adopt (mdadm): new name; replication bring-back: the new dataset"), mount: fs.String("mount", "", "pool import, adopt, mount (mdadm): mount point"),
 		dryRun: fs.Bool("dry-run", false, "show the plan only"), yes: fs.Bool("yes", false, "apply without asking"),
 		readOnly: fs.Bool("read-only", false, "pool import, adopt, mount: import or mount read-only"), force: fs.Bool("force", false, "pool import (ZFS): pool last used by another host"),
 		upgrade: fs.Bool("upgrade", false, "pool import (ZFS): upgrade pool features"), fsck: fs.Bool("fsck", false, "pool import (mdadm): fsck -n before mounting"),
@@ -568,7 +576,7 @@ func main() {
 	encModel := fs.String("model", "", "enclosure set: a known case's layout, every bay empty (see pkr enclosure models)")
 	rackUnits := fs.Int("units", 0, "enclosure rack: the rack's height in U, 1-12 (default: what its modules take)")
 	rcache, rcacheSize, rcacheOn := fs.String("cache", "full", "remote mount: local cache full, writes or off"), fs.String("cache-size", "50G", "remote mount: most the cache may use"), fs.String("cache-on", "", "remote mount: the pool (its mount point) to keep the cache on")
-	ff := fileFlags{snapshot: fs.String("snapshot", "", "files ls/get/restore: as it was in this ZFS snapshot, or a backup (restic:REPOSITORY:SNAPSHOT, admins)"), replace: new(replaceFlag),
+	ff := fileFlags{snapshot: fs.String("snapshot", "", "files ls/get/restore: as it was in this ZFS snapshot, or a backup (restic:REPOSITORY:SNAPSHOT, admins); replication bring-back: which copy (the newest without it)"), replace: new(replaceFlag),
 		backups: fs.Bool("backups", false, "files versions: look in the share's restic backups (admins)")}
 	snapPlan := fs.String("plan", "", "restic snapshots: one plan's (other: another restic client's)")
 	fullCheck := fs.Bool("full", false, "restic check: read all the data, not 5%")
@@ -579,7 +587,7 @@ func main() {
 		percent: fs.Int("percent", 0, "maintenance set (SnapRAID scrub): percent of the array per run"), older: fs.Int("older", -1, "maintenance set (SnapRAID scrub): only blocks older than DAYS; files bin, files bin empty: only deletes older than DAYS"),
 		wait: fs.Bool("wait", false, "pool scrub/sync/…, disk test, stack move: follow the job until it ends")}
 	nf := notifyFlags{smtp: fs.String("smtp", "", "notify set email: SMTP server HOST[:PORT]"), security: fs.String("security", "", "notify set email: starttls (default), tls or none"),
-		user: fs.String("user", "", "notify set email: SMTP user name (asks for the password); files bin, files bin empty (admins): only this bin folder's deletes (robin, admin-alex)"), from: fs.String("from", "", "notify set email: from address; desktop default set: whose desktop to copy"),
+		user: fs.String("user", "", "notify set email: SMTP user name (asks for the password); files bin, files bin empty (admins): only this bin folder's deletes (robin, admin-alex)"), from: fs.String("from", "", "notify set email: from address; desktop default set: whose desktop to copy; systems hand-over: whose copies they were (NAME@DATE); replication bring-back: the linked system that has the copy"),
 		to: fs.String("to", "", "notify set email: to addresses, comma-separated; replication create/set: the target, POOL/DS or USER@HOST:POOL/DS"), url: fs.String("url", "", "notify set ntfy|gotify: URL (ntfy: server and topic); apps add/set: the address a tile opens"),
 		chat: fs.String("chat", "", "notify set telegram: chat ID"), level: fs.String("level", "", "notify route: critical, warning or info"),
 		secret: fs.Bool("secret", false, "notify set: ask for a new password or token"), all: fs.Bool("all", false, "alerts: show up to 1000; job dismiss: every job that needs attention")}
@@ -597,7 +605,8 @@ func main() {
 		rsync: fs.Bool("rsync", false, "user set: rsync over SSH on; share create/set: rsync for the share"), noRsync: fs.Bool("no-rsync", false, "user set: rsync off; share set: rsync off"),
 		webdav: fs.Bool("webdav", false, "share create/set: WebDAV for the share"), noWebDAV: fs.Bool("no-webdav", false, "share set: WebDAV off"),
 		share: fs.String("share", "", "user key add: an rsync key limited to this share"), keyFile: fs.String("key-file", "", "user key add: the public key file (.pub)")}
-	sf := shareFlags{dataset: fs.String("dataset", "", "share create: a new ZFS dataset POOL/NAME for the share; snapshot remove --group: only this dataset's snapshots"), path: fs.String("path", "", "share create: a folder to share"),
+	cpf.from = nf.from
+	sf := shareFlags{dataset: fs.String("dataset", "", "share create: a new ZFS dataset POOL/NAME for the share; replication bring-back: the dataset to bring back; snapshot remove --group: only this dataset's snapshots"), path: fs.String("path", "", "share create: a folder to share"),
 		rw: fs.String("rw", "", "share create/set: users and @groups with read-write access"), ro: fs.String("ro", "", "share create/set: users and @groups with read access"),
 		everyone: fs.String("everyone", "", "share create/set: none, r or rw for all users"),
 		guest:    fs.String("guest", "", "share create/set: none, r or rw for SMB guests (anyone on the network, no password)"), encryption: fs.String("encryption", "", "share create/set: SMB encryption off, desired or required"),
@@ -878,6 +887,10 @@ func main() {
 		err = cmdReplShow(c, out, at(args, 2))
 	case "replication create", "replication set", "replication delete":
 		err = cmdReplChange(c, out, args[1], at(args, 2), po, uf, mf, snf, yf, df, nf.to, *toSystem)
+	case "replication copies":
+		err = cmdHeld(c, out, at(args, 2))
+	case "replication bring-back":
+		err = cmdBringBack(c, out, replication.BackRequest{Plan: at(args, 2), System: *nf.from, Dataset: *sf.dataset, Copy: *ff.snapshot, As: *po.as}, po, mf)
 	case "replication run":
 		err = cmdRunJob(c, out, jobs.Request{Pool: at(args, 2), Task: "replication"}, po, mf)
 	case "settings list", "settings ls", "settings":
@@ -978,6 +991,10 @@ func main() {
 		err = cmdCopies(c, out, at(args, 2))
 	case "systems allow-copies", "systems stop-copies", "systems remove-copies":
 		err = cmdCopiesChange(c, out, strings.TrimSuffix(args[1], "-copies"), at(args, 2), cpf, po, uf.set)
+	case "systems hand-over":
+		err = cmdCopiesChange(c, out, "hand_over", at(args, 2), cpf, po, uf.set)
+	case "systems refuse-copies":
+		err = cmdCopiesChange(c, out, "refuse", at(args, 2), cpf, po, uf.set)
 	case "systems revoke":
 		err = cmdSystemRevoke(c, out, at(args, 2))
 	case "desktop", "desktop list", "desktops":

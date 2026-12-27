@@ -5,14 +5,16 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"packrat/internal/copies"
 )
 
 // Copies between linked systems (Phase 20): pkr systems copies |
-// allow-copies | stop-copies | remove-copies, on the NAS that stores them.
+// allow-copies | stop-copies | remove-copies, and
+// hand-over | refuse-copies, on the NAS that stores them.
 
-type copyFlags struct{ pool, limit, always *string }
+type copyFlags struct{ pool, limit, always, from *string }
 
 func getCopies(c *client) (*copies.View, []byte, error) {
 	var v copies.View
@@ -62,6 +64,11 @@ func cmdCopies(c *client, out *printer, name string) error {
 		if s.Why != "" {
 			fmt.Println("\n" + s.Why)
 		}
+		if s.Asks != nil {
+			fmt.Println()
+			out.table(asksRows(s))
+			fmt.Printf("\nThe same NAS, reinstalled: pkr systems hand-over %s --from %s\nNot yours: pkr systems refuse-copies %s\n", name, s.Asks.From, name)
+		}
 		if len(s.Plans) > 0 {
 			fmt.Println("\nIts plans:")
 			rows := [][]string{{"  PLAN", "DATASETS", "SCHEDULE", "NEWEST HERE", "KEEP"}}
@@ -89,7 +96,7 @@ func cmdCopies(c *client, out *printer, name string) error {
 }
 
 func copyState(s copies.Sender) string {
-	if w := map[string]string{"ok": "ok", "waiting": "nothing arrived yet", "overdue": "overdue", "off": "not allowed now", "unread": "can't be read"}[s.State]; w != "" {
+	if w := map[string]string{"ok": "ok", "waiting": "nothing arrived yet", "overdue": "overdue", "off": "not allowed now", "asks": "asks for its old copies", "unread": "can't be read"}[s.State]; w != "" {
 		return w
 	}
 	return s.State
@@ -100,6 +107,9 @@ func cmdCopiesChange(c *client, out *printer, action, name string, f copyFlags, 
 		return fmt.Errorf("usage: pkr systems allow-copies NAME --pool POOL [--limit 12T] [--always-keep daily=7] | stop-copies NAME | remove-copies NAME")
 	}
 	q := copies.Request{Action: action, Name: name}
+	if action == "hand_over" {
+		q.From = *f.from
+	}
 	if action == "allow" {
 		// what isn't given stays as it is
 		v, _, err := getCopies(c)
@@ -147,7 +157,13 @@ func cmdCopiesChange(c *client, out *printer, action, name string, f copyFlags, 
 		return err
 	}
 	defer unmute()
-	fmt.Println(map[string]string{"allow": "Allow copies from ", "stop": "Stop taking copies from ", "remove": "Remove the copies of "}[action] + name)
+	fmt.Println(map[string]string{"allow": "Allow copies from ", "stop": "Stop taking copies from ", "remove": "Remove the copies of ",
+		"hand_over": "Hand over the copies here to ", "refuse": "Refuse the copies here to "}[action] + name)
+	if action == "hand_over" {
+		if err := showAsks(c, name); err != nil {
+			return err
+		}
+	}
 	if len(pl.Commands) > 0 {
 		fmt.Println("\nWhat Packrat will change here:")
 		for _, x := range pl.Commands {
@@ -163,6 +179,9 @@ func cmdCopiesChange(c *client, out *printer, action, name string, f copyFlags, 
 	if *po.dryRun {
 		fmt.Println("\n(dry run: nothing was changed)")
 		return nil
+	}
+	if action == "hand_over" && q.From == "" {
+		return fmt.Errorf("a name proves nothing: check that you reinstalled %s yourself, then say whose copies these were: --from %s", name, pl.From)
 	}
 	switch {
 	case action == "remove":
@@ -204,4 +223,38 @@ func cmdCopiesChange(c *client, out *printer, action, name string, f copyFlags, 
 		}
 	}
 	return nil
+}
+
+// showAsks prints what an admin compares before handing copies over.
+func showAsks(c *client, name string) error {
+	v, _, err := getCopies(c)
+	if err != nil {
+		return err
+	}
+	for _, s := range v.Senders {
+		if s.Name == name && s.Asks != nil {
+			fmt.Println()
+			(&printer{}).table(asksRows(s))
+		}
+	}
+	return nil
+}
+
+func asksRows(s copies.Sender) [][]string {
+	day := func(t *time.Time) string {
+		if t == nil {
+			return "not noted"
+		}
+		return t.Local().Format("2 Jan 2006 15:04")
+	}
+	cert := func(f string) string {
+		if f == "" {
+			return "not known"
+		}
+		return f
+	}
+	a := s.Asks
+	return [][]string{{"", "THE OLD " + strings.ToUpper(s.Name), "THE ONE THAT ASKS"}, {"Linked", day(a.Old.LinkedAt), day(a.Now.LinkedAt)}, {"Last seen", day(a.Old.LastSeen), day(a.Now.LastSeen)},
+		{"From", orDash(a.Old.Addr), orDash(a.Now.Addr)}, {"Certificate", cert(a.Old.Certificate), cert(a.Now.Certificate)},
+		{"Here", fmt.Sprintf("%d datasets, %s", len(s.Datasets), bytes(s.Used)), "no copies yet"}}
 }

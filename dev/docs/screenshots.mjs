@@ -437,6 +437,14 @@ const SHOTS = [
 	{ name: 'backups-copies', extra: true, path: '/backups?copies=vault-dev', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 1500))'] },
 	{ name: 'systems-copies', extra: true, path: '/system?show=systems', size: desk, theme: 'aurora', full: true,
 		steps: ['new Promise((r) => setTimeout(r, 2500))', clickExact('Change…'), 'new Promise((r) => setTimeout(r, 2500))'] },
+	// Bringing a copy back (part 3): the form on the sender, and on the
+	// receiver the question about a system reinstalled and linked again
+	{ name: 'backups-bring-back', extra: true, path: '/backups?plan=photos-backup', size: desk, theme: 'aurora', full: true,
+		steps: ['new Promise((r) => setTimeout(r, 4000))', clickExact('Bring back…'), 'new Promise((r) => setTimeout(r, 5000))'] },
+	// on the reinstalled one, once its copies are handed over
+	{ name: 'backups-held', extra: true, path: '/backups', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 5000))',
+		`[...document.querySelectorAll('button')].filter((e) => e.textContent.includes('No plan here')).pop()?.click()`, 'new Promise((r) => setTimeout(r, 800))'] },
+	{ name: 'backups-takeover', extra: true, path: '/backups?copies=vault-deb', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 2500))'] },
 	{ name: 'backups-phone', extra: true, path: '/backups?plan=hourly', size: phone, theme: 'aurora', full: true },
 	// docker*: managing mode, whoami and dozzle adopted, media stopped (docs/docker.md, "Screenshots")
 	// editing whoami's compose file (docs/docker.md, Screenshots): whoami adopted, on port 8090

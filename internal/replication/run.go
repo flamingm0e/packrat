@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -98,6 +100,7 @@ type run struct {
 	snap        string
 	part, parts int
 	waits       bool // the last transfer can be resumed later
+	lost        bool // the last transfer lost its connection
 	sent        int64
 	lastShown   time.Time
 	linked      Linked // a linked target
@@ -173,7 +176,11 @@ func (r *run) dataset(ds, tgt string) error {
 		send = append(send, "-i", "@"+base)
 	}
 	send = append(send, ds+"@"+r.snap)
-	if err := r.pipe(send, Zfs(p.Target, receiveArgs(tgt)...)); err != nil {
+	err = r.pipe(send, Zfs(p.Target, receiveArgs(tgt)...))
+	if errors.Is(err, errProps) {
+		err = r.arrived(ds, tgt)
+	}
+	if err != nil {
 		return err
 	}
 	rr := []string{"destroy"}
@@ -220,12 +227,71 @@ func (r *run) dataset(ds, tgt string) error {
 	return nil
 }
 
+// errProps: a linked system's zfs stored a copy, but failed because its
+// account there may not set some property.
+var errProps = errors.New("some properties weren't set there")
+
+var propsRE = regexp.MustCompile(`^cannot (set|receive \S+) property .*: permission denied$`)
+
+// propsOnly: that is all zfs receive complained of. It happens to encrypted
+// datasets sent with -R: where the key is loaded from (keylocation) isn't
+// the sender's to set on another NAS, and the copy opens without it.
+func propsOnly(err error) bool {
+	var ee *sys.ExitError
+	if !errors.As(err, &ee) || !strings.HasPrefix(ee.Cmd, "zfs receive on ") || ee.Code != 1 || strings.TrimSpace(ee.Stderr) == "" {
+		return false
+	}
+	for _, l := range strings.Split(strings.TrimSpace(ee.Stderr), "\n") {
+		if !propsRE.MatchString(strings.TrimSpace(l)) {
+			return false
+		}
+	}
+	return true
+}
+
+// arrived checks that the run's snapshot of ds, and of every dataset inside
+// it that has one, is there.
+func (r *run) arrived(ds, tgt string) error {
+	o, err := r.h.Run(r.ctx, "zfs", "list", "-H", "-o", "name", "-t", "snapshot", "-r", ds)
+	if err != nil {
+		return explain(config.ReplTarget{}, err)
+	}
+	for _, l := range strings.Split(string(o), "\n") {
+		l, _, _ = strings.Cut(l, "\t")
+		d, s, _ := strings.Cut(l, "@")
+		if s != r.snap {
+			continue
+		}
+		t := tgt + strings.TrimPrefix(d, ds)
+		got, _, err := listSnaps(r.ctx, r.h, r.p, t, true)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(got, func(x snap) bool { return x.name == r.snap }) {
+			return fmt.Errorf("%s didn't arrive as %s", d, t)
+		}
+	}
+	r.out("  the copy is there; its key's location isn't stored with it, and isn't needed")
+	return nil
+}
+
+// lostLine: the connection a transfer came over ended, or couldn't be made
+// for now: worth trying again soon. Not when the other side refuses.
+func lostLine(err error) bool {
+	var ee *sys.ExitError
+	return errors.As(err, &ee) && strings.HasPrefix(ee.Cmd, "zfs send on ") && interrupted(err) &&
+		!strings.Contains(ee.Stderr, "Permission denied") && !strings.Contains(ee.Stderr, "Host key verification failed")
+}
+
 // interrupted: a transfer ended for a reason that passes (no space there,
 // a lost connection), so what arrived is worth resuming.
 func interrupted(err error) bool {
 	var ee *sys.ExitError
 	if !errors.As(err, &ee) {
 		return false
+	}
+	if strings.HasPrefix(ee.Cmd, "zfs send on ") {
+		return ee.Code == 255 || ee.Code == -1
 	}
 	return strings.Contains(ee.Stderr, "quota exceeded") || strings.Contains(ee.Stderr, "out of space") ||
 		strings.HasPrefix(ee.Cmd, "zfs receive on ") && (ee.Code == 255 || ee.Code == -1)
@@ -264,9 +330,14 @@ func (r *run) pipe(send, recv []string) error {
 	})
 	if err != nil {
 		if r.ctx.Err() != nil {
-			return errors.New("stopped: what arrived so far is kept, and the next run resumes from there")
+			return errors.New("stopped: what arrived so far is kept, and the next time goes on from there")
 		}
-		r.waits = interrupted(err)
+		if r.linked != nil && propsOnly(err) {
+			r.sent += total
+			r.out(fmt.Sprintf("  sent %s", size(total)))
+			return errProps
+		}
+		r.waits, r.lost = interrupted(err), lostLine(err)
 		return explain(r.p.Target, err)
 	}
 	if total > 0 {

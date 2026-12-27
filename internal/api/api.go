@@ -321,6 +321,9 @@ func (s *Server) Handler() http.Handler {
 	if s.Replication != nil {
 		mux.HandleFunc("GET /api/v1/replication", s.replicationOverview)
 		mux.HandleFunc("GET /api/v1/replication/systems", s.replicationSystems)
+		mux.HandleFunc("GET /api/v1/replication/held", s.replicationHeld)
+		mux.HandleFunc("POST /api/v1/replication/bring-back/plan", s.planBringBack)
+		mux.HandleFunc("POST /api/v1/replication/bring-back/apply", s.changes(s.applyBringBack))
 		mux.HandleFunc("POST /api/v1/replication/plan", s.planReplication)
 		mux.HandleFunc("POST /api/v1/replication/apply", s.changes(s.applyReplication))
 	}
@@ -524,6 +527,7 @@ func (s *Server) Handler() http.Handler {
 			mux.HandleFunc("POST /api/v1/copies/plan", s.planCopies)
 			mux.HandleFunc("POST /api/v1/copies/apply", s.changes(s.applyCopies))
 			mux.HandleFunc("GET /api/v1/systems/peer/copies", s.peerCopies)
+			mux.HandleFunc("GET /api/v1/systems/peer/copies/held", s.peerCopiesHeld)
 			mux.HandleFunc("POST /api/v1/systems/peer/copies/key", s.changes(s.peerCopiesCall(s.peerCopiesKey)))
 			mux.HandleFunc("POST /api/v1/systems/peer/copies/plans", s.peerCopiesCall(s.peerCopiesPlans))
 			mux.HandleFunc("POST /api/v1/systems/peer/copies/ran", s.changes(s.peerCopiesCall(s.peerCopiesRan)))

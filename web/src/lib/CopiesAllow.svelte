@@ -68,13 +68,16 @@
 <div class="cp">
 	<div class="top">
 		<div class="tx"><strong id="cp-{name}">May store backup copies here</strong>
-			<span class="small muted">{name} can send its ZFS copies to a pool on this NAS. It can't change or delete them afterward.</span></div>
-		<button type="button" class="switch" role="switch" aria-checked={open === 'allow' ? true : open === 'stop' ? false : on} aria-labelledby="cp-{name}" disabled={!view || busy} onclick={flip}><span class="track" aria-hidden="true"><span></span></span></button>
+			<span class="small muted">{name} can send its ZFS copies to a pool on this NAS. It can bring them back, but not change or delete them.</span></div>
+		<button type="button" class="switch" role="switch" aria-checked={open === 'allow' ? true : open === 'stop' ? false : on} aria-labelledby="cp-{name}" disabled={!view || busy || !!sender?.asks} onclick={flip}><span class="track" aria-hidden="true"><span></span></span></button>
 	</div>
 	{#if on && !open}
 		<div class="row small" style="gap: 8px 12px; flex-wrap: wrap"><span class="muted">Copies go to <span class="mono">{sender.dataset}</span> · {sender.limit ? `at most ${limitText(sender.limit)}` : 'no limit'} · always keeps {keepText(sender.always_keep)}</span>
 			<button class="btn sm spacer" onclick={show}>Change…</button><a class="btn sm" href="/backups?copies={encodeURIComponent(name)}">See the copies</a></div>
 		{#if sender.why}<p class="note warn">{sender.why}</p>{/if}
+		{#if !sender.why && !sender.read_back}<p class="note info">{name} can't bring its copies back yet: it was allowed before Packrat could do that. To let it, choose Change… and save.</p>{/if}
+	{:else if sender?.asks && !open}
+		<p class="note {sender.asks.refused ? 'info' : 'warn'}">{sender.why} <a href="/backups?copies={encodeURIComponent(name)}">{sender.asks.refused ? 'See the copies' : 'Answer it'}</a></p>
 	{:else if sender && !open}
 		<p class="small muted" style="margin: 0">{sender.why} <a href="/backups?copies={encodeURIComponent(name)}">See the copies</a></p>
 	{/if}

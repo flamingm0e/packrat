@@ -116,6 +116,19 @@ func (s *Server) peerCopies(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, in)
 }
 
+func (s *Server) peerCopiesHeld(w http.ResponseWriter, r *http.Request) {
+	name, ok := peerOnly(w, r)
+	if !ok {
+		return
+	}
+	h, err := s.Copies.Held(r.Context(), name)
+	if err != nil {
+		writeCopiesError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h)
+}
+
 // PeerCopies is what a linked system sends about its copies here.
 type PeerCopies struct {
 	Key     string            `json:"key,omitempty"`     // …/key

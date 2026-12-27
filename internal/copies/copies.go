@@ -6,8 +6,8 @@
 //
 // Each sender has an account of its own. sshd holds it to one command
 // (packratd -receive-copies, see serve.go), ZFS to receiving into its own
-// dataset, POOL/replicas/SENDER: it can't change, read back or destroy
-// what is there. Old copies are removed here (see prune.go), by the
+// dataset, POOL/replicas/SENDER, and sending its own copies back: it can't
+// change or destroy what is there. Old copies are removed here (see prune.go), by the
 // sender's plans but never below what this NAS always keeps.
 package copies
 
@@ -31,6 +31,7 @@ import (
 	"packrat/internal/platform"
 	"packrat/internal/signin"
 	"packrat/internal/snapshots"
+	"packrat/internal/stale"
 	"packrat/internal/steps"
 	"packrat/internal/sys"
 	"packrat/internal/tz"
@@ -43,6 +44,9 @@ const GateDir = "/run/packrat/copies"
 
 // NeedsVersion is the first Packrat that stores copies for linked systems.
 const NeedsVersion = "1.12"
+
+// BackVersion is the first Packrat that sends them back.
+const BackVersion = "1.12.1"
 
 // KV keeps when each copy arrived.
 type KV interface {
@@ -60,7 +64,11 @@ type Manager struct {
 	Self     func() string // this NAS's name, for messages
 	GateDir  string        // default GateDir
 	Now      func() time.Time
+	// Cert reads the certificate of the Packrat at an address ("": none
+	// answered). nil: not asked.
+	Cert func(ctx context.Context, addr string) string
 
+	certs  stale.Cache[string] // by link and address
 	mu     sync.Mutex
 	seenMu sync.Mutex
 }
@@ -134,9 +142,9 @@ func (m *Manager) sync() error {
 	if err != nil {
 		return m.closeAll(err)
 	}
+	errs := []error{m.noteLinks(c, sy)}
 	dir := m.gateDir()
 	want := map[string]string{}
-	var errs []error
 	for _, s := range c.Senders {
 		if !sys.CopiesAccount(s.Account) {
 			continue
@@ -197,7 +205,7 @@ func keyText(key string) string {
 	if key == "" {
 		return noKey
 	}
-	return "# Written by Packrat: a linked system's key, for storing its copies only.\nrestrict " + key + "\n"
+	return "# Written by Packrat: a linked system's key, for storing its copies and reading them back only.\nrestrict " + key + "\n"
 }
 
 func (m *Manager) writeKey(account, key string) error {
@@ -214,7 +222,8 @@ func (m *Manager) writeKey(account, key string) error {
 func ConfText() string {
 	var b strings.Builder
 	b.WriteString(`# Written by Packrat: the accounts linked systems store their copies with
-# (System > Systems). Keys only, and only one command: receiving copies.
+# (System > Systems). Keys only, and only one command: receiving copies,
+# and sending a system its own copies back.
 Match User ` + sys.CopiesAccountPrefix + "*\n")
 	for _, l := range []string{
 		"AuthorizedKeysFile " + sys.CopiesKeysDir + "%u",
@@ -241,7 +250,10 @@ const confOff = "# Written by Packrat: no linked system stores copies here.\n"
 
 // Request changes what a linked system may store here.
 type Request struct {
-	Action string `json:"action"` // allow (also changes the settings), stop, remove
+	// Action: allow (also changes the settings), stop, remove; and for a
+	// system that linked again under the name of one whose copies are here,
+	// hand_over (they're its copies now) or refuse.
+	Action string `json:"action"`
 	Name   string `json:"name"`
 	Pool   string `json:"pool,omitempty"`
 	// Limit: the most space its copies may take, as ZFS writes it (12T);
@@ -251,7 +263,9 @@ type Request struct {
 	// as it is).
 	AlwaysKeep *config.Keep `json:"always_keep,omitempty"`
 	// Confirm: remove, the system's name typed.
-	Confirm  string `json:"confirm,omitempty"`
+	Confirm string `json:"confirm,omitempty"`
+	// From: hand_over, whose copies they were (Takeover.From).
+	From     string `json:"from,omitempty"`
 	Revision string `json:"revision,omitempty"`
 }
 
@@ -264,7 +278,10 @@ type Plan struct {
 	Pkr      string   `json:"pkr"`
 	Notes    []string `json:"notes,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
-	Revision string   `json:"revision"`
+	// From names the system whose copies are handed over: NAME@DATE, the
+	// day it was linked.
+	From     string `json:"from,omitempty"`
+	Revision string `json:"revision"`
 
 	sender config.CopySender
 	before string
@@ -293,7 +310,7 @@ func jsonOf(v any) string { b, _ := json.Marshal(v); return string(b) }
 // stable is a sender without what its own system sends (key, plans): that
 // may change between a review and its apply.
 func stable(s config.CopySender) string {
-	s.Key, s.Plans = "", nil
+	s.Key, s.Plans, s.Link = "", nil, config.CopyLink{}
 	return jsonOf(s)
 }
 
@@ -395,6 +412,10 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		if err := m.planAllow(ctx, q, c, old, known, peer, pl); err != nil {
 			return nil, err
 		}
+	case "hand_over", "refuse":
+		if err := m.planTakeover(ctx, q, c, old, known, peer, linked, pl); err != nil {
+			return nil, err
+		}
 	case "stop", "remove":
 		if !known {
 			return nil, inputErr("%s doesn't store copies here", q.Name)
@@ -420,7 +441,7 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		}
 		pl.Notes = append(pl.Notes, q.Name+" may no longer store copies here. Its plans fail from the next run on: turn them off there.")
 	default:
-		return nil, inputErr("unknown action %q (allow, stop, remove)", q.Action)
+		return nil, inputErr("unknown action %q (allow, stop, remove, hand_over, refuse)", q.Action)
 	}
 	for _, s := range pl.steps {
 		if s.Path != "" {
@@ -522,13 +543,24 @@ func (m *Manager) planAllow(ctx context.Context, q Request, c config.Copies, old
 			pl.Warnings = append(pl.Warnings, "Its copies take more than that already: nothing more arrives until old ones are removed or the limit is raised.")
 		}
 	}
-	if !there || !account || !linkOpen(old, config.Systems{Peers: []config.SystemPeer{peer}}) {
+	s.ReadBack, s.Refused = true, ""
+	if !there || !account || !old.ReadBack || !linkOpen(old, config.Systems{Peers: []config.SystemPeer{peer}}) {
 		add(sys.CopiesAllow(s.Account, s.Dataset)...)
 	}
 	if old.Peer != s.Peer {
-		s.Key = "" // another link: its system sends its key again
-		if there {
-			pl.Warnings = append(pl.Warnings, fmt.Sprintf("%s holds copies already, from the system that was linked as %s before. The one linked now can add to them. Allow this only if it's the same NAS, or its replacement.", s.Dataset, q.Name))
+		// another link: its system sends its key again
+		s.Key, s.Link = "", linkOf(peer)
+		if there && q.Action == "allow" {
+			names, err := m.children(ctx, s.Dataset)
+			switch {
+			case err != nil:
+				return fmt.Errorf("reading %s: %w", s.Dataset, err)
+			case len(names) > 0 && known:
+				// it would read them too: its own question, with whose they are
+				return inputErr("%s holds copies the earlier %s left. If the one linked now is the same NAS, hand them over in Backups › Copies from other systems (pkr systems hand-over %s --from %s). If it isn't, remove those copies first, or link it under another name", s.Dataset, q.Name, q.Name, fromOf(old))
+			case len(names) > 0:
+				pl.Warnings = append(pl.Warnings, fmt.Sprintf("%s holds copies already, and this NAS has no record of who sent them. %s can add to them and read them. Allow this only if they're its own.", s.Dataset, q.Name))
+			}
 		}
 	}
 	m.sshSteps(ctx, pl)
@@ -536,8 +568,11 @@ func (m *Manager) planAllow(ctx context.Context, q Request, c config.Copies, old
 	if s.Limit != "" {
 		lim = ", up to " + s.Limit
 	}
+	if known && !old.ReadBack && linkOpen(old, config.Systems{Peers: []config.SystemPeer{peer}}) {
+		pl.Notes = append(pl.Notes, fmt.Sprintf("New: %s can also bring its own copies back. It was allowed before Packrat %s, which added that.", q.Name, BackVersion))
+	}
 	pl.Notes = append(pl.Notes,
-		fmt.Sprintf("Copies from %s go to %s%s. It can't change or delete them afterward: this NAS removes old ones, as %s's plans ask, but always keeps at least %s.", q.Name, s.Dataset, lim, q.Name, snapshots.KeepText(s.AlwaysKeep)),
+		fmt.Sprintf("Copies from %s go to %s%s. It can bring them back, but can't change or delete them: this NAS removes old ones, as %s's plans ask, but always keeps at least %s.", q.Name, s.Dataset, lim, q.Name, snapshots.KeepText(s.AlwaysKeep)),
 		"They arrive over SSH. If this NAS's firewall is on, SSH has to be open to "+q.Name+".")
 	if peer.Access == "full" {
 		pl.Warnings = append(pl.Warnings, fmt.Sprintf("%s has full control of this NAS, so someone who takes over %s could still delete the copies. Make it watch only: storing copies works either way.", q.Name, q.Name))
@@ -608,6 +643,9 @@ func (m *Manager) Apply(ctx context.Context, q Request) (*Result, error) {
 	if q.Revision != pl.Revision {
 		return nil, ErrStale
 	}
+	if q.Action == "hand_over" && q.From != pl.From {
+		return nil, inputErr("say whose copies you hand over: %s", pl.From)
+	}
 	if q.Action == "remove" && q.Confirm != q.Name {
 		return nil, inputErr("type %s to remove its copies", q.Name)
 	}
@@ -627,11 +665,11 @@ func (m *Manager) Apply(ctx context.Context, q Request) (*Result, error) {
 			if ok {
 				s.Plans = cur.Plans
 				if s.Peer == cur.Peer {
-					s.Key = cur.Key
+					s.Key, s.Link = cur.Key, cur.Link
 				}
 			}
 			for i := range s.Plans {
-				if s.Allowed && !cur.Allowed {
+				if s.Allowed && (!cur.Allowed || cur.Peer != s.Peer) {
 					s.Plans[i].Since = m.now().UTC() // nothing was due while it was off
 				}
 			}
@@ -646,7 +684,8 @@ func (m *Manager) Apply(ctx context.Context, q Request) (*Result, error) {
 		}
 		return err
 	}
-	if q.Action != "allow" {
+	opens := q.Action == "allow" || q.Action == "hand_over"
+	if !opens {
 		// first what lets copies in, then the copies
 		if err := save(); err != nil {
 			return fail(err)
@@ -657,12 +696,14 @@ func (m *Manager) Apply(ctx context.Context, q Request) (*Result, error) {
 	if err != nil {
 		return fail(err)
 	}
-	switch q.Action {
-	case "allow":
+	switch {
+	case opens:
 		if err := save(); err != nil {
 			return fail(err)
 		}
-	case "remove":
+		// known from the start, for the day another system asks for these
+		m.noteCert(ctx, pl.sender)
+	case q.Action == "remove":
 		if err := m.Store.UpdateCopies(func(c *config.Copies) error {
 			c.Senders = slices.DeleteFunc(c.Senders, func(x config.CopySender) bool { return x.Name == q.Name })
 			return nil
@@ -681,7 +722,10 @@ type Info struct {
 	Name    string `json:"name"`
 	Allowed bool   `json:"allowed"`
 	// Reason: why it can't store copies now, for a person there.
-	Reason   string   `json:"reason,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// Waits: copies of an earlier system of its name are here, and an admin
+	// hasn't said yet whether they're its own.
+	Waits    bool     `json:"waits,omitempty"`
 	Pool     string   `json:"pool,omitempty"`
 	Dataset  string   `json:"dataset,omitempty"`
 	Account  string   `json:"account,omitempty"`
@@ -725,6 +769,13 @@ func (m *Manager) Info(ctx context.Context, name string) (Info, error) {
 		if ps, err := m.pools(ctx); err == nil && len(ps) == 0 {
 			in.Reason = "Has no ZFS pool, so it can't receive these copies."
 			return in, nil
+		}
+		if p, linked := peerOf(sy, name); ok && linked && p.TokenHash != s.Peer && p.TokenHash != s.Refused {
+			if names, err := m.children(ctx, s.Dataset); err == nil && len(names) > 0 {
+				in.Waits = true
+				in.Reason = fmt.Sprintf("Holds the copies an earlier %s left, and waits for its admin to say they're this NAS's: on %s, Backups › Copies from other systems.", name, m.Self())
+				return in, nil
+			}
 		}
 		in.Reason = fmt.Sprintf("Doesn't store copies for this NAS yet. Allow it on %s: System › Systems.", m.Self())
 		return in, nil

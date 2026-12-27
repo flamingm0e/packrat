@@ -1,6 +1,10 @@
 package sys
 
 import (
+	"bytes"
+	"compress/zlib"
+	"encoding/hex"
+	"io"
 	"path"
 	"regexp"
 	"slices"
@@ -49,9 +53,9 @@ func CopiesKey(system string) string        { return KeysDir + "/copies_" + syst
 func CopiesKnownHosts(system string) string { return CopiesKnownDir + system }
 
 // CopiesRights are the ZFS rights a sender's account has on its dataset:
-// enough to receive. Not destroy, and not quota: with it the account
-// could lift its own limit.
-var CopiesRights = []string{"receive", "create", "mount", "readonly", "mountpoint", "sharenfs", "sharesmb", "compression", "recordsize", "atime", "xattr", "acltype"}
+// enough to receive, and to send its own copies back. Not destroy, and not
+// quota: with it the account could lift its own limit.
+var CopiesRights = []string{"send", "receive", "create", "mount", "readonly", "mountpoint", "sharenfs", "sharesmb", "compression", "recordsize", "atime", "xattr", "acltype"}
 
 // CopiesUseradd makes a sender's account: no password, no home of its
 // own, and a shell only because sshd runs the forced command with it.
@@ -100,7 +104,7 @@ func copiesWrite(name string, args []string) bool {
 		return ok && copiesSystem.MatchString(sys) && is(CopiesKeygen(sys))
 	case "ssh":
 		inner, ok := copiesSSHInner(args)
-		return ok && len(inner) > 0 && inner[0] == "receive" && replZfsWrite(inner)
+		return ok && len(inner) > 0 && (inner[0] == "receive" && replZfsWrite(inner) || copiesSend(inner) != "")
 	case "zfs":
 		ds := args[n-1]
 		switch args[0] {
@@ -151,15 +155,17 @@ func copiesFile(p string) bool {
 // CopiesSSH is the ssh command a run reaches a linked system with,
 // followed by the zfs command to run there. HostKeyAlias: its host keys
 // are kept under its name, whatever address the link has.
+// ServerAliveInterval: a copy coming back only listens, and would wait
+// forever for a system that's gone.
 func CopiesSSH(system, user, host string, port int, zfs ...string) []string {
 	return append([]string{"ssh", "-i", CopiesKey(system), "-p", strconv.Itoa(port), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
 		"-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=" + CopiesKnownHosts(system),
-		"-o", "HostKeyAlias=" + strings.ToLower(system), user + "@" + host, "zfs"}, zfs...)
+		"-o", "HostKeyAlias=" + strings.ToLower(system), "-o", "ServerAliveInterval=30", user + "@" + host, "zfs"}, zfs...)
 }
 
 // copiesSSHInner checks ssh's arguments and returns the zfs arguments.
 func copiesSSHInner(args []string) ([]string, bool) {
-	const at = 16 // user@host
+	const at = 18 // user@host
 	if len(args) < at+3 {
 		return nil, false
 	}
@@ -176,7 +182,7 @@ func copiesSSHInner(args []string) ([]string, bool) {
 		return nil, false
 	}
 	inner := args[at+2:]
-	if anyArg(inner, func(a string) bool { return !plainArg.MatchString(a) }) {
+	if anyArg(inner, func(a string) bool { return !plainArg.MatchString(a) && !resumeToken(a) }) {
 		return nil, false
 	}
 	return inner, slices.Equal(CopiesSSH(system, user, host, port, inner...)[1:], args)
@@ -184,11 +190,16 @@ func copiesSSHInner(args []string) ([]string, bool) {
 
 // CopiesServed reports whether the command a sender asked for over SSH is
 // one that packratd -receive-copies runs for the dataset ds: receive a
-// copy into ds, or read the names and the snapshots there. args are zfs's.
+// copy into ds, send one of those copies back, or read the names and the
+// snapshots there. args are zfs's.
 func CopiesServed(ds string, args []string) bool {
 	n := len(args)
 	if !copiesDataset(ds) || n < 2 {
 		return false
+	}
+	if args[0] == "send" {
+		from, _, _ := strings.Cut(copiesSend(args), "@")
+		return strings.HasPrefix(from, ds+"/") && path.Clean(from) == from
 	}
 	t := args[n-1]
 	if !DatasetName(t) || strings.Contains(t, "@") || path.Clean(t) != t {
@@ -209,4 +220,70 @@ func CopiesServed(ds string, args []string) bool {
 // ReplListArgs lists a copy's snapshots, oldest first.
 func ReplListArgs(ds string) []string {
 	return []string{"list", "-Hp", "-t", "snapshot", "-o", "name,creation,used", "-s", "createtxg", "-d", "1", ds}
+}
+
+// CopiesSend is zfs send's arguments for one whole copy, as it is stored
+// (raw: an encrypted one stays encrypted), and CopiesResume for the rest of
+// one that was interrupted.
+func CopiesSend(copy string) []string    { return []string{"send", "-w", "-P", "-v", copy} }
+func CopiesResume(token string) []string { return []string{"send", "-P", "-v", "-t", token} }
+
+// copiesSend is the copy (dataset@snapshot) that zfs's args send back, ""
+// when they aren't one of those two commands.
+func copiesSend(args []string) string {
+	if len(args) != 5 || args[0] != "send" {
+		return ""
+	}
+	last := args[4]
+	if slices.Equal(args, CopiesResume(last)) {
+		return ResumeCopy(last)
+	}
+	if slices.Equal(args, CopiesSend(last)) && replSnapArg(last, false) {
+		return last
+	}
+	return ""
+}
+
+func resumeToken(s string) bool { return len(s) <= 8192 && replToken.MatchString(s) }
+
+// ResumeCopy is the copy (dataset@snapshot) a resume token of zfs receive
+// goes on with, "" when it can't be told. The token holds a packed nvlist;
+// its string "toname" is what zfs send will open.
+func ResumeCopy(token string) string {
+	if !resumeToken(token) {
+		return ""
+	}
+	raw, err := hex.DecodeString(token[strings.LastIndexByte(token, '-')+1:])
+	if err != nil {
+		return ""
+	}
+	z, err := zlib.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return ""
+	}
+	b, err := io.ReadAll(io.LimitReader(z, 1<<16))
+	key := []byte("toname\x00\x00") // a name is padded to 8 bytes
+	if err != nil || bytes.Count(b, []byte("toname")) != 1 {
+		return ""
+	}
+	_, v, ok := bytes.Cut(b, key)
+	if !ok {
+		return ""
+	}
+	name, _, ok := bytes.Cut(v, []byte{0})
+	if !ok || !replSnapArg(string(name), false) {
+		return ""
+	}
+	return string(name)
+}
+
+// BackRunCmd is what the unit of a bring-back job runs: it gets copy
+// (dataset@snapshot) from a linked system as the new dataset as.
+func BackRunCmd(system, copy, as string) []string {
+	return []string{path.Join(SelfDir(), "packratd"), "-bring-back", system, "-copy", copy, "-as", as}
+}
+
+func backJobCommand(inner []string) bool {
+	return len(inner) == 7 && SelfDir() != "" && copiesSystem.MatchString(inner[2]) && replSnapArg(inner[4], false) && ChildDataset(inner[6]) &&
+		slices.Equal(inner, BackRunCmd(inner[2], inner[4], inner[6]))
 }

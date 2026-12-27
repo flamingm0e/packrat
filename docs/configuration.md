@@ -20,7 +20,7 @@ Packrat keeps its settings as plain files in `/etc/packrat`. `packratd` writes t
 | `enclosure.toml` | Where each disk sits: groups of bays, each bay with a disk's `/dev/disk/by-id/…` path or none, and the known case the layout is, if it is one, or the 10-inch rack it was built as; the format is in [`pkr enclosure`](cli.md#pkr-enclosure) |
 | `desktops/` | Each person's desktop: `default.toml` (the default desktop), `admins/<name>.toml` and `users/<name>.toml`; the file format is in [The desktop](desktop.md#saved-on-the-nas) |
 | `systems.toml` | Linked systems: the links this NAS holds and the systems that may open it, with their tokens (mode 0600; see below) |
-| `copies.toml` | Linked systems that store their ZFS copies here (mode 0600; see [Linked systems](systems.md#let-a-linked-system-store-its-copies-here)): pool, dataset, limit, what's always kept, the account and public key, and the plans each one sends |
+| `copies.toml` | Linked systems that store their ZFS copies here (mode 0600; see [Linked systems](systems.md#let-a-linked-system-store-its-copies-here)): pool, dataset, limit, what's always kept, the account and public key, the plans each one sends, whether it may read its copies back (`read_back`), and its link when last seen (`[sender.link]`: date, address, certificate), to compare when a system of the same name links again |
 | `proxy.toml` | The reverse proxy: names for apps and how each gets its certificate (see below) |
 | `ddns.toml` | Dynamic DNS: the provider and the name kept pointing at the public address (see below) |
 | `beszel.toml` | The Beszel agent: the hub it reports to, and whether it shows containers (see below) |

@@ -3,6 +3,7 @@ package systems
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"time"
@@ -23,6 +24,10 @@ func (m *Manager) peerCall(ctx context.Context, name, method, path string, body,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	needs, to := copies.NeedsVersion, "store copies"
+	if path == "/held" {
+		needs, to = copies.BackVersion, "send copies back"
+	}
 	err = call(ctx, m.linked(l), method, l.URL+"/api/v1/systems/peer/copies"+path, l.Token, body, out)
 	var re *remoteError
 	var cc *CertChanged
@@ -37,7 +42,7 @@ func (m *Manager) peerCall(ctx context.Context, name, method, path string, body,
 			v = " (it has " + s.Version + ")"
 		}
 		m.mu.Unlock()
-		err = inputErr("%s needs Packrat %s or newer to store copies%s: update it first", name, copies.NeedsVersion, v)
+		err = inputErr("%s needs Packrat %s or newer to %s%s: update it first", name, needs, to, v)
 	case errors.As(err, &re):
 		err = inputErr("%s: %s", name, re.Message)
 	case errors.As(err, &cc):
@@ -87,4 +92,23 @@ func (m *Manager) CopiesRan(ctx context.Context, name, plan string) (copies.Prun
 func (m *Manager) CopyDrop(ctx context.Context, name, ds string) error {
 	_, err := m.peerCall(ctx, name, "POST", "/drop", map[string]string{"dataset": ds}, nil)
 	return err
+}
+
+// CopiesHeld lists this NAS's copies on a linked system.
+func (m *Manager) CopiesHeld(ctx context.Context, name string) (copies.Held, error) {
+	var h copies.Held
+	_, err := m.peerCall(ctx, name, "GET", "/held", nil, &h)
+	return h, err
+}
+
+// CertificateAt is the fingerprint of the certificate the Packrat at host
+// has ("": none answers on its usual port).
+func CertificateAt(ctx context.Context, host string) string {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	seen := ""
+	c := client("", &seen, 3*time.Second)
+	defer c.CloseIdleConnections()
+	_ = call(ctx, c, "GET", "https://"+net.JoinHostPort(host, "8484")+"/api/v1/health", "", nil, nil) // only its certificate is asked for
+	return seen
 }

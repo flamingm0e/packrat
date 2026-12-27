@@ -222,6 +222,9 @@ export const api = {
 	applyReplication: (q) => post('/api/v1/replication/apply', q),
 	// linked systems as targets, and the copies they store here (Phase 20)
 	replicationSystems: () => get('/api/v1/replication/systems'),
+	heldCopies: () => get('/api/v1/replication/held'),
+	planBringBack: (q) => post('/api/v1/replication/bring-back/plan', q),
+	applyBringBack: (q) => post('/api/v1/replication/bring-back/apply', q),
 	copies: () => get('/api/v1/copies'),
 	planCopies: (q) => post('/api/v1/copies/plan', q),
 	applyCopies: (q) => post('/api/v1/copies/apply', q),

@@ -54,7 +54,9 @@ type Manager struct {
 	SSH   SSH
 	// Linked reaches the linked systems (nil: none).
 	Linked Linked
-	Now    func() time.Time
+	// Speed is a plan's last run's, in bytes a second (0: not known).
+	Speed func(name string) int64
+	Now   func() time.Time
 	// LastRun returns a plan's last finished run (from the job history).
 	LastRun func(name string) *snapshots.Run
 	mu      sync.Mutex
@@ -413,15 +415,23 @@ func explain(t config.ReplTarget, err error) error {
 	var ee *sys.ExitError
 	if errors.As(err, &ee) {
 		msg := strings.TrimSpace(ee.Stderr)
-		remote := ee.Cmd == "ssh" || strings.HasPrefix(ee.Cmd, "zfs receive on ")
+		back := strings.HasPrefix(ee.Cmd, "zfs send on ") // a copy coming from there
+		if back {
+			msg = notProgress(msg)
+		}
+		remote := ee.Cmd == "ssh" || back || strings.HasPrefix(ee.Cmd, "zfs receive on ")
 		linked, there := remote && t.Kind == "linked", "the target"
 		if linked {
 			there = t.System
 			msg = strings.TrimPrefix(msg, "packrat: ")
 		}
 		ssh := remote && ee.Code == 255
-		lost := strings.HasPrefix(ee.Cmd, "zfs receive on ") && (ee.Code == -1 || ssh && (msg == "" || lostRE.MatchString(msg)))
+		lost := ee.Cmd != "ssh" && remote && (ee.Code == -1 || ssh && (msg == "" || lostRE.MatchString(msg)))
 		switch {
+		case lost && back:
+			return fmt.Errorf("the connection to %s was lost: what arrived is kept, and bringing it back again goes on from there", there)
+		case back && (strings.Contains(msg, "no longer the same snapshot") || strings.Contains(msg, "does not exist")):
+			return fmt.Errorf("%s no longer has this copy (%s): bring back another one", there, msg)
 		case lost && msg != "":
 			return fmt.Errorf("the connection to %s was lost (%s): what arrived is kept, and the next run resumes from there", there, msg)
 		case lost:
@@ -447,6 +457,17 @@ func explain(t config.ReplTarget, err error) error {
 		}
 	}
 	return err
+}
+
+// notProgress leaves out the lines zfs send -P -v reports its progress in.
+func notProgress(msg string) string {
+	var out []string
+	for _, l := range strings.Split(msg, "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.Contains(l, "\t") {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 func orWhat(msg string) string {

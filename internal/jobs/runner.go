@@ -989,6 +989,9 @@ func (r *Runner) Cancel(ctx context.Context, id int64, user string) (*Job, error
 	if j.Task == CreatePool && j.State == Running {
 		res = withNote(j, res)
 	}
+	if j.Task == BringBack && j.State == Running {
+		res += ". What arrived is kept: bring it back again to go on, or destroy " + j.Params["as"] + " under Storage"
+	}
 	j.finish(now, Canceled, "warn", res)
 	r.appsHold(ctx, j)
 	if j.Active() {

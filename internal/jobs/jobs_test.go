@@ -1302,6 +1302,48 @@ func TestReplicationJob(t *testing.T) {
 	}
 }
 
+// A copy brought back runs packratd -bring-back, and a second one into the
+// same dataset is refused. Queueing it doesn't hold the runner up.
+func TestBringBackJob(t *testing.T) {
+	sys.SetSelfDir("/usr/bin")
+	t.Cleanup(func() { sys.SetSelfDir("") })
+	g := setup(t)
+	g.r.kick = make(chan struct{}, 1)
+	q := BackJob{System: "backup-02", From: "backup/replicas/vault-01/photos@packrat-repl-offsite-20261227-020003", As: "tank/photos-from-backup-02"}
+	u := sys.JobUnit(1, "bringback")
+	run := "systemd-run " + strings.Join(sys.JobUnitArgs(u, "Packrat job 1: bringback · from backup-02", sys.BackRunCmd(q.System, q.From, q.As)), " ")
+	g.f.Commands[run] = ""
+	g.f.Commands["systemctl show "+u+" -p ActiveState,SubState,ExecMainStatus"] = "unit-exited-0.txt"
+	g.f.Commands["journalctl -u "+u+" -o cat --no-pager -n 2000"] = "repl-done.txt"
+	g.f.Commands["systemctl stop "+u] = ""
+	g.f.Commands["systemctl reset-failed "+u] = ""
+	queued := make(chan error, 1)
+	go func() { _, err := g.r.SubmitBack(q, "local"); queued <- err }()
+	select {
+	case err := <-queued:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("queueing it never returns")
+	}
+	if _, err := g.r.SubmitBack(q, "alex"); err == nil || !strings.Contains(err.Error(), "already waiting") {
+		t.Errorf("a second one: %v", err)
+	}
+	if err := sys.AllowedWrite("systemd-run", sys.JobUnitArgs(u, "x", sys.BackRunCmd(q.System, q.From, q.As))); err != nil {
+		t.Error(err)
+	}
+	if sys.AllowedWrite("systemd-run", sys.JobUnitArgs(u, "x", sys.BackRunCmd(q.System, "tank/x@mine", q.As))) == nil {
+		t.Error("any snapshot is allowed")
+	}
+	g.tick(t, "")
+	g.tick(t, "")
+	j, err := g.r.Get(1)
+	if err != nil || j.State != Done || j.Outcome != "ok" || Group(j) != "backups" || j.Params["copied"] != "" {
+		t.Errorf("%+v %v", j, err)
+	}
+}
+
 // A tick's slow parts that touch no job (collecting the inventory, the
 // read-only and old-schedule checks) don't hold up Cancel or Submit
 // (#162).

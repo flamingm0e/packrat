@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +21,7 @@ import (
 type nas struct {
 	ds       map[string][]string // dataset → its snapshots, oldest first ("name created")
 	quota    map[string]string
+	enc      string // the one encrypted dataset
 	accounts map[string]bool
 	files    map[string]string
 	ran      []string
@@ -61,12 +63,24 @@ func (n *nas) Run(_ context.Context, name string, args ...string) ([]byte, error
 			if _, ok := n.ds[last]; !ok {
 				return nil, gone
 			}
-			for d, snaps := range n.ds {
+			for _, d := range slices.Sorted(maps.Keys(n.ds)) {
+				snaps, enc := n.ds[d], "off"
+				if d == n.enc {
+					enc = "aes-256-gcm"
+				}
 				if d != last && !(slices.Contains(args, "-r") && strings.HasPrefix(d, last+"/")) {
 					continue
 				}
+				if slices.Contains(args, "filesystem,volume,snapshot") {
+					fmt.Fprintf(&b, "%s\t1\t4096\t%s\n", d, enc)
+					for _, s := range snaps {
+						f := strings.Fields(s)
+						fmt.Fprintf(&b, "%s@%s\t%s\t2048\t%s\n", d, f[0], f[1], enc)
+					}
+					continue
+				}
 				if !slices.Contains(args, "snapshot") {
-					fmt.Fprintf(&b, "%s\t4096\n", d)
+					fmt.Fprintf(&b, "%s\t4096\t%s\n", d, enc)
 					continue
 				}
 				for _, s := range snaps {
@@ -246,18 +260,14 @@ func TestAllowAndEnd(t *testing.T) {
 	if err := r.SetPlans("vault-01", nil); err == nil {
 		t.Error("linked again: plans taken")
 	}
-	pl, err := r.Plan(ctx, Request{Action: "allow", Name: "vault-01", Pool: "backup"})
-	if err != nil || !strings.Contains(strings.Join(pl.Warnings, " "), "holds copies already") {
-		t.Errorf("no warning about whose copies those are: %+v %v", pl, err)
-	}
-	r.allow(t)
+	r.allow(t) // nothing was stored yet: nothing to hand over
 	if in, _ := r.Info(ctx, "vault-01"); !in.Allowed || in.Key != "" {
 		t.Errorf("allowed again, with the old key: %+v", in)
 	}
 	r.do(t, Request{Action: "stop", Name: "vault-01"})
 	closed("stopped")
 	// remove asks for the name
-	pl, _ = r.Plan(ctx, Request{Action: "remove", Name: "vault-01"})
+	pl, _ := r.Plan(ctx, Request{Action: "remove", Name: "vault-01"})
 	if _, err := r.Apply(ctx, Request{Action: "remove", Name: "vault-01", Revision: pl.Revision}); err == nil {
 		t.Fatal("removed without the name")
 	}

@@ -276,7 +276,7 @@ Both systems need ZFS and Packrat 1.12 or newer. The copies travel over SSH, so 
 What's different from another host:
 
 - **The other NAS picks the place:** `POOL/replicas/THIS-NAS/…`, so copies from two systems never clash.
-- **The key can only add copies.** It's made for this one linked system, and there it can do nothing but receive into that place: no shell, no other dataset, no deleting, and no reading the copies back.
+- **The key can only add this NAS's copies, and [bring them back](#bring-a-copy-back).** It's made for this one linked system, and there it can do nothing else: no shell, no other system's copies, no other dataset, no changing and no deleting.
 - **The other NAS removes the old copies,** by the plan's keep rules, but never below what it always keeps (7 daily, unless it was set differently). So a mistake or a break-in here can't empty the backups.
 - **It warns too.** If this NAS is off or broken, its own alerts can't tell you. The other one notices that no copies come ([below](#copies-from-other-systems)).
 - **An encrypted dataset** arrives encrypted, and its key stays here. Keep a copy of that key somewhere else as well: without it the copies can't be read.
@@ -303,6 +303,57 @@ When a run fails, its message says which side to look at:
 
 Removing the link here turns off the plans that use it, and says which. The copies there stay.
 
+### Bring a copy back
+
+A copy on a linked system comes back as a **new dataset** here. It never goes over one that exists: look at the files first, then decide.
+
+1. Open the plan in Backups. Under **Restore points on …**, click **Bring back…** next to a copy.
+2. Pick the dataset and the copy (the newest, unless you choose another), and the pool and name for the new dataset. The name starts as `documents-from-vault-deb`.
+3. **Bring it back** starts a job.
+
+![Bring back NASPool/documents from vault-deb: the copy, the pool, the new dataset's name, and the commands](images/backups-bring-back.png)
+
+```console
+$ sudo pkr replication bring-back photos-backup --dataset NASPool/documents --wait
+  04:41:25  waiting
+  04:41:30  running · Bringing back
+  04:41:45  done · Brought back documents from vault-deb as NASPool/documents-from-vault-deb: 512.9 MiB sent
+```
+
+- **It arrives read-only and in no share.** To write to it, run `sudo zfs set readonly=off NASPool/documents-from-vault-deb`. To use it in place of the old dataset, rename the two under Storage; Packrat doesn't swap them by itself.
+- **If the connection is lost,** the job tries again and goes on from what arrived. If it still fails, or you cancel it, what arrived is kept: bring the same copy back under the same name to go on, or destroy the dataset under Storage.
+- **An encrypted dataset arrives locked.** Unlock it under Storage with the passphrase or key it has always had. The other NAS never had that key.
+- The datasets inside it come back too, if the plan sent them.
+- Both systems need Packrat 1.12.1 or newer.
+
+**If the other NAS allowed this one before version 1.12.1,** it only takes copies until its admin allows reading them back: there, in System › Systems, open **Change…** and save, or run `pkr systems allow-copies` for this NAS again.
+
+**Copies no plan here sends** are listed in Backups under **Your copies on linked systems**: from a plan you deleted, or from before this NAS was reinstalled. `pkr replication copies` lists every copy of this NAS's on the linked systems:
+
+```console
+$ sudo pkr replication copies
+On vault-deb:
+  DATASET    SENT AS            PLAN HERE      COPIES  NEWEST        SIZE
+  documents  NASPool/documents  photos-backup  1       27 Dec 04:07  512 MiB
+  family     -                  -              1       27 Dec 04:13  104 KiB
+  team       NASPool/team       photos-backup  1       27 Dec 04:07  3.0 MiB
+
+$ sudo pkr replication bring-back --from vault-deb --dataset family
+```
+
+### After a reinstall
+
+When this NAS is lost, its copies on the linked system are still there. The new installation has to be given them, because a system's name proves nothing.
+
+1. Install Packrat, with the **same name** for the NAS as before, and [link](systems.md) the other system again.
+2. **On the NAS that keeps the copies,** its admin [says that it's the same NAS](#hand-copies-to-a-reinstalled-system). Until then, the new one can't read them or add to them.
+3. Here, the copies are in Backups under **Your copies on linked systems**. Bring back the ones you need, with their old dataset names if you like.
+4. To carry on with the copies there, bring back the **newest** one of each dataset, make it writable, and create a replication plan with the **old plan's name** and the same datasets. Its first run sends only what changed.
+
+![Backups on the reinstalled NAS: its old copies on vault-dev, each with Bring back…](images/backups-held.png)
+
+A [settings backup](#this-nass-settings) brings the plans back, but not this permission.
+
 ### Copies from other systems
 
 On the NAS that keeps the copies, Backups lists each sender under **Copies from other systems**: its schedule, the newest copy, how many are kept, the space used of its limit, and each dataset.
@@ -314,7 +365,22 @@ On the NAS that keeps the copies, Backups lists each sender under **Copies from 
 - **Remove these copies…** deletes them all, and ends the permission. It asks you to type the system's name.
 - They're read-only, not mounted and in no share. Destroying the pool says whose copies are on it. The dataset that holds them all can't be destroyed or renamed under Storage: use **Remove these copies…**.
 
-`pkr systems copies` shows the same:
+#### Hand copies to a reinstalled system
+
+When a system links again under the name of one whose copies are here, Backups asks: **Is this the same vault-deb?** It shows when each of the two was linked and last seen, its address and its certificate, and what's here. Nothing is allowed until you answer.
+
+![Is this the same vault-deb? The old system and the one that asks, side by side](images/backups-takeover.png)
+
+- **Hand the copies over** only if you reinstalled that NAS yourself. A reinstalled one has another certificate, so compare it with the one that NAS shows: the first line of `sudo pkr systems` there, or in full beside a link code. It can then read the copies and bring them back, and its plans continue them. The old one's key stops working for good.
+- **Not mine: refuse** keeps the copies here, closed to the new system. You can still hand them over later.
+
+```console
+$ sudo pkr systems copies vault-deb                                  # both, side by side
+$ sudo pkr systems hand-over vault-deb --from vault-deb@2026-12-27   # the day the old one was linked
+$ sudo pkr systems refuse-copies vault-deb
+```
+
+`pkr systems copies` shows them all:
 
 ```console
 $ sudo pkr systems copies
@@ -853,7 +919,8 @@ $ sudo pkr backup coverage offsite nas-parents.example.net yes
 
 ## Not yet supported
 
-- Bringing a copy back from a linked system from the web UI or `pkr`, and handing a reinstalled NAS its old copies.
+- Making a dataset that was brought back writable, or swapping it with the old one, from the web UI: use `zfs set readonly=off`, and rename the two under Storage.
+- Handing copies to a system linked under another name than the one that sent them.
 - Not yet: replicating to a host that only takes `sudo zfs`, pulling a replica from another host, and Time Machine status.
 - Restoring a restic backup over what's there now (a restore never overwrites: compare and replace by hand), restoring to another computer, and downloading several items from a backup as one `.zip`.
 - Deleting a plan's snapshots together with the plan (remove them afterward: [Remove snapshots](#remove-snapshots)), and removing a group of snapshots as a background job: a removal runs while the page waits, so keep it open until it answers.

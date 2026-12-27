@@ -9,6 +9,28 @@
 	const s = $derived(sender);
 	const over = $derived(s.plans.filter((p) => p.overdue));
 	const access = $derived(!s.linked ? 'Not linked now' : (s.access === 'watch' ? 'Watch only' : 'Full control') + (s.allowed ? ', and may store copies here' : ', and may not store copies here'));
+	// a system linked again under this name (design: Takeover.dc.html)
+	const a = $derived(s.asks && (!s.asks.refused || changed) ? s.asks : null);
+	let changed = $state(false), hp = $state(null), herr = $state('');
+	$effect(() => {
+		if (!a) { hp = null; return; }
+		const q = { action: 'hand_over', name: s.name, from: a.from };
+		api.planCopies(q).then((p) => { hp = p; herr = ''; }, (e) => { hp = null; herr = e.message; });
+	});
+	async function answer(action) {
+		busy = true; herr = '';
+		try {
+			const q = { action, name: s.name, from: a.from }, p = action === 'refuse' ? await api.planCopies(q) : hp;
+			const r = await api.applyCopies({ ...q, revision: p.revision });
+			if (r.ok) onsaved(s.name); else herr = r.error;
+		} catch (e) { herr = e.message; }
+		busy = false;
+	}
+	const day = (t) => (t ? when(t) : 'not noted');
+	const facts = $derived(a ? [
+		[`The old ${s.name}`, [`Linked ${day(a.old.linked_at)}`, `Certificate ${a.old.certificate || 'not known'}`, `Last seen ${day(a.old.last_seen)}`, `${s.datasets.length} ${s.datasets.length === 1 ? 'dataset' : 'datasets'} here, ${size(s.used_bytes)}`]],
+		['The one that asks', [`Linked ${day(a.now.linked_at)}`, `Certificate ${a.now.certificate || 'not known: it doesn\'t answer at its address'}`, `From ${a.now.addr || 'an address not noted'}`, 'No copies here yet']]
+	] : []);
 	async function review() {
 		removing = true; typed = ''; err = ''; pv = null;
 		try { pv = await api.planCopies({ action: 'remove', name: s.name }); } catch (e) { err = e.message; }
@@ -23,6 +45,27 @@
 	}
 </script>
 
+{#if a}
+<section class="card detail" aria-labelledby="tk-h">
+	<h2 id="tk-h" class="ask">Is this the same {s.name}?</h2>
+	<p class="lead">A system named <strong class="mono">{s.name}</strong> linked to this NAS {day(a.now.linked_at)} and asks for the copies the old {s.name} left here. A name proves nothing, so check that you reinstalled it yourself.</p>
+	<div class="two">
+		{#each facts as [t, l] (t)}<div class="side"><strong>{t}</strong>{#each l as x, i (i)}<span>{x}</span>{/each}</div>{/each}
+	</div>
+	{#if hp}
+		{#each hp.warnings ?? [] as w, i (i)}<p class="note warn">{w}</p>{/each}
+		<h3 style="margin: 0">If you hand them over</h3>
+		{#each hp.notes ?? [] as w, i (i)}<p class="lead">{w}</p>{/each}
+		{#if hp.commands.length}<pre class="mono code">{hp.commands.join('\n')}</pre>{/if}
+		<div class="mono small muted" style="overflow-wrap: anywhere">Same thing from a terminal: <span style="color: var(--tx)">{hp.pkr}</span></div>
+	{/if}
+	{#if herr}<p class="note err" role="alert">{herr}</p>{/if}
+	<div class="row" style="gap: 8px; flex-wrap: wrap"><span class="spacer"></span>
+		{#if changed}<button class="btn mid" onclick={() => (changed = false)}>Cancel</button>{:else}<button class="btn mid" disabled={readOnly || busy} onclick={() => answer('refuse')}>Not mine: refuse</button>{/if}
+		<button class="primary" disabled={readOnly || !hp || busy} onclick={() => answer('hand_over')}>{busy ? 'Working…' : 'Hand the copies over'}</button></div>
+	{#if readOnly}<p class="small muted" style="margin: 0">Read-only mode: answering this needs managing mode.</p>{/if}
+</section>
+{/if}
 <section class="card detail" aria-labelledby="cs-h">
 	<div class="row" style="align-items: flex-start">
 		<div style="min-width: 0"><div class="small muted">Copies from another system</div><h2 id="cs-h" class="mono big-name">{s.name}</h2></div>
@@ -71,6 +114,7 @@
 		<div class="row" style="gap: 8px">
 			<button class="btn danger" disabled={readOnly} onclick={review}>Remove these copies…</button>
 			<span class="spacer"></span>
+			{#if s.asks?.refused && !changed}<button class="btn" onclick={() => (changed = true)}>Hand them over after all…</button>{/if}
 			{#if s.linked}<a class="btn" href="/system?show=systems">Change what it may do</a>{/if}
 		</div>
 	{/if}
@@ -98,6 +142,14 @@
 	.btn:disabled, .danger-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 	.danger { color: var(--er); }
 	.danger-btn { border-radius: 8px; background: var(--es); color: var(--er); border: 1px solid var(--er); font: inherit; font-weight: 600; cursor: pointer; }
+	.ask { margin: 0; font-size: 18px; font-weight: 600; }
+	.lead { margin: 0; font-size: 14px; line-height: 1.5; }
+	.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+	.side { display: flex; flex-direction: column; gap: 6px; padding: 14px; border: 1px solid var(--bd); border-radius: 10px; font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+	.primary { min-height: 44px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--ac); color: var(--on); font: inherit; font-weight: 600; cursor: pointer; }
+	.primary:disabled { opacity: 0.55; cursor: not-allowed; }
+	.mid { min-height: 44px; }
+	section + section { margin-top: 16px; }
 	.big { min-height: 44px; flex: 1; }
 	.big2 { flex: 2; }
 </style>

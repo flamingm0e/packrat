@@ -2,9 +2,11 @@ package api
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
+	"packrat/internal/jobs"
 	"packrat/internal/replication"
 )
 
@@ -63,4 +65,58 @@ func (s *Server) applyReplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// replicationHeld lists this NAS's copies on the linked systems, asked now.
+// Works in read-only mode.
+func (s *Server) replicationHeld(w http.ResponseWriter, r *http.Request) {
+	v, err := s.Replication.Held(r.Context())
+	if err != nil {
+		writeReplError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// planBringBack works in read-only mode: plans change nothing.
+func (s *Server) planBringBack(w http.ResponseWriter, r *http.Request) {
+	var q replication.BackRequest
+	if err := decode(r, &q); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	pl, err := s.Replication.PlanBack(r.Context(), q)
+	if err != nil {
+		writeReplError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, pl)
+}
+
+// applyBringBack queues the reviewed one as a job.
+func (s *Server) applyBringBack(w http.ResponseWriter, r *http.Request) {
+	var q replication.BackRequest
+	if err := decode(r, &q); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if s.Jobs == nil || q.Revision == "" {
+		writeError(w, http.StatusBadRequest, "invalid", "apply needs the revision of the plan you reviewed")
+		return
+	}
+	pl, err := s.Replication.PlanBack(r.Context(), q)
+	if err == nil && pl.Revision != q.Revision {
+		err = replication.ErrStale
+	}
+	if err != nil {
+		writeReplError(w, err)
+		return
+	}
+	j, err := s.Jobs.SubmitBack(jobs.BackJob{System: pl.System, From: pl.From(), As: pl.As, Commands: pl.Commands}, User(r.Context()))
+	if err != nil {
+		writeJobError(w, err)
+		return
+	}
+	slog.Info("bringing a copy back", "from", pl.System, "copy", pl.From(), "as", pl.As, "user", User(r.Context()))
+	writeJSON(w, http.StatusOK, map[string]any{"plan": pl, "job": j})
 }

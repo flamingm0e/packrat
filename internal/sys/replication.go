@@ -216,7 +216,7 @@ func replWrite(name string, args []string) bool {
 		return replSSHWrite(args)
 	case "systemd-run":
 		inner, ok := jobUnit(args)
-		return ok && replJobCommand(inner)
+		return ok && (replJobCommand(inner) || backJobCommand(inner))
 	}
 	return false
 }
@@ -261,13 +261,13 @@ func (h Host) Pipe(ctx context.Context, from, to []string, progress func(string)
 	send := exec.CommandContext(ctx, fp, from[1:]...)
 	recv := exec.CommandContext(ctx, tp, to[1:]...)
 	send.Env, recv.Env = env, env
-	return pipe(ctx, send, recv, to, progress)
+	return pipe(ctx, send, recv, from, to, progress)
 }
 
 // pipe runs send into recv. They share an operating system pipe: when recv
 // ends early (no space, a lost connection), send's next write fails and it
 // ends too, instead of waiting for a reader that's gone.
-func pipe(ctx context.Context, send, recv *exec.Cmd, to []string, progress func(string)) error {
+func pipe(ctx context.Context, send, recv *exec.Cmd, from, to []string, progress func(string)) error {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return err
@@ -317,18 +317,18 @@ func pipe(ctx context.Context, send, recv *exec.Cmd, to []string, progress func(
 		return err
 	}
 	// receive's error says why (no space, the dataset changed, …); send's
-	// is often only the broken pipe that follows
+	// is often only the broken pipe that follows. Unless the stream only
+	// stopped coming, from another host: then that side says why.
 	if ctx.Err() != nil {
 		return ctx.Err() // stopped (Cancel): the exit codes say nothing more
 	}
+	if on := zfsHost(from); on != "" && se != nil && (re == nil || cutRE.MatchString(recvErr.String())) {
+		return exitErr("zfs send on "+on, se, sendErr)
+	}
 	if re != nil {
 		name := "zfs receive"
-		if to[0] == "ssh" {
-			for i, a := range to {
-				if u, h, ok := strings.Cut(a, "@"); ok && u != "" && i+1 < len(to) && to[i+1] == "zfs" {
-					name += " on " + h
-				}
-			}
+		if on := zfsHost(to); on != "" {
+			name += " on " + on
 		}
 		return exitErr(name, re, recvErr)
 	}
@@ -336,6 +336,21 @@ func pipe(ctx context.Context, send, recv *exec.Cmd, to []string, progress func(
 		return exitErr("zfs send", se, sendErr)
 	}
 	return nil
+}
+
+// cutRE: what zfs receive says of a stream that stopped before its end.
+var cutRE = regexp.MustCompile(`incomplete stream|failed to read from stream`)
+
+// zfsHost is the host a command runs zfs on over ssh ("": here).
+func zfsHost(c []string) string {
+	if c[0] == "ssh" {
+		for i, a := range c {
+			if u, h, ok := strings.Cut(a, "@"); ok && u != "" && i+1 < len(c) && c[i+1] == "zfs" {
+				return h
+			}
+		}
+	}
+	return ""
 }
 
 // tailBuffer keeps the last 4 KiB written to it.

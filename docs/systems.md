@@ -83,13 +83,15 @@ Under **Systems that can open this NAS**, turn on **May store backup copies here
 
 ![System › Systems on vault-deb: vault-dev may store backup copies here](images/systems-copies.png)
 
-Packrat shows what it will change, then makes an account for that system with rights on that one dataset, and lets it sign in over SSH with its own key for one purpose: adding copies. It gets no shell and no other dataset, and can't change or delete a copy once it's there. This needs [managing mode](read-only-mode.md), and SSH open to the other system.
+Packrat shows what it will change, then makes an account for that system with rights on that one dataset, and lets it sign in over SSH with its own key for its own copies only: it can add them and [bring them back](backups.md#bring-a-copy-back). It gets no shell and no other dataset, and can't change or delete a copy once it's there. This needs [managing mode](read-only-mode.md), and SSH open to the other system.
 
 Then make the plan on the other system: [Send copies to a linked system](backups.md#send-copies-to-a-linked-system). What arrives here is under [Backups › Copies from other systems](backups.md#copies-from-other-systems).
 
 **Watch only is the safer link for a backup box.** Copies work the same, and someone who takes over the other system can't delete them through the link. With full control they could, and Packrat warns about it.
 
-**To end it,** turn the switch off, or revoke the link: the key stops working at once. The copies stay until you remove them. A system that links again under the same name has to be allowed again.
+**To end it,** turn the switch off, or revoke the link: the key stops working at once. The copies stay until you remove them. A system that links again under the same name has to be allowed again, and while the earlier one's copies are here, you're asked whether it's [the same NAS, reinstalled](backups.md#hand-copies-to-a-reinstalled-system).
+
+**Allowed before version 1.12.1?** Such a system can only add copies. To let it bring them back too, open **Change…** and save, or run `pkr systems allow-copies NAME` again.
 
 ## From the command line
 
@@ -104,6 +106,8 @@ pkr systems revoke NAME          end a system's link to this NAS
 pkr systems copies [NAME]        linked systems whose copies are stored here
 pkr systems allow-copies NAME --pool POOL [--limit 12T] [--always-keep daily=7]
 pkr systems stop-copies NAME     take no more copies from it (the ones here stay)
+pkr systems hand-over NAME --from NAME@DATE   give a reinstalled system its old copies here
+pkr systems refuse-copies NAME   it isn't the one that sent the copies here
 pkr systems remove-copies NAME   delete its copies here
 pkr --system NAME …              run any command on a linked system, through this NAS
 ```

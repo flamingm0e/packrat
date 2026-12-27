@@ -197,6 +197,7 @@ func (m *Manager) Tick(ctx context.Context) {
 		if _, err := m.open(s.Name); err != nil {
 			continue
 		}
+		m.noteCert(ctx, s)
 		if r := m.prune(ctx, s, ""); r.Problem != "" {
 			slog.Warn("copies from a linked system", "from", s.Name, "err", r.Problem)
 		} else if r.Removed > 0 {
@@ -244,7 +245,7 @@ type Sender struct {
 	Why            string        `json:"why,omitempty"`
 	Linked         bool          `json:"linked"`
 	Access         string        `json:"access,omitempty"` // its link: full, watch
-	State          string        `json:"state"`            // ok, waiting (nothing arrived yet), overdue, off, unread
+	State          string        `json:"state"`            // ok, waiting (nothing arrived yet), overdue, asks, off, unread
 	Pool           string        `json:"pool"`
 	Dataset        string        `json:"dataset"`
 	Account        string        `json:"account"`
@@ -256,6 +257,11 @@ type Sender struct {
 	Newest         *time.Time    `json:"newest,omitempty"`
 	Plans          []SenderPlan  `json:"plans"`
 	Datasets       []CopyDataset `json:"datasets"`
+	// ReadBack: it may bring its own copies back.
+	ReadBack bool `json:"read_back"`
+	// Asks: a system linked under this name since, and whether these are
+	// its copies is this NAS's admin's to say.
+	Asks *Takeover `json:"asks,omitempty"`
 }
 
 // SenderPlan is one of its replication plans.
@@ -276,6 +282,8 @@ type CopyDataset struct {
 	Newest *time.Time `json:"newest,omitempty"`
 	Copies int        `json:"copies"`
 	Used   int64      `json:"used_bytes"`
+	// Encrypted: its files can't be read without a key that isn't here.
+	Encrypted bool `json:"encrypted"`
 }
 
 func schedule(p config.CopyPlan) string {
@@ -309,7 +317,7 @@ func (m *Manager) Read(ctx context.Context) (*View, error) {
 func (m *Manager) view(ctx context.Context, s config.CopySender, sy config.Systems) Sender {
 	peer, linked := peerOf(sy, s.Name)
 	v := Sender{Name: s.Name, Allowed: linkOpen(s, sy), Linked: linked, Access: peer.Access, State: "ok", Pool: s.Pool, Dataset: s.Dataset, Account: s.Account,
-		Limit: s.Limit, LimitBytes: LimitBytes(s.Limit), AlwaysKeep: s.AlwaysKeep, AlwaysKeepText: snapshots.KeepText(s.AlwaysKeep), Plans: []SenderPlan{}, Datasets: []CopyDataset{}}
+		Limit: s.Limit, LimitBytes: LimitBytes(s.Limit), AlwaysKeep: s.AlwaysKeep, AlwaysKeepText: snapshots.KeepText(s.AlwaysKeep), Plans: []SenderPlan{}, Datasets: []CopyDataset{}, ReadBack: s.ReadBack}
 	switch {
 	case v.Allowed && !m.managing():
 		v.Why = "This NAS is in read-only mode: no copies arrive until it's managing again."
@@ -326,14 +334,14 @@ func (m *Manager) view(ctx context.Context, s config.CopySender, sy config.Syste
 		v.State, v.Why = "unread", s.Dataset+" can't be read: "+err.Error()
 		return v
 	}
-	out, err := m.Host.Run(ctx, "zfs", "list", "-Hp", "-r", "-d", "1", "-o", "name,used", s.Dataset)
+	out, err := m.Host.Run(ctx, "zfs", "list", "-Hp", "-r", "-d", "1", "-o", "name,used,encryption", s.Dataset)
 	if err != nil {
 		v.State, v.Why = "unread", s.Dataset+" can't be read: "+err.Error()
 		return v
 	}
 	for _, l := range strings.Split(string(out), "\n") {
 		f := strings.Split(l, "\t")
-		if len(f) != 2 {
+		if len(f) != 3 {
 			continue
 		}
 		n, _ := strconv.ParseInt(f[1], 10, 64)
@@ -341,7 +349,7 @@ func (m *Manager) view(ctx context.Context, s config.CopySender, sy config.Syste
 			v.Used = n
 			continue
 		}
-		d := CopyDataset{Name: f[0], Used: n, Copies: len(all[f[0]])}
+		d := CopyDataset{Name: f[0], Used: n, Copies: len(all[f[0]]), Encrypted: f[2] != "off" && f[2] != "-"}
 		for _, x := range all[f[0]] {
 			if d.Newest == nil || x.arrived.After(*d.Newest) {
 				t := x.arrived
@@ -389,6 +397,9 @@ func (m *Manager) view(ctx context.Context, s config.CopySender, sy config.Syste
 			v.State = "overdue"
 		}
 		v.Plans = append(v.Plans, pv)
+	}
+	if linked && peer.TokenHash != s.Peer && len(v.Datasets) > 0 {
+		m.asks(ctx, &v, s, peer)
 	}
 	if v.State == "ok" && v.Newest == nil {
 		v.State = "waiting"

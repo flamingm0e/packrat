@@ -73,6 +73,8 @@ type fakeLink struct {
 	plans   []config.CopyPlan
 	ran     []string
 	dropped []string
+	held    copies.Held
+	heldErr error
 }
 
 func (f *fakeLink) Links() ([]systems.Link, error) {
@@ -96,6 +98,8 @@ func (f *fakeLink) CopyDrop(_ context.Context, _, ds string) error {
 	f.dropped = append(f.dropped, ds)
 	return nil
 }
+
+func (f *fakeLink) CopiesHeld(context.Context, string) (copies.Held, error) { return f.held, f.heldErr }
 
 func linkedRig(t *testing.T) (*Manager, *linkedHost, *fakeLink, Request) {
 	t.Helper()
@@ -306,5 +310,48 @@ func TestExplainLinked(t *testing.T) {
 	}
 	if got := explain(tgt, &sys.ExitError{Cmd: "ssh", Code: 255, Stderr: "Connection refused"}).Error(); !strings.Contains(got, "on backup-02, SSH has to be on") {
 		t.Error(got)
+	}
+}
+
+// failProps stores the copy, then fails as zfs does for the account there.
+type failProps struct {
+	*linkedHost
+	words string
+	drop  bool
+}
+
+func (f *failProps) Pipe(ctx context.Context, from, to []string, p func(string)) error {
+	if !f.drop {
+		if err := f.linkedHost.Pipe(ctx, from, to, p); err != nil {
+			return err
+		}
+	}
+	return &sys.ExitError{Cmd: "zfs receive on backup-02.lan", Code: 1, Stderr: f.words}
+}
+
+// An encrypted dataset sent with the ones inside it: zfs there stores it
+// and then may not set where its key is. That's a run that worked, if the
+// copy is there.
+func TestLinkedPropertiesNotSet(t *testing.T) {
+	const denied = "cannot set property for 'backup/replicas/vault-01/photos': permission denied\n"
+	for _, c := range []struct {
+		words string
+		drop  bool
+		want  string
+	}{
+		{denied, false, ""},
+		{denied, true, "didn't arrive"},
+		{denied + "cannot receive new filesystem stream: out of space\n", false, "out of space"},
+	} {
+		m, h, l, q := linkedRig(t)
+		q.Target.Dataset = there
+		if err := m.Store.SaveBackups(config.Backups{Replication: []config.ReplicationPlan{q.ReplicationPlan}}); err != nil {
+			t.Fatal(err)
+		}
+		h.clock = time.Now()
+		err := Run(context.Background(), &failProps{h, c.words, c.drop}, m.Store, l, "offsite", m.Revision("offsite"), h.clock, func(string) {})
+		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: %v", c.words, err)
+		}
 	}
 }

@@ -50,15 +50,70 @@ func (r *Runner) newReplJob(name string) (*Job, error) {
 		State: Waiting, Progress: -1, Commands: cmds, Params: params}, nil
 }
 
-func (r *Runner) replStep(ctx context.Context, j *Job) error {
-	rev := j.Params["rev"]
-	if rev == "" || r.Replication.Revision(j.Params["plan"]) != rev {
-		return errPlanChanged
+// BringBack is a replication job that goes the other way: a copy on a
+// linked system comes back as a new dataset (Phase 20).
+const BringBack = "bring-back"
+
+// BackJob is a reviewed one.
+type BackJob struct {
+	System   string
+	From     string // dataset@snapshot there
+	As       string // the new dataset
+	Commands []string
+}
+
+// SubmitBack queues it. Two into one dataset don't run at once.
+func (r *Runner) SubmitBack(q BackJob, user string) (*Job, error) {
+	if q.System == "" || q.From == "" || q.As == "" {
+		return nil, inputErr("nothing to bring back")
 	}
-	cmd := sys.ReplRunCmd(j.Params["plan"], rev)
-	j.Step = "replicate"
-	j.Unit = sys.JobUnit(j.ID, "replicate")
-	j.Progress, j.ProgressText = -1, "Replicating"
+	if user == "local" {
+		user = "pkr on the NAS"
+	}
+	ds, _, _ := strings.Cut(q.From, "@")
+	j := &Job{Kind: "replication", Task: BringBack, Pool: "back-" + q.As, PoolName: q.As,
+		Title: "Bring back · " + ds[strings.LastIndexByte(ds, '/')+1:] + " from " + q.System, Disks: []string{"replica " + q.As},
+		State: Waiting, Progress: -1, Commands: q.Commands, Params: map[string]string{"system": q.System, "from": q.From, "as": q.As}, By: user, Due: r.now()}
+	j.logf(r.now(), "Asked for by "+user)
+	if err := r.saveBack(j); err != nil {
+		return nil, err
+	}
+	r.wake() // takes r.mu itself
+	return j, nil
+}
+
+func (r *Runner) saveBack(j *Job) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	active, err := r.Store.Active()
+	if err != nil {
+		return err
+	}
+	for _, a := range active {
+		if a.Task == j.Task && a.Pool == j.Pool {
+			return inputErr("%s is already %s (job %d)", a.Title, a.State, a.ID)
+		}
+	}
+	return r.Store.Save(j)
+}
+
+func (r *Runner) replStep(ctx context.Context, j *Job) error {
+	var cmd []string
+	what, of := "Replicating", j.PoolName
+	if j.Step = "replicate"; j.Task == BringBack {
+		// the unit's name takes letters only; its description is short, and
+		// a dataset's name may not be
+		j.Step, what, of = "bringback", "Bringing back", "from "+j.Params["system"]
+		cmd = sys.BackRunCmd(j.Params["system"], j.Params["from"], j.Params["as"])
+	} else {
+		rev := j.Params["rev"]
+		if rev == "" || r.Replication.Revision(j.Params["plan"]) != rev {
+			return errPlanChanged
+		}
+		cmd = sys.ReplRunCmd(j.Params["plan"], rev)
+	}
+	j.Unit = sys.JobUnit(j.ID, j.Step)
+	j.Progress, j.ProgressText = -1, what
 	j.logf(r.now(), "$ "+strings.Join(cmd, " ")+"   (unit "+j.Unit+")")
 	j.Launching = j.Unit
 	if r.Store != nil {
@@ -66,7 +121,7 @@ func (r *Runner) replStep(ctx context.Context, j *Job) error {
 			return err
 		}
 	}
-	_, err := r.Host.Run(ctx, "systemd-run", sys.JobUnitArgs(j.Unit, fmt.Sprintf("Packrat job %d: replicate · %s", j.ID, j.PoolName), cmd)...)
+	_, err := r.Host.Run(ctx, "systemd-run", sys.JobUnitArgs(j.Unit, fmt.Sprintf("Packrat job %d: %s · %s", j.ID, j.Step, of), cmd)...)
 	if err != nil {
 		if loaded, _ := r.unitLoaded(ctx, j.Unit); loaded {
 			j.logf(r.now(), j.Unit+" is already running: following it")
@@ -104,7 +159,7 @@ func (r *Runner) replPoll(ctx context.Context, j *Job) error {
 	if running {
 		if pct >= 0 {
 			j.Progress = pct
-			j.ProgressText = fmt.Sprintf("Replicating · %.0f%%", pct)
+			j.ProgressText = fmt.Sprintf("%s · %.0f%%", map[bool]string{true: "Bringing back", false: "Replicating"}[j.Task == BringBack], pct)
 		}
 		return nil
 	}
@@ -119,7 +174,12 @@ func (r *Runner) replPoll(ctx context.Context, j *Job) error {
 	r.Host.Run(ctx, "systemctl", "stop", unit)         //nolint:errcheck
 	r.Host.Run(ctx, "systemctl", "reset-failed", unit) //nolint:errcheck
 	j.Unit, j.ETA = "", ""
-	defer r.Replication.Forget(j.Params["plan"])
+	failed := "Replication failed"
+	if j.Task == BringBack {
+		failed = "Not brought back"
+	} else {
+		defer r.Replication.Forget(j.Params["plan"])
+	}
 	if j.State == Canceled {
 		return nil
 	}
@@ -131,10 +191,12 @@ func (r *Runner) replPoll(ctx context.Context, j *Job) error {
 				break
 			}
 		}
-		j.finish(now, Failed, "error", fmt.Sprintf("Replication failed (exit %d): %s", status, why))
+		j.finish(now, Failed, "error", fmt.Sprintf("%s (exit %d): %s", failed, status, why))
 		return nil
 	}
-	j.copied(false)
+	if j.Task != BringBack {
+		j.copied(false)
+	}
 	if len(warnings) > 0 {
 		j.finish(now, Done, "warn", result+"; "+strings.Join(warnings, "; "))
 		return nil

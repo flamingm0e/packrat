@@ -19,7 +19,9 @@
 	import Restic from './Restic.svelte';
 	import ResticRepo from './ResticRepo.svelte';
 	import Replication from './Replication.svelte';
+	import BringBack from './BringBack.svelte';
 	import Copies from './Copies.svelte';
+	import Held from './Held.svelte';
 	import Settings from './Settings.svelte';
 	import SnapshotRemove from '#lib/SnapshotRemove.svelte';
 
@@ -51,7 +53,7 @@
 		tick().then(() => detailEl?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
 	}
 	// ssel: a picked sync job (its key); choosing: the New plan choice is open
-	let ssel = $state(''), csel = $state(''), cps = $state({ senders: [] }), choosing = $state(false), filter = $state('all'), q = $state(''), detailEl = $state(null), first = true;
+	let ssel = $state(''), csel = $state(''), hsel = $state(''), held = $state({ systems: [], pools: [] }), hback = $state(null), hjob = $state(null), cps = $state({ senders: [] }), choosing = $state(false), filter = $state('all'), q = $state(''), detailEl = $state(null), first = true;
 
 	// ?plan= and ?repo= open one. A link to them on this page itself (a
 	// plan's "open the repository", a repository's "Used by") only changes
@@ -98,11 +100,20 @@
 		} catch (e) { error = e.message; }
 	}
 	let again;
+	// this NAS's copies on the linked systems, which are asked for them:
+	// apart from the rest, so the page doesn't wait
+	async function loadHeld() {
+		try { held = await api.heldCopies(); } catch { return; }
+		if (hsel && !lost.some((x) => x.system === hsel)) hsel = '';
+	}
+	const lost = $derived(held.systems.filter((x) => x.waits || (x.ok && x.datasets.some((d) => !d.plan))));
 	onMount(() => {
 		load();
+		loadHeld();
+		const h = setInterval(() => { if (!document.hidden && !hback) loadHeld(); }, 120000);
 		loadCov();
 		const t = setInterval(() => { if (!form && rEdit === undefined && pEdit === undefined && xEdit === undefined && !settingsBusy && !busy && !document.hidden) load(); }, 20000);
-		return () => { clearInterval(t); clearTimeout(again); };
+		return () => { clearInterval(t); clearInterval(h); clearTimeout(again); };
 	});
 	$effect(() => {
 		const on = (e) => { mode = e.detail; };
@@ -115,11 +126,12 @@
 	const rcur = $derived(rov.plans.find((p) => p.name === rsel));
 	const pcur = $derived(pov.plans.find((p) => p.name === psel));
 	const xcur = $derived((rov.repos ?? []).find((x) => x.name === xsel));
+	const hcur = $derived(lost.find((x) => x.system === hsel));
 	const ccur = $derived(cps.senders.find((x) => x.name === csel));
 	const scur = $derived(syncs.find((j) => j.key === ssel));
 	// one picked at a time; the forms and the New plan choice close
 	function only(k, name) {
-		sel = k === 'snap' ? name : ''; rsel = k === 'restic' ? name : ''; psel = k === 'repl' ? name : ''; ssel = k === 'sync' ? name : ''; csel = k === 'copies' ? name : ''; xsel = k === 'repo' ? name : ''; nsel = k === 'nas'; nstart = ''; covering = false; fill = null;
+		sel = k === 'snap' ? name : ''; rsel = k === 'restic' ? name : ''; psel = k === 'repl' ? name : ''; ssel = k === 'sync' ? name : ''; csel = k === 'copies' ? name : ''; hsel = k === 'held' ? name : ''; hback = null; hjob = null; xsel = k === 'repo' ? name : ''; nsel = k === 'nas'; nstart = ''; covering = false; fill = null;
 		form = null; rEdit = undefined; pEdit = undefined; xEdit = undefined; choosing = false; confirmDelete = false; runMsg = '';
 	}
 	function pickSnap(name) { only('snap', name); }
@@ -142,7 +154,7 @@
 		return p.last.outcome === 'warn' ? ['Check', 'warn'] : ['OK', 'ok'];
 	}
 	// copies from a linked system (Phase 20)
-	const cstatus = (s) => ({ ok: ['OK', 'ok'], waiting: ['Nothing yet', 'idle'], overdue: ['Overdue', 'warn'], unread: ['Can\'t be read', 'err'] })[s.state] ?? ['Stopped', 'idle'];
+	const cstatus = (s) => ({ ok: ['OK', 'ok'], waiting: ['Nothing yet', 'idle'], overdue: ['Overdue', 'warn'], asks: ['Asks for its old copies', 'warn'], unread: ['Can\'t be read', 'err'] })[s.state] ?? ['Stopped', 'idle'];
 	function rstatus(p) {
 		if (!p.enabled) return ['Off', 'idle'];
 		if (p.repo_error) return ['Repository?', 'err'];
@@ -208,9 +220,9 @@
 		...rov.plans.map((p) => ({ kind: 'restic', name: p.name, method: method(p), st: rstatus(p), p, what: sources(p) })),
 		...pov.plans.map((p) => ({ kind: 'repl', name: p.name, method: p.target.kind === 'linked' ? 'ZFS → ' + p.target.system : 'ZFS send / receive', st: pstatus(p), p, what: p.datasets.join(', ') }))
 	].sort(order).concat((rov.repos ?? []).map((x) => ({ kind: 'repo', name: x.name, method: repoKind(x), st: xstatus(x), p: { ...x, last: x.last_check, schedule: x.plans.length ? x.plans.length + (x.plans.length === 1 ? ' plan' : ' plans') : x.settings ? "this NAS's settings" : 'no plan' }, what: x.where + ' ' + x.plans.join(' ') })).sort((a, b) => a.name.localeCompare(b.name))).concat(syncs.map((j) => ({ kind: 'sync', name: j.key, label: j.name, method: j.method, st: sstatus(j), p: j, what: j.what })).sort(order)).concat(cps.senders.map((s) => ({ kind: 'copies', name: s.name, method: s.used_bytes ? bytes(s.used_bytes) : 'ZFS copies', st: cstatus(s),
-		p: { ...s, enabled: s.state !== 'off', last: s.newest ? { finished: s.newest, result: s.plans.find((x) => x.overdue)?.detail || s.why } : null, schedule: s.datasets.length + (s.datasets.length === 1 ? ' dataset' : ' datasets') }, what: s.dataset })).sort(order))
-		.map((r) => ({ ...r, label: r.label ?? r.name, picked: r.kind === 'nas' ? nsel : r.kind === 'snap' ? sel === r.name : r.kind === 'restic' ? rsel === r.name : r.kind === 'repl' ? psel === r.name : r.kind === 'repo' ? xsel === r.name : r.kind === 'copies' ? csel === r.name : ssel === r.name }))) : []);
-	const FILTERS = [['all', 'All', () => true], ['snap', 'Snapshots', (r) => r.kind === 'snap'], ['repl', 'Replication', (r) => r.kind === 'repl' || r.kind === 'copies'], ['restic', 'restic', (r) => r.kind === 'restic' || r.kind === 'nas'], ['repo', 'Repositories', (r) => r.kind === 'repo'], ['sync', 'Sync jobs', (r) => r.kind === 'sync'], ['attention', 'Needs attention', attention]];
+		p: { ...s, enabled: s.state !== 'off', last: s.newest ? { finished: s.newest, result: s.plans.find((x) => x.overdue)?.detail || s.why } : null, schedule: s.datasets.length + (s.datasets.length === 1 ? ' dataset' : ' datasets') }, what: s.dataset })).sort(order)).concat(lost.map((s) => { const ds = s.datasets.filter((d) => !d.plan); return { kind: 'held', name: s.system, method: 'No plan here', st: s.waits ? ['Waits for its admin', 'warn'] : ['Kept there', 'ok'], p: { last: s.waits ? null : { finished: ds.map((d) => d.copies[0].created).sort().pop() }, waits: s.waits, schedule: ds.length + (ds.length === 1 ? ' dataset' : ' datasets') }, what: ds.map((d) => d.name).join(' ') }; }))
+		.map((r) => ({ ...r, label: r.label ?? r.name, picked: r.kind === 'nas' ? nsel : r.kind === 'snap' ? sel === r.name : r.kind === 'restic' ? rsel === r.name : r.kind === 'repl' ? psel === r.name : r.kind === 'repo' ? xsel === r.name : r.kind === 'copies' ? csel === r.name : r.kind === 'held' ? hsel === r.name : ssel === r.name }))) : []);
+	const FILTERS = [['all', 'All', () => true], ['snap', 'Snapshots', (r) => r.kind === 'snap'], ['repl', 'Replication', (r) => ['repl', 'copies', 'held'].includes(r.kind)], ['restic', 'restic', (r) => r.kind === 'restic' || r.kind === 'nas'], ['repo', 'Repositories', (r) => r.kind === 'repo'], ['sync', 'Sync jobs', (r) => r.kind === 'sync'], ['attention', 'Needs attention', attention]];
 	const shownRows = $derived.by(() => {
 		const f = FILTERS.find((x) => x[0] === filter)[2], t = q.trim().toLowerCase();
 		return rows.filter((r) => f(r) && (!t || [r.label, r.what, r.method].some((x) => (x ?? '').toLowerCase().includes(t))));
@@ -329,7 +341,7 @@
 		<div class="split">
 			{#if rows.length}
 				<section class="card list" aria-label="Plans">
-					{#each [['This NAS', shownRows.filter((r) => r.kind === 'nas')], ['Copies from other systems', shownRows.filter((r) => r.kind === 'copies')], ['Backup plans', shownRows.filter((r) => r.kind !== 'nas' && !['sync', 'repo', 'copies'].includes(r.kind))], ['restic repositories', shownRows.filter((r) => r.kind === 'repo')], ['Sync jobs', shownRows.filter((r) => r.kind === 'sync')]] as [g, rs] (g)}
+					{#each [['This NAS', shownRows.filter((r) => r.kind === 'nas')], ['Copies from other systems', shownRows.filter((r) => r.kind === 'copies')], ['Backup plans', shownRows.filter((r) => r.kind !== 'nas' && !['sync', 'repo', 'copies', 'held'].includes(r.kind))], ['Your copies on linked systems', shownRows.filter((r) => r.kind === 'held')], ['restic repositories', shownRows.filter((r) => r.kind === 'repo')], ['Sync jobs', shownRows.filter((r) => r.kind === 'sync')]] as [g, rs] (g)}
 						{#if rs.length}
 							<h2 class="grp">{g}</h2>
 							{#each rs as r (r.kind + r.name)}
@@ -337,7 +349,7 @@
 									<span class="dot {r.st[1]}" aria-hidden="true"></span>
 									<span class="it">
 										<span class="il"><span class="mono name">{r.label}</span><span class="small muted kind">{r.method}</span></span>
-										<span class="small muted name">{r.kind === 'nas' && !r.p.on ? r.st[0] : `${r.st[0]} · ${r.p.last ? when(r.p.last.finished) : 'never'} · ${r.p.schedule}`}</span>
+										<span class="small muted name">{r.kind === 'nas' && !r.p.on ? r.st[0] : `${r.st[0]}${r.p.waits ? '' : ` · ${r.p.last ? when(r.p.last.finished) : 'never'} · ${r.p.schedule}`}`}</span>
 									</span>
 								</button>
 							{/each}
@@ -428,13 +440,18 @@
 				{:else if rEdit !== undefined}
 					<Restic editing={rEdit} preset={fill} {readOnly} {when} rclone={sv.rclone} repos={rov.repos ?? []} onrepo={() => load(true)} onpassword={(pw) => { newPassword = pw; pwCopied = false; }} onclose={() => (rEdit = undefined)} onsaved={(name, r) => { rEdit = undefined; if (name) pickRestic(name); load(true); loadCov(); }} />
 				{:else if pcur}
-					<Replication plan={pcur} onstale={() => load()} {readOnly} key={pov.key} {when} status={pstatus} onclose={() => (pEdit = pcur)} onsaved={(name) => { psel = name; load(true); }} />
+					<Replication plan={pcur} onstale={() => load()} {readOnly} key={pov.key} held={held.systems.find((x) => x.system === pcur.target.system)} pools={held.pools} {when} status={pstatus} onclose={() => (pEdit = pcur)} onsaved={(name) => { psel = name; load(true); loadHeld(); }} />
 				{:else if rcur}
 					<Restic plan={rcur} onstale={() => load()} {readOnly} {when} rclone={sv.rclone} repos={rov.repos ?? []} status={rstatus} onclose={() => (rEdit = rcur)} onsaved={(name) => { rsel = name; load(true); }} />
 				{:else if xcur}
 					<ResticRepo repo={xcur} onstale={() => load()} {readOnly} {when} onedit={() => (xEdit = xcur)} onsaved={() => { xsel = ''; load(true); }} />
+				{:else if hcur && hback}
+					<BringBack system={hcur.system} datasets={hcur.datasets.filter((d) => !d.plan)} start={hback} pools={held.pools} {readOnly} {when} onclose={() => (hback = null)} onstarted={(j) => { hback = null; hjob = j; }} />
+				{:else if hcur}
+					{#if hjob}<p class="note info" role="status">Started job {hjob.id}: {hjob.title}. Follow it on the <a href="/jobs">Jobs page</a>.</p>{/if}
+					<Held held={hcur} {when} onback={(x) => { hjob = null; hback = x; }} />
 				{:else if ccur}
-					{#key csel}<Copies sender={ccur} {readOnly} {when} status={cstatus} onsaved={() => { csel = ''; load(true); }} />{/key}
+					{#key csel}<Copies sender={ccur} {readOnly} {when} status={cstatus} onsaved={(name = '') => { csel = name; load(true); }} />{/key}
 				{:else if nsel && nas}
 					<Settings view={nas} {readOnly} {when} start={nstart} status={nstatus} onchanged={(fresh) => load(!!fresh)} onediting={(on) => (settingsBusy = on)} onpassword={(pw) => { newPassword = pw; pwCopied = false; }} />
 				{:else if scur}

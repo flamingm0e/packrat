@@ -73,7 +73,7 @@ func served(gate, account, asked string) ([]string, error) {
 	}
 	w := strings.Fields(asked)
 	if len(w) < 2 || w[0] != "zfs" || !sys.CopiesServed(strings.TrimSpace(string(b)), w[1:]) {
-		return nil, errors.New("this key only stores copies, in its own dataset")
+		return nil, errors.New("this key only stores this system's copies and sends them back")
 	}
 	return w[1:], nil
 }
