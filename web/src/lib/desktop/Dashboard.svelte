@@ -58,7 +58,7 @@
 		};
 		const get = {
 			status: api.status, pools: api.pools, disks: api.disks, mon: () => api.monitor('live', true, 'cpu'),
-			net: api.throughput, notify: api.notifications, jobs: () => api.jobs(), docker: api.docker,
+			net: api.throughput, notify: api.notifications, jobs: () => api.jobs(), docker: api.dockerBrief,
 			maint: api.maintenance, restic: () => api.restic(), repl: () => api.replication(), syncs: api.syncs, shares: api.shares,
 			ts: api.tailscale, zt: api.zerotier, nb: api.netbird, wg: api.wireguard, wgc: api.wgConnections, proxy: api.proxy,
 			clients: api.netClients, updates: api.updates, systems: () => api.systems()

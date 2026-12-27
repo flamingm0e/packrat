@@ -5,6 +5,7 @@
 	// when picked) or its initials. Nothing is added on its own: a
 	// published port isn't always a web page.
 	import { api } from './api.js';
+	import { appUrl } from '#lib/appurl.js';
 	import Modal from './Modal.svelte';
 
 	let list = $state(null), error = $state(''), q = $state(''), edit = $state(false), busy = $state(false), note = $state('');
@@ -23,8 +24,8 @@
 	const initials = (n) => (n ?? '').split(/[\s\-_.]+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '?';
 	// location.hostname keeps an IPv6 address's brackets: one pair, never two (#279)
 	const host = () => { const h = (typeof location !== 'undefined' ? location.hostname : 'localhost').replace(/^\[|\]$/g, ''); return h.includes(':') ? `[${h}]` : h; };
-	const urlOf = (a) => a.url || (a.port ? `${a.scheme || 'http'}://${host()}:${a.port}` : '#');
-	const shown = (a) => a.url ? a.url.replace(/^https?:\/\//, '').replace(/\/$/, '') : `${host()}:${a.port}`;
+	const urlOf = (a) => appUrl(a) || '#';
+	const shown = (a) => appUrl(a).replace(/^https?:\/\//, '').replace(/\/$/, '');
 	// icons that failed to load fall back to the initials
 	let broken = $state({});
 

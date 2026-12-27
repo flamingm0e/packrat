@@ -881,6 +881,8 @@ paths:
     get:
       summary: "Docker: the engine, and every Compose stack Packrat manages or found (Docker's own list and stopped stacks beside them, e.g. Dockge's stacks/ folder), with containers, CPU and memory, mounts and where they live, devices, the compose file, and warnings. Works in read-only mode."
       operationId: dockerOverview
+      parameters:
+        - { name: brief, in: query, schema: { type: string, enum: ["1"] }, description: "1: only the stacks' names, states and containers, from one docker ps, for a page that reads often. No compose files, mounts, CPU or memory; a stack Packrat doesn't manage and that has no containers isn't listed." }
       responses:
         "200": { description: Docker, content: { application/json: { schema: { $ref: "#/components/schemas/DockerOverview" } } } }
   /api/v1/docker/shell:
@@ -1736,7 +1738,7 @@ paths:
         "400": { description: An unknown theme or fonts }
   /api/v1/apps:
     get:
-      summary: "Overview's apps (owner, 2026-12-13): { apps, docker, proxy_names (every name the reverse proxy serves while it's on, for a shortcut to point at) }. Each app: { id, name, description, group, kind (docker or shortcut), container, stack, port, scheme, url, state (running, stopped, missing; empty when Docker couldn't be read), ports (the container's published TCP ports), proxy_names (reverse-proxy names pointing at its port), icon, icon_url (empty: show the initials) }, in page order; a group's place is its first app's. docker: Docker is installed and running (Add from Docker). A Docker app with no url opens at scheme://<the NAS's name>:port."
+      summary: "Overview's apps (owner, 2026-12-13): { apps, docker, proxy_names (every name the reverse proxy serves while it's on, for a shortcut to point at) }. Each app: { id, name, description, group, kind (docker or shortcut), container, stack, port, scheme, url, state (running, stopped, missing; empty when Docker couldn't be read), ports (the container's published TCP ports), proxy_names (reverse-proxy names pointing at its port), icon, icon_url (empty: show the initials) }, in page order; a group's place is its first app's. docker: Docker is installed and running (Add from Docker). A Docker app with no url opens at scheme://<the NAS's name>:port; the web UI, opened by a domain name, opens https://<one of proxy_names> instead when there is one."
       operationId: listApps
       responses:
         "200": { description: "{ apps, docker }" }

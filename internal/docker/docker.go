@@ -309,6 +309,61 @@ func (m *Manager) StartEngine(ctx context.Context) error {
 	return errors.New(msg)
 }
 
+func stackState(running, all int) string {
+	switch {
+	case all == 0:
+		return "none"
+	case running == all:
+		return "running"
+	case running == 0:
+		return "stopped"
+	}
+	return "partial"
+}
+
+// Brief is the stacks and what runs, for a page that reads often (the
+// desktop's Containers widget): one docker ps, where Read also resolves
+// every stack's compose file, which loads all of a small processor's
+// cores. A stack has only its name, state, whether Packrat manages it and
+// its containers (without CPU and memory). A stack Packrat doesn't manage
+// and that has no containers isn't listed.
+func (m *Manager) Brief(ctx context.Context) (*Overview, error) {
+	ov := &Overview{Stacks: []Stack{}}
+	ctrs, err := m.listContainers(ctx, false, false)
+	switch {
+	case errors.Is(err, sys.ErrNotInstalled):
+		return ov, nil
+	case err != nil:
+		ov.Installed, ov.Error = true, "the Docker engine isn't running"
+		return ov, nil
+	}
+	ov.Installed, ov.Running = true, true
+	rec, err := m.Store.Stacks()
+	if err != nil {
+		return nil, err
+	}
+	managed := map[string]bool{}
+	for _, r := range rec.Stacks {
+		managed[r.Name] = true
+		if _, ok := ctrs[r.Name]; !ok {
+			ctrs[r.Name] = nil
+		}
+	}
+	for name, cs := range ctrs {
+		s := Stack{Name: name, Managed: managed[name], Containers: append([]Container{}, cs...)}
+		for _, c := range cs {
+			if c.State == "running" {
+				s.Running++
+			}
+		}
+		s.State = stackState(s.Running, len(cs))
+		ov.Containers += len(cs)
+		ov.Stacks = append(ov.Stacks, s)
+	}
+	sort.Slice(ov.Stacks, func(i, j int) bool { return ov.Stacks[i].Name < ov.Stacks[j].Name })
+	return ov, nil
+}
+
 // Read builds the overview. Allowed in read-only mode.
 func (m *Manager) Read(ctx context.Context) (*Overview, error) {
 	ov := &Overview{Stacks: []Stack{}}
@@ -371,16 +426,7 @@ func (m *Manager) Read(ctx context.Context) (*Overview, error) {
 			}
 		}
 		ov.Containers += len(s.Containers)
-		switch {
-		case len(s.Containers) == 0:
-			s.State = "none"
-		case s.Running == len(s.Containers):
-			s.State = "running"
-		case s.Running == 0:
-			s.State = "stopped"
-		default:
-			s.State = "partial"
-		}
+		s.State = stackState(s.Running, len(s.Containers))
 		ov.Stacks = append(ov.Stacks, s)
 	}
 	// one docker compose config per stack: in parallel, so the page doesn't

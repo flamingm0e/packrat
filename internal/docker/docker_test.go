@@ -197,6 +197,44 @@ func TestRunningWebPorts(t *testing.T) {
 	}
 }
 
+// The desktop's Containers widget reads often: docker ps alone, never a
+// compose file, with the same states as the Docker page. A managed stack
+// without containers is listed too.
+func TestBrief(t *testing.T) {
+	m, f := setup(t)
+	if err := m.Store.SaveStacks(config.Stacks{Stacks: []config.Stack{{Name: "media", Dir: stacks + "/media", Files: []string{stacks + "/media/compose.yaml"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	ov, err := m.Brief(context.Background())
+	if err != nil || !ov.Installed || !ov.Running {
+		t.Fatalf("%+v %v", ov, err)
+	}
+	if want := []string{"docker ps -a --no-trunc --format json"}; !slices.Equal(f.Calls, want) {
+		t.Fatalf("ran %q, want only %q", f.Calls, want)
+	}
+	full, err := m.Read(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	brief := map[string]Stack{}
+	for _, s := range ov.Stacks {
+		brief[s.Name] = s
+	}
+	for _, s := range full.Stacks {
+		if b, ok := brief[s.Name]; ok && (b.State != s.State || b.Running != s.Running || len(b.Containers) != len(s.Containers) || b.Managed != s.Managed) {
+			t.Errorf("%s: brief %s %d of %d, the page %s %d of %d", s.Name, b.State, b.Running, len(b.Containers), s.State, s.Running, len(s.Containers))
+		} else if !ok && (s.Managed || len(s.Containers) > 0) {
+			t.Errorf("%s is missing", s.Name)
+		}
+	}
+	if s := brief["media"]; !s.Managed || s.State != "none" {
+		t.Errorf("media = %+v", s)
+	}
+	if ov, err := (&Manager{Host: &sys.Fake{Dir: "testdata", Missing: map[string]bool{"docker": true}}}).Brief(context.Background()); err != nil || ov.Installed {
+		t.Errorf("not installed: %+v %v", ov, err)
+	}
+}
+
 // Overview › Apps reads containers with docker ps alone: docker stats
 // waits about a second for its samples, and the tiles don't need it.
 func TestContainersQuick(t *testing.T) {

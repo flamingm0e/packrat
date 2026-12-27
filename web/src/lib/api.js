@@ -239,6 +239,7 @@ export const api = {
 	renameAppGroup: (from, to) => post('/api/v1/apps/group', { from, to }),
 	uploadAppIcon: (id, file) => postFile(`/api/v1/apps/${encodeURIComponent(id)}/icon`, file),
 	docker: () => get('/api/v1/docker'),
+	dockerBrief: () => get('/api/v1/docker?brief=1'),
 	dockerResources: () => get('/api/v1/docker/resources'),
 	planDockerResource: (q) => post('/api/v1/docker/resources/plan', q),
 	applyDockerResource: (q) => post('/api/v1/docker/resources/apply', q),

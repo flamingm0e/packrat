@@ -6,7 +6,7 @@ The Overview opens with **Apps**: tiles for the web apps you use on and around t
 
 There are two kinds of tile:
 
-- **Docker apps:** containers you pick from the ones running on the NAS. The tile opens the port you chose, at the name or address you reached Packrat by (`http://vault-dev.local:8082`), or at an address you give it, such as a reverse-proxy name. A dot shows whether the container is running; a stopped one is dimmed ("start it from Docker"), and one whose container is gone says so.
+- **Docker apps:** containers you pick from the ones running on the NAS. The tile opens the port you chose, at the name or address you reached Packrat by (`http://vault-dev.local:8082`), or at an address you give it, such as a reverse-proxy name. If you opened Packrat by a domain name (`https://nas.example.com`) and the [reverse proxy](network.md#reverse-proxy) has a name for that port, the tile opens the app's name instead (`https://jellyfin.example.com`), since the port may not be reachable from there; of several names, the one closest to Packrat's. By an address, a bare host name or a `.local` name it opens the port. The desktop's shortcuts do the same. A dot shows whether the container is running; a stopped one is dimmed ("start it from Docker"), and one whose container is gone says so.
 - **Shortcuts:** links to anything else, such as your router, another server or a website.
 
 Tiles sit in groups. Docker apps start in the group you give when you add them, or in **Uncategorized**; a shortcut starts in **Shortcuts**; rename groups or move tiles between them as you like. **Search apps** filters the tiles as you type.

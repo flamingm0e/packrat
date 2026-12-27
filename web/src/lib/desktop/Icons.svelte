@@ -6,6 +6,7 @@
 	// placed freely, anywhere. A share user (limited) sees Files, an icon
 	// for each share they can open, and shortcuts of their own.
 	import { api } from '../api.js';
+	import { appUrl } from '#lib/appurl.js';
 	import { apps as APPS, USER_APPS } from './apps.js';
 
 	let { prefs, limited = false, compact = false, width = $bindable(0), onopen = () => {}, onweb = () => {}, onsettings = () => {}, onnew = () => {}, onedit = () => {} } = $props();
@@ -27,15 +28,13 @@
 		return () => { clearInterval(t); window.removeEventListener('packrat:apps', load); };
 	});
 
-	const host = () => { const h = location.hostname.replace(/^\[|\]$/g, ''); return h.includes(':') ? `[${h}]` : h; };
-	const urlOf = (a) => a.url || (a.port ? `${a.scheme || 'http'}://${host()}:${a.port}` : '');
 	const initials = (n) => (n ?? '').split(/[\s\-_.]+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '?';
 	let broken = $state({});
 
 	const all = $derived([
 		...(prefs.deskApps ? APPS.filter((a) => !a.native && !a.web && !a.alias && (!limited || USER_APPS.includes(a.id))).map((a) => ({ id: `app:${a.id}`, kind: 'app', app: a.id, label: a.label, d: a.d })) : []),
 		...(prefs.deskApps && limited ? shares.map((p) => ({ id: `share:${p.id}`, kind: 'share', share: p.id, label: p.name, ro: p.can_write === false })) : []),
-		...(prefs.deskCuts && !limited ? list.filter((a) => urlOf(a)).map((a) => ({ id: `sc:${a.id}`, kind: 'link', label: a.name, url: urlOf(a), icon: a.icon_url, letters: initials(a.name), src: a })) : []),
+		...(prefs.deskCuts && !limited ? list.filter((a) => appUrl(a)).map((a) => ({ id: `sc:${a.id}`, kind: 'link', label: a.name, url: appUrl(a), icon: a.icon_url, letters: initials(a.name), src: a })) : []),
 		...(prefs.deskCuts && limited ? (prefs.myCuts ?? []).map((c) => ({ id: `my:${c.id}`, kind: 'link', label: c.name, url: c.url, letters: initials(c.name), src: { ...c, mine: true } })) : [])
 	].filter((x) => !prefs.iconHidden.includes(x.id)));
 	const icons = $derived.by(() => {

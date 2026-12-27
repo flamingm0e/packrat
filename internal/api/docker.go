@@ -22,7 +22,11 @@ func writeDockerError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) dockerOverview(w http.ResponseWriter, r *http.Request) {
-	ov, err := s.Docker.Read(r.Context())
+	read := s.Docker.Read
+	if r.URL.Query().Get("brief") == "1" {
+		read = s.Docker.Brief
+	}
+	ov, err := read(r.Context())
 	if err != nil {
 		writeDockerError(w, err)
 		return

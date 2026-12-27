@@ -9,6 +9,7 @@
 	// browser.
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.js';
+	import { appUrl } from '#lib/appurl.js';
 	import Mark from '#lib/Mark.svelte';
 	import { themes, currentTheme, setTheme, swatch } from '#lib/theme.js';
 	import Dashboard from '#lib/desktop/Dashboard.svelte';
@@ -147,9 +148,7 @@
 	function openSec(a, s) { if (s.open) openApp(s.open); else openApp(a.id, s.href); }
 	// Overview › Apps shortcuts, for the launcher (the icons load their own).
 	let cuts = $state([]);
-	const hostName = () => { const h = location.hostname.replace(/^\[|\]$/g, ''); return h.includes(':') ? `[${h}]` : h; };
-	const cutUrl = (c) => c.url || (c.port ? `${c.scheme || 'http'}://${hostName()}:${c.port}` : '');
-	async function loadCuts() { if (!isUser) cuts = ((await api.apps().catch(() => null))?.apps ?? []).filter(cutUrl); }
+	async function loadCuts() { if (!isUser) cuts = ((await api.apps().catch(() => null))?.apps ?? []).filter((c) => appUrl(c)); }
 	function launcher() { const o = !menu; closeMenus(); menu = o; find = ''; if (o) loadCuts(); }
 
 	// The rail's meters (admins): processor, memory and the network now.
@@ -770,7 +769,7 @@
 				<span class="small muted"><b>Shortcuts</b></span>
 				<div class="appgrid">
 					{#each cuts as c (c.id)}
-						<a class="app" href={cutUrl(c)} target="_blank" rel="noopener" onclick={closeMenus}>
+						<a class="app" href={appUrl(c)} target="_blank" rel="noopener" onclick={closeMenus}>
 							<span class="tile link">{#if c.icon_url}<img src={c.icon_url} alt="" />{:else}{(c.name ?? '?').slice(0, 1).toUpperCase()}{/if}</span>
 							<span class="small">{c.name}</span>
 						</a>
