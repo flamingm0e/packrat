@@ -237,6 +237,11 @@ func AllowedWrite(name string, args []string) error {
 	case "smartctl":
 		// smartctl -t short|long <disk> starts a self-test inside the drive;
 		// smartctl -X <disk> aborts it.
+		// smartctl -s standby,now <disk> spins it down (Phase 22): whole
+		// disks only, never a timer in the drive.
+		if n == 3 && args[0] == "-s" && args[1] == "standby,now" && ByIDDisk(args[2]) {
+			return nil
+		}
 		if (n == 3 && args[0] == "-t" && (args[1] == "short" || args[1] == "long") && ByIDPath(args[2])) || (n == 2 && args[0] == "-X" && ByIDPath(args[1])) {
 			return nil
 		}
@@ -1106,7 +1111,7 @@ func Allowed(name string, args []string) error {
 		if name == "journalctl" && slices.Equal(args, []string{"-u", "docker", "-o", "cat", "--no-pager", "-n", "30"}) {
 			return nil
 		}
-		if name == "systemctl" && len(args) == 2 && args[0] == "is-active" && (shareServices[args[1]] || sshServices[args[1]] || args[1] == "firewalld" || args[1] == "docker" || (rcloneUnit(args[1]) && !strings.Contains(args[1], "/"))) {
+		if name == "systemctl" && len(args) == 2 && args[0] == "is-active" && (shareServices[args[1]] || sshServices[args[1]] || args[1] == "firewalld" || args[1] == "docker" || args[1] == "hd-idle" || (rcloneUnit(args[1]) && !strings.Contains(args[1], "/"))) {
 			return nil
 		}
 		if name == "systemctl" && len(args) >= 2 && args[0] == "show" && jobUnitName.MatchString(args[1]) {

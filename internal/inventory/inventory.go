@@ -190,8 +190,12 @@ func collect(ctx context.Context, r sys.Runner, known *labels) (*Inventory, erro
 		inv.Warnings = append(inv.Warnings, "ZFS: "+err.Error())
 		inv.Unread = append(inv.Unread, "zfs")
 	}
-	candidates := mdCandidates(ctx, r, ds)
-	known.use(ds, zp, candidates)
+	var running []storage.MDArray
+	if data, err := r.ReadFile("/proc/mdstat"); err == nil {
+		running = storage.ParseMdstat(data)
+	}
+	candidates := mdCandidates(running, ds)
+	known.use(ds, zp, running, candidates)
 	if strayMembers(ds, "zfs_member", zfsMemberPaths(zp)) {
 		zp = append(zp, storage.ScanImportable(ctx, labelReader{r, known})...)
 	}
@@ -256,13 +260,11 @@ func zfsMemberPaths(zp []storage.ZPool) map[string]bool {
 
 // mdCandidates returns linux_raid_member partitions that are in no
 // assembled array: the only devices worth an `mdadm --examine`.
-func mdCandidates(ctx context.Context, r sys.Runner, ds []disks.Disk) []string {
+func mdCandidates(running []storage.MDArray, ds []disks.Disk) []string {
 	assembled := map[string]bool{}
-	if data, err := r.ReadFile("/proc/mdstat"); err == nil {
-		for _, a := range storage.ParseMdstat(data) {
-			for _, m := range a.Members {
-				assembled[m.Device] = true
-			}
+	for _, a := range running {
+		for _, m := range a.Members {
+			assembled[m.Device] = true
 		}
 	}
 	var out []string
@@ -1067,11 +1069,15 @@ type Service struct {
 	// Names gives the names Packrat recorded for mdadm arrays (UUID →
 	// name; see Rename). Set before the first Get.
 	Names func() map[string]Recorded
+	// KV keeps what sleeping disks last said across restarts (nil: in
+	// memory only). Set before the first Get.
+	KV KV
 
-	mu     sync.Mutex
-	last   *Inventory
-	flight *flight // the collection that runs now, if one does
-	labels *labels // what the disks of pools that aren't running said
+	readings readings
+	mu       sync.Mutex
+	last     *Inventory
+	flight   *flight // the collection that runs now, if one does
+	labels   *labels // what the disks of pools that aren't running said
 }
 
 // staleFor: an inventory up to this many TTLs old is served while a new
@@ -1154,6 +1160,9 @@ func (s *Service) collect(ctx context.Context) *flight {
 	ctx = context.WithoutCancel(ctx)
 	go func() {
 		f.inv, f.err = collect(ctx, s.Runner, known)
+		if f.err == nil {
+			s.readings.use(s.KV, f.inv)
+		}
 		s.mu.Lock()
 		// not after Invalidate: this look began before the change
 		if s.flight == f {

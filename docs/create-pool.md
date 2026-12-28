@@ -143,6 +143,7 @@ Here the system already had an mdadm check schedule that covers every array, so 
 | Parity | 1 or 2 parity disks | 2 from 5 disks, else 1 |
 | mergerfs create policy | epmfs, mfs, lfs (the API and `pkr` take any mergerfs policy) | epmfs |
 | Keep free on each disk | 1G, 5G, 20G, 50G, 100G | 20G, or 1G on disks under 400 GB |
+| [Spin down idle disks](spin-down.md) | off, or after 10, 20 or 30 minutes, 1 or 2 hours | off |
 | Mounted at | a folder under `/mnt`, `/srv` or `/media` | `/mnt/snap` (`/mnt/snap-<name>` if taken) |
 
 The largest disks hold parity, so every parity disk is at least as large as the largest data disk; mixed sizes are fine. Each disk gets one partition and ext4 (labels `<name>-d1`, `<name>-p1`; parity disks with no reserved blocks and few inodes, as SnapRAID recommends), mounted under `/mnt/disks/<name>/`. mergerfs pools the data disks at the mount point, with `posix_acl=true` so the per-user and per-group access of [shares](shares.md) applies there too (without it, mergerfs checks only the folders' mode bits). Packrat writes `/etc/snapraid.conf` with a content file on every data disk and one at `/var/snapraid/<name>.content`, and adds all the mounts to `/etc/fstab` with `nofail`. The pool's name is at most 12 characters, because it's part of the filesystem labels.
@@ -202,7 +203,7 @@ Note: Subvolumes go inside the pool: add them from its Subvolumes and snapshots 
 ```
 ZFS:      [--layout mirror|raidz1|raidz2|raidz3] [--compression lz4|zstd|off] [--encrypt passphrase] [--mount DIR]
 mdadm:    [--layout raid1|raid5|raid6|raid10] [--fs xfs|ext4] [--chunk 256K|512K|1M] [--mount DIR]
-SnapRAID: [--parity 1|2] [--policy POLICY] [--min-free SIZE] [--mount DIR]
+SnapRAID: [--parity 1|2] [--policy POLICY] [--min-free SIZE] [--spindown 20m] [--mount DIR]
 Btrfs:    [--layout single|raid1|raid1c3] [--metadata PROFILE] [--compression zstd:1|zstd:3|lzo|off] [--mount DIR]
 all:      [--no-maintenance] [--no-alerts] [--disable-old-schedule] [--dry-run] [--yes]
 ```

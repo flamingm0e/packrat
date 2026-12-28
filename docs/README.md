@@ -19,6 +19,7 @@ Packrat is free software under the GNU General Public License, version 3 or late
 | [Create a pool](create-pool.md) | The pool builder: ZFS, mdadm, SnapRAID + mergerfs and Btrfs on blank disks, old disks after typing the serial, the plan |
 | [A single disk](single-disk.md) | Mount a disk in no pool as it is, or format a blank one on its own (XFS, ext4, exFAT); unmount it |
 | [Disks and the enclosure](disks.md) | Every disk with its health and use; draw the enclosure once and each disk shows in its bay; `pkr enclosure` |
+| [Spin down idle disks](spin-down.md) | Let idle disks sleep, by pool or single disk; spin one down now; which disks can, and what to expect |
 | [Add, replace and remove disks](pool-disks.md) | Add data, parity, mirror or spare disks; replace a failing disk by copying or rebuilding; remove a Btrfs disk; blink a bay LED |
 | [Destroy a pool](destroy-pool.md) | Delete a pool and its data: what will be lost, what uses it (removed in the plan), wiping the disks, the typed name |
 | [Btrfs subvolumes and snapshots](subvolumes.md) | A Btrfs pool's subvolumes: create with presets, compression, read-only, snapshots, rename, delete |

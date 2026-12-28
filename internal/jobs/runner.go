@@ -1091,6 +1091,32 @@ func (r *Runner) Busy(pool string) string {
 	return ""
 }
 
+// Using says what job uses a pool or one of these disks now ("" = none),
+// for people: a disk it uses isn't spun down (Phase 22).
+func (r *Runner) Using(pool string, disks []string) string {
+	active, err := r.Store.Active()
+	if err != nil {
+		return "the jobs can't be read: " + err.Error()
+	}
+	for _, j := range active {
+		uses := pool != "" && (j.Pool == pool || j.Kind == "copy" && slices.Contains(splitLines(j.Params["uses"]), pool))
+		if j.State != Running || !uses && !slices.ContainsFunc(j.Disks, func(d string) bool { return slices.Contains(disks, d) }) {
+			continue
+		}
+		s := fmt.Sprintf("%s is running (job %d)", j.Title, j.ID)
+		if j.Started != nil {
+			if m := int(r.now().Sub(*j.Started).Minutes()); m > 0 {
+				s += fmt.Sprintf(", for %d min so far", m)
+			}
+		}
+		if j.ETA != "" {
+			s += ", " + j.ETA
+		}
+		return s
+	}
+	return ""
+}
+
 // goingDown is what other jobs wait for while the NAS goes down.
 func goingDown(j *Job) string {
 	if j.Step == "poweroff" {

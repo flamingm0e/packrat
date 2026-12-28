@@ -59,6 +59,7 @@ import (
 	"packrat/internal/restic"
 	"packrat/internal/shares"
 	"packrat/internal/snapshots"
+	"packrat/internal/spindown"
 	"packrat/internal/status"
 	"packrat/internal/subvols"
 	"packrat/internal/syncs"
@@ -207,6 +208,7 @@ func main() {
 		dockerMgr.JobDone(j)
 	}
 	mgr.Creating = jobStore.Creating
+	invSvc.KV = jobStore // before the first Get
 	invSvc.Setup, invSvc.Names = mgr.SettingUp, mgr.ArrayNames
 	mgr.Queue = func(ctx context.Context, d jobs.DiskJob, user string) (int64, error) {
 		j, err := runner.SubmitDiskJob(ctx, d, user)
@@ -728,6 +730,9 @@ func main() {
 		},
 		Tools: toolsMgr,
 	}
+	srv.Spindown = &spindown.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: time.Minute}, Store: store, Inventory: invSvc.Get, Readings: invSvc,
+		KV: jobStore, Using: runner.Using, Managing: func() bool { return !readOnlyNow() }, Window: upd.Window}
+	mgr.SpinsDown = srv.Spindown.Other
 	// First-run setup: with no admin yet, the web wizard needs this code.
 	// It is shown here (the journal) and by `sudo pkr setup code`.
 	if code, err := srv.Setup.Code(); err != nil {
@@ -749,6 +754,7 @@ func main() {
 	go netSampler.Run(ctx)
 	go mon.Run(ctx)
 	go runner.Run(ctx)
+	go srv.Spindown.Run(ctx)
 	go filesMgr.RunPurge(ctx)
 	go guard.Run(ctx)
 	go upd.Run(ctx)

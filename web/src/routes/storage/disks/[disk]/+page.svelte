@@ -3,8 +3,10 @@
 	import { api } from '#lib/api.js';
 	import { bytes, smartState, years } from '#lib/format.js';
 	import SingleDisk from '#lib/SingleDisk.svelte';
+	import DiskSpindown from '#lib/DiskSpindown.svelte';
+	import { clock, nowLabel, since } from '#lib/spindown.js';
 
-	let d = $state(null), error = $state(''), view = $state('key');
+	let d = $state(null), error = $state(''), view = $state('key'), spin = $state(null), mode = $state('read-only');
 
 	async function load(name) {
 		try {
@@ -14,10 +16,34 @@
 			error = e.message;
 		}
 	}
-	$effect(() => { load(page.params.disk); });
+	async function loadSpin() {
+		[spin, mode] = await Promise.all([api.spindown().catch(() => null), api.authState().then((a) => a.mode).catch(() => 'read-only')]);
+	}
+	$effect(() => {
+		const name = page.params.disk;
+		spinMsg = spinErr = '';
+		load(name); loadSpin();
+		const t = setInterval(() => { load(name); loadSpin(); }, 30000);
+		return () => clearInterval(t);
+	});
+	$effect(() => {
+		const on = (e) => { mode = e.detail; };
+		window.addEventListener('packrat:mode', on);
+		return () => window.removeEventListener('packrat:mode', on);
+	});
 
-	const s = $derived(d?.smart);
-	const st = $derived(smartState(s));
+	// spin-down (Phase 22): the disk's state now. While it sleeps, the page
+	// shows what its SMART said when it was last awake.
+	const sp = $derived(spin?.disks.find((x) => x.name === d?.name));
+	const asleep = $derived(sp?.power ? sp.power === 'asleep' : !!d?.smart?.standby);
+	const s = $derived(d?.smart?.standby ? d.smart.last : d?.smart);
+	const st = $derived(smartState(d?.smart ? { ...d.smart, standby: asleep } : null));
+	let spinMsg = $state(''), spinErr = $state(''), spinning = $state(false);
+	async function spinDown() {
+		spinning = true; spinMsg = spinErr = '';
+		try { spinMsg = (await api.spinDownNow(d.name)).message; } catch (e) { spinErr = e.message; } finally { spinning = false; }
+		await Promise.all([load(d.name), loadSpin()]);
+	}
 	const attr = (id) => s?.attributes?.find((a) => a.id === id);
 	const attrs = $derived((s?.attributes ?? []).filter((a) => view === 'all' || a.key));
 	const lastLong = $derived(s?.self_tests?.find((t) => /extended|long/i.test(t.type)));
@@ -53,6 +79,7 @@
 			</div>
 			<div class="row" style="margin-left: auto; gap: 8px">
 				<button class="btn" onclick={() => locate(!ledOn)}>{ledOn ? 'Stop blinking' : 'Blink bay LED'}</button>
+				{#if sp?.can && !asleep}<button class="btn" disabled={spinning || !!sp.refused || mode === 'read-only'} aria-describedby={sp.refused ? 'spin-why' : undefined} title={mode === 'read-only' ? 'Read-only mode: switch to managing to spin it down' : ''} onclick={spinDown}>{spinning ? 'Spinning down…' : nowLabel(sp)}</button>{/if}
 				{#if inPool}<a class="btn linkbtn" href="/storage/replace?pool={encodeURIComponent(d.usage.pool)}&disk={encodeURIComponent(d.name)}">Replace…</a>{/if}
 				{#if inPool && d.usage.engine === 'btrfs'}<a class="btn linkbtn" href="/storage/remove?pool={encodeURIComponent(d.usage.pool)}&disk={encodeURIComponent(d.name)}">Remove from {d.usage.pool}…</a>{/if}
 			</div>
@@ -62,25 +89,35 @@
 
 		<SingleDisk disk={d} onchange={() => load(d.name)} />
 
-		{#if s?.standby}
-			<div class="banner info" role="status">This disk is spun down. Packrat doesn't wake disks just to read SMART; the readings appear next time the disk is awake.</div>
+		{#if spinErr}<div class="banner warn" role="alert">{spinErr}</div>{/if}
+		{#if asleep}
+			<div class="banner info" role="status">{d.name} is asleep. It wakes by itself at the next read or write; Packrat doesn’t wake it just to look.{s ? '' : ' Its readings appear the next time it’s awake.'}</div>
+		{:else if sp?.can && sp.refused}
+			<div class="banner warn" id="spin-why" role="status">Can’t spin down now: {sp.refused}.</div>
+		{:else if spinMsg}<div class="banner info" role="status">{spinMsg}</div>
 		{/if}
-		{#each (s?.notes ?? []).filter(() => !s.standby && s.available) as n (n)}
+		{#each (s?.notes ?? []).filter(() => s.available) as n (n)}
 			<div class="banner warn" role="status">{n}</div>
 		{/each}
 		{#if s?.error}<div class="banner err" role="alert">Couldn't read SMART: {s.error}</div>{/if}
 
 		{#if s?.available}
 			<section class="grid" aria-label="Health">
-				<div class="card tile"><div class="k">Temperature</div><div class="v" style="color: var(--{s.temperature_c >= 45 ? 'wn' : 'tx'})">{s.temperature_c ? `${s.temperature_c} °C` : '–'}</div><div class="s">now</div></div>
+				{#if d.rotational}
+					<div class="card tile"><div class="k">State</div><div class="v">{asleep ? 'Asleep' : sp?.power ? 'Awake' : 'Unknown'}</div><div class="s">{sp?.since ? `since ${clock(sp.since)}, ${since(sp.since)}` : sp?.power ? 'since before Packrat started' : 'not reported'}</div></div>
+				{/if}
+				<div class="card tile"><div class="k">Temperature</div><div class="v" style="color: var(--{s.temperature_c >= 45 ? 'wn' : 'tx'})">{s.temperature_c ? `${s.temperature_c} °C` : '–'}</div><div class="s">{asleep ? 'when it last ran' : 'now'}</div></div>
 				<div class="card tile"><div class="k">Power-on time</div><div class="v">{years(s.power_on_hours)}</div><div class="s">{s.power_on_hours ?? '–'} hours</div></div>
 				{#if s.percentage_used != null}
 					<div class="card tile"><div class="k">Wear</div><div class="v">{s.percentage_used}%</div><div class="s">NVMe percentage used</div></div>
+				{:else if d.rotational}
+					<div class="card tile"><div class="k">Starts and stops</div><div class="v">{attr(4)?.raw ?? '–'}</div><div class="s">{sp?.can && (sp.after_minutes || sp.wakes) ? `${sp.wakes || 'none'} in the last 24 hours` : 'start/stop count'}</div></div>
+					<div class="card tile"><div class="k">Head parkings</div><div class="v">{attr(193)?.raw ?? '–'}</div><div class="s">load cycle count</div></div>
 				{:else}
 					<div class="card tile"><div class="k">Pending sectors</div><div class="v" style="color: var(--{attr(197)?.raw_value ? 'wn' : 'tx'})">{attr(197)?.raw ?? '–'}</div><div class="s">waiting to be remapped</div></div>
 					<div class="card tile"><div class="k">Reallocated</div><div class="v" style="color: var(--{attr(5)?.raw_value ? 'wn' : 'ok'})">{attr(5)?.raw ?? '–'}</div><div class="s">remapped sectors</div></div>
 				{/if}
-				<div class="card tile"><div class="k">Last long test</div><div class="v" style="color: var(--{lastLong ? (lastLong.passed ? 'ok' : 'er') : 'tx'})">{lastLong ? (lastLong.passed ? 'Passed' : 'Failed') : '–'}</div><div class="s">{lastLong ? `at ${lastLong.lifetime_hours} h` : 'none in the log'}</div></div>
+				{#if !d.rotational}<div class="card tile"><div class="k">Last long test</div><div class="v" style="color: var(--{lastLong ? (lastLong.passed ? 'ok' : 'er') : 'tx'})">{lastLong ? (lastLong.passed ? 'Passed' : 'Failed') : '–'}</div><div class="s">{lastLong ? `at ${lastLong.lifetime_hours} h` : 'none in the log'}</div></div>{/if}
 			</section>
 		{/if}
 
@@ -88,7 +125,7 @@
 			{#if s?.attributes?.length}
 				<section aria-labelledby="attr-h" class="card" style="flex: 3 1 520px; min-width: 0">
 					<div class="row" style="margin-bottom: 8px">
-						<h2 id="attr-h">SMART attributes</h2>
+						<div><h2 id="attr-h">SMART attributes</h2>{#if s.read_at}<span class="small muted">{asleep ? `Read ${clock(s.read_at)}, when it was last awake` : `Read ${since(s.read_at)}`}</span>{/if}</div>
 						<div class="seg spacer" role="group" aria-label="Show attributes">
 							<button aria-pressed={view === 'key'} onclick={() => (view = 'key')}>Key</button>
 							<button aria-pressed={view === 'all'} onclick={() => (view = 'all')}>All {s.attributes.length}</button>
@@ -136,6 +173,7 @@
 						{/each}
 					</section>
 				{/if}
+				{#if sp && d.rotational}<DiskSpindown s={sp} view={spin} readOnly={mode === 'read-only'} onchange={loadSpin} />{/if}
 				<section aria-labelledby="use-h" class="card">
 					<h2 id="use-h" style="margin-bottom: 8px">Where it's used</h2>
 					<dl class="facts" style="font-size: 13px; gap: 8px 16px">

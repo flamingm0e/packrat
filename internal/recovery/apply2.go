@@ -185,7 +185,7 @@ func (j *job) stackFiles(s restic.MachineStack) error {
 // ---- Notifications, disk tests, updates, looks --------------------------------------
 
 // ownFiles are Packrat's own settings, taken as they were.
-var ownFiles = map[string]string{"Notifications": "notifications.toml", "Apps": "apps.toml", "Drive bays": "enclosure.toml"}
+var ownFiles = map[string]string{"Notifications": "notifications.toml", "Apps": "apps.toml", "Drive bays": "enclosure.toml", "Spin-down": "spindown.toml"}
 
 func (j *job) notify(ctx context.Context) (string, error) {
 	var errs []error

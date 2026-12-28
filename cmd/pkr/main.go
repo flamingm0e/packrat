@@ -97,6 +97,8 @@ Commands:
   disk format <disk> --name NAME [--fs xfs|ext4|exfat] [--mount DIR] [--wipe SERIAL]
                        One filesystem on a blank disk (an old one: --wipe with its serial)
   disk unmount <dir>   Unmount a single disk and stop mounting it at boot
+  disk spindown <disk> [--after 10m|20m|30m|1h|2h|never]
+                       Spin a disk down now, or a disk in no pool when it's idle that long
   disk locate <disk> [--off]
                        Blink the LED of the disk's bay (installs ledmon the first time)
   disk test <disk> short|long
@@ -123,7 +125,8 @@ Commands:
                        ZFS:   [--as NAME] [--read-only] [--force] [--upgrade] [--load-keys]
                        mdadm: [--as NAME] [--mount DIR] [--read-only] [--fsck] [--persist]
                        SnapRAID: [--as NAME] [--mount DIR] [--read-only] [--diff-first]
-                         [--policy POLICY] [--min-free SIZE] and one config source:
+                         [--policy POLICY] [--min-free SIZE] [--spindown 20m]
+                         and one config source:
                          --snapraid-config sdb1:/snapraid.conf  (found on that disk)
                          --snapraid-config FILE                 (a file on this machine)
                          --from-content                         (rebuilt from content files)
@@ -137,6 +140,7 @@ Commands:
                        mdadm:    [--layout raid1|raid5|raid6|raid10] [--fs xfs|ext4]
                                  [--chunk 256K|512K|1M] [--mount DIR]
                        SnapRAID: [--parity 1|2] [--policy POLICY] [--min-free SIZE] [--mount DIR]
+                                 [--spindown 10m|20m|30m|1h|2h]
                        Btrfs:    [--layout single|raid1|raid1c3] [--metadata PROFILE]
                                  [--compression zstd:1|zstd:3|lzo|off] [--mount DIR]
                        Shows the plan, then asks you to type the pool's name;
@@ -155,6 +159,8 @@ Commands:
                        the other disks first (a job).
                        add-disk, replace-disk and remove-disk show the plan, then ask
                        you to type the pool's name (add) or the disk (replace, remove).
+  pool spindown <pool> [--after 10m|20m|30m|1h|2h|never]
+                       When the pool's idle disks are spun down (none: show it)
   pool destroy <pool> [--wipe-disks]
                        Destroy a managed pool and its data. Shows what will be lost
                        and what uses it (shares, stacks, plans and jobs are removed
@@ -558,6 +564,7 @@ func main() {
 		mapping:     fs.String("map", "", "pool import (SnapRAID): map disks by hand, e.g. sdb1=d1,sdh1=parity"),
 		policy:      fs.String("policy", "", "pool import (SnapRAID): mergerfs create policy (default epmfs)"),
 		minFree:     fs.String("min-free", "", "pool import (SnapRAID): mergerfs minfreespace (default 20G)"),
+		spindown:    fs.String("spindown", "", "pool create, pool import (SnapRAID): spin its idle disks down after 10m, 20m, 30m, 1h or 2h (default: never)"),
 		diff:        fs.Bool("diff-first", false, "pool import (SnapRAID): run snapraid diff after mounting"),
 		engine:      fs.String("engine", "", "pool create: zfs, mdadm, snapraid or btrfs"),
 		layout:      fs.String("layout", "", "pool create: mirror, raidz1-3 (ZFS); raid1, raid5, raid6, raid10 (mdadm); single, raid1, raid1c3 (Btrfs)"),
@@ -696,7 +703,7 @@ func main() {
 		cacert:     fs.String("cacert", "", "restic repo add/set (rest): the server's own certificate, a PEM file; none: the system's certificates"),
 		appendOnly: fs.Bool("append-only", false, "restic repo add/set (rest): the server refuses deletes, so runs keep every snapshot (--append-only=false: it doesn't)"),
 		noLogin:    fs.Bool("no-login", false, "restic repo add/set (rest): connect without a login, dropping a saved one"),
-		after:      fs.String("after", "", "restic create/set: run after this rclone job (a copy or sync into a pool folder) instead of on a schedule"),
+		after:      fs.String("after", "", "restic create/set: run after this rclone job (a copy or sync into a pool folder) instead of on a schedule; pool spindown, disk spindown: how long without a read or write, 10m, 20m, 30m, 1h or 2h, or never"),
 		repository: fs.String("repository", "", "restic create/set: the repository the plan backs up to; settings backup: one or more, comma-separated (pkr restic repo list); settings restore: where the backup is, as on the recovery sheet")}
 	rsf := restoreFlags{pool: fs.String("on-pool", "", "settings restore: the pool here the backup's folder is on"),
 		backup:     fs.String("backup", "", "settings restore: the backup's ID (default: the newest)"),
@@ -1255,6 +1262,10 @@ func main() {
 		err = cmdPoolDestroy(c, out, at(args, 2), po)
 	case "disk locate":
 		err = cmdDiskLocate(c, out, at(args, 2), *mf.off)
+	case "disk spindown":
+		err = cmdDiskSpindown(c, out, at(args, 2), *rf.after, *po.dryRun)
+	case "pool spindown":
+		err = cmdPoolSpindown(c, out, at(args, 2), *rf.after, *po.dryRun)
 	case "disk mount", "disk format", "disk unmount":
 		err = cmdSingleDisk(c, out, args[1], args, po, *svf.name, *diskOnce, *diskPart) // --name: (also others') the new filesystem's
 	case "pool create":
@@ -1588,16 +1599,22 @@ func cmdDiskShow(c *client, out *printer, key string) error {
 		used = fmt.Sprintf("%s · %s (%s)", d.Usage.Pool, d.Usage.Role, d.Usage.Engine)
 	}
 	fmt.Printf("%s · %s\n", d.Name, dash(d.Model))
-	out.kv([][2]string{
+	// asleep: what it said when it was last awake
+	read, when := d.SMART, ""
+	if read != nil && read.Standby && read.Last != nil {
+		read = read.Last
+		when = " (read " + read.ReadAt.Local().Format("2 Jan 15:04") + ", when it was last awake)"
+	}
+	out.kv(append([][2]string{
 		{"Size", bytes(d.SizeBytes)},
 		{"By ID", dash(d.ByID)},
 		{"Serial", dash(d.Serial)},
 		{"Transport", dash(d.Transport)},
 		{"Used by", used},
 		{"Health", health(d.SMART)},
-		{"Temperature", temp(d.SMART)},
-		{"Power-on", powerOn(d.SMART)},
-	})
+		{"Temperature", temp(read) + when},
+		{"Power-on", powerOn(read)},
+	}, diskSpindown(c, d)...))
 	if s := d.SMART; s != nil {
 		for _, n := range s.Notes {
 			fmt.Println("  note:", n)
@@ -1606,7 +1623,7 @@ func cmdDiskShow(c *client, out *printer, key string) error {
 			fmt.Println("  SMART error:", s.Error)
 		}
 		var key [][]string
-		for _, a := range s.Attributes {
+		for _, a := range read.Attributes {
 			if a.Key {
 				key = append(key, []string{fmt.Sprint(a.ID), a.Name, fmt.Sprint(a.Value), fmt.Sprint(a.Worst), fmt.Sprint(a.Thresh), a.Raw, a.Status})
 			}
@@ -1704,6 +1721,7 @@ type poolFlags struct {
 	wipeDisks                                            *bool
 	latest                                               *bool
 	tested                                               *bool
+	spindown                                             *string
 }
 
 func cmdPoolScan(c *client, out *printer, probe bool) error {
@@ -1852,6 +1870,12 @@ func cmdPoolChange(c *client, out *printer, action, pool string, f poolFlags) er
 	o := manage.Options{Action: action, Pool: pool, As: *f.as, Mount: *f.mount, ReadOnly: *f.readOnly, Force: *f.force,
 		Upgrade: *f.upgrade, Fsck: *f.fsck, Persist: *f.persist, DisableOld: *f.disableOld, LoadKeys: *f.loadKeys,
 		Policy: *f.policy, MinFree: *f.minFree, Diff: *f.diff}
+	if *f.spindown != "" {
+		var err error
+		if o.SpindownMinutes, err = spindownFlag(*f.spindown); err != nil {
+			return err
+		}
+	}
 	if err := snapSource(&o, f); err != nil {
 		return err
 	}
@@ -2156,8 +2180,10 @@ func health(s *disks.SMART) string {
 	switch {
 	case s == nil:
 		return "-"
+	case s.Standby && (s.Health == "watch" || s.Health == "failing"):
+		return "asleep, " + s.Health
 	case s.Standby:
-		return "standby"
+		return "asleep"
 	case !s.Available && s.Error == "":
 		return "no SMART"
 	}

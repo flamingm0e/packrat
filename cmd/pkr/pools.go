@@ -71,6 +71,12 @@ func cmdPoolCreate(c *client, out *printer, name string, f poolFlags, encrypt st
 			o.Wipe[strings.TrimSpace(k)] = strings.TrimSpace(v)
 		}
 	}
+	if *f.spindown != "" {
+		var err error
+		if o.SpindownMinutes, err = spindownFlag(*f.spindown); err != nil {
+			return err
+		}
+	}
 	o.DisableOld = *f.disableOld
 	if *f.noMaint {
 		o.Maintenance = new(bool)

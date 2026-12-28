@@ -15,7 +15,7 @@ A short list at the top of the page, shown only when there's something on it:
 
 ## The enclosure
 
-The enclosure is a drawing of where the disks sit: groups of bays (Front, M.2, a shelf), each bay with one disk or none. Each bay shows its name, the disk's device name, size and temperature, and what the disk is used for. The strip along its top is the disk's SMART health: green for OK, amber for watch, red for failing, gray when there's no reading.
+The enclosure is a drawing of where the disks sit: groups of bays (Front, M.2, a shelf), each bay with one disk or none. Each bay shows its name, the disk's device name, size and temperature, and what the disk is used for. The strip along its top is the disk's SMART health: green for OK, amber for watch, red for failing, gray when there's no reading or the disk is [asleep](spin-down.md) and was fine.
 
 Click a bay to see its disk's model and `/dev/disk/by-id/…` path, and to:
 

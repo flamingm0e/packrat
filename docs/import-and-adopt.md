@@ -296,6 +296,7 @@ When Packrat writes a new `snapraid.conf` (from content files or a hand mapping)
 
 - **Pool name** and **Pooled mount point:** the mergerfs pool (default `media` at `/mnt/media`).
 - **mergerfs create policy** and **Keep free per disk:** default `epmfs`, and Keep free left empty (`--min-free` left out from `pkr`): `20G`, or `1G` when a data disk is under 400 GB, as for a new pool (20G would leave no small disk able to take a file). The plan shows the value it uses.
+- **Spin down idle disks** (`--spindown 20m`), off unless you tick it: see [Spin down idle disks](spin-down.md).
 - **Run snapraid diff before the first sync** (`--diff-first`): lists what changed since the last sync, so you can spot missing or deleted files first. Its output appears in the result.
 - **Mount data disks read-only first** (`--read-only`): `-o ro,norecovery`, also in fstab, so not even the journal is replayed. Maintenance waits until the data disks are mounted read-write (remove `ro,norecovery` from their fstab lines and remount them).
 
@@ -435,5 +436,5 @@ To mount a filesystem on a disk outside a pool, see [Mount a single disk](single
 
 ## Not yet supported
 
-- SnapRAID: split parity (several files per parity level), and disks with filesystems other than XFS and ext4 in the disk probe. Spinning down idle disks after import comes with disk power settings.
+- SnapRAID: split parity (several files per parity level), and disks with filesystems other than XFS and ext4 in the disk probe.
 - Btrfs: mounting degraded (with a device missing), and renaming (relabeling) on import.

@@ -4,7 +4,7 @@ What Packrat does is in the [user guide](https://packrat.jmf.tech/docs/latest/),
 
 ## Done
 
-- **Storage:** detect, adopt, import, create, grow, repair and maintain ZFS, mdadm, SnapRAID with mergerfs, and Btrfs pools
+- **Storage:** detect, adopt, import, create, grow, repair and maintain ZFS, mdadm, SnapRAID with mergerfs, and Btrfs pools, and let idle SATA disks sleep
 - **Sharing:** SMB, NFS, SFTP, rsync, WebDAV and Time Machine, with users, groups and quotas
 - **Backups:** snapshots, ZFS replication, restic repositories and restores, Packrat's own settings, and a 3-2-1 check
 - **Apps:** Docker Compose stacks, with updates, going back, and backups of their data

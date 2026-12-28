@@ -91,6 +91,8 @@ func createAsJob(pl *Plan, picked []disks.Disk) error {
 			rec.Since, rec.By = time.Time{}, "" // filled in when it's saved
 			st = jobs.Step{Kind: "pool-record", Label: op.Why, Dir: op.Path, New: strings.Join(op.Diff, "\n"), Create: &rec}
 			back(jobs.Step{Kind: "pool-forget", Label: "Forget " + rec.Name + " again", Dir: op.Path, Pool: rec.ID})
+		case op.spinAfter > 0: // forgotten with the pool's record
+			st = jobs.Step{Kind: "pool-spindown", Label: op.Why, Dir: op.Path, New: strings.Join(op.Diff, "\n"), Pool: op.spinID, After: op.spinAfter}
 		case op.Kind != "run":
 			return fmt.Errorf("a job can't run the step %q", op.Why)
 		case strings.HasPrefix(op.Cmd[0], "mkfs."):

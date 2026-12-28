@@ -43,6 +43,7 @@ import (
 	"packrat/internal/restic"
 	"packrat/internal/shares"
 	"packrat/internal/snapshots"
+	"packrat/internal/spindown"
 	"packrat/internal/status"
 	"packrat/internal/subvols"
 	"packrat/internal/syncs"
@@ -160,6 +161,8 @@ type Server struct {
 	// Recovery restores a settings backup (nil: not offered).
 	Recovery *recovery.Manager
 	pass     recoveryPass
+	// Spindown spins idle disks down (nil: not offered).
+	Spindown *spindown.Manager
 	// Tools shows and installs storage tools (nil: not offered).
 	Tools *tools.Manager
 }
@@ -235,6 +238,11 @@ func (s *Server) Handler() http.Handler {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"at": tz.Now().UTC(), "clients": nonNil(cs)})
 		})
+	}
+	if s.Spindown != nil {
+		mux.HandleFunc("GET /api/v1/spindown", s.getSpindown)
+		mux.HandleFunc("POST /api/v1/pools/{pool}/spindown", s.spindownChange(s.spindownPool))
+		mux.HandleFunc("POST /api/v1/disks/{disk}/spindown", s.spindownChange(s.spindownDisk))
 	}
 	if s.Monitor != nil {
 		mux.HandleFunc("GET /api/v1/monitor", s.getMonitor)

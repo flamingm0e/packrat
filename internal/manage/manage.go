@@ -31,6 +31,7 @@ import (
 	"packrat/internal/platform"
 	"packrat/internal/schedule"
 	"packrat/internal/shares"
+	"packrat/internal/spindown"
 	"packrat/internal/sys"
 	"packrat/internal/tz"
 )
@@ -62,6 +63,9 @@ type Manager struct {
 	Shares  *shares.Manager
 	Docker  *docker.Manager
 	Holders *datasets.Manager
+	// SpinsDown is something else on the NAS that spins disks down (nil:
+	// not looked for).
+	SpinsDown func(ctx context.Context) spindown.Other
 
 	// Creating is the job making a pool, with its disks (nil: none).
 	Creating func() (*jobs.Job, []string)
@@ -136,6 +140,9 @@ type Options struct {
 	FS          string            `json:"fs,omitempty"`          // mdadm: xfs | ext4
 	Chunk       string            `json:"chunk,omitempty"`       // mdadm: 256K | 512K | 1M
 	Parity      int               `json:"parity,omitempty"`      // snapraid: 1 or 2 parity disks
+	// create and import, snapraid: spin its idle disks down after this
+	// many minutes (0: never)
+	SpindownMinutes int `json:"spindown_minutes,omitempty"`
 	// destroy: wipe the disks afterwards; the pool's name, typed.
 	WipeDisks bool   `json:"wipe_disks,omitempty"`
 	Confirm   string `json:"confirm,omitempty"`
@@ -271,8 +278,10 @@ type Op struct {
 	unlockPool    string // unlock: the pool to unlock after an import
 	keys          map[string]string
 	apply         func() error // settings: change Packrat's own settings
-	teardown      bool         // destroy: a step that takes the pool apart
-	last          bool         // destroy: the step after which the pool is gone
+	spinID        string       // settings: this pool's spin-down time
+	spinAfter     int
+	teardown      bool // destroy: a step that takes the pool apart
+	last          bool // destroy: the step after which the pool is gone
 }
 
 // Result is what Apply did.
@@ -485,6 +494,9 @@ func (m *Manager) plan(ctx context.Context, o Options) (*Plan, error) {
 		pl.Pkr += pkrCommon(o)
 		pl.Ops = append(pl.Ops, Op{Kind: "config", Path: m.Store.Dir + "/pools.toml", record: &pl.Record,
 			Why: "Record the pool as managed by Packrat", Diff: recordDiff(pl.Record)})
+		if err := m.planSpindown(ctx, pl, o, poolDisks(a.pool(), inv)); err != nil {
+			return nil, err
+		}
 		pl.Text = text(pl.Ops)
 		return pl, nil
 	}
@@ -607,6 +619,9 @@ func (m *Manager) plan(ctx context.Context, o Options) (*Plan, error) {
 	}
 	pl.Ops = append(pl.Ops, Op{Kind: "config", Path: m.Store.Dir + "/pools.toml", record: &pl.Record,
 		Why: "Record the pool as managed by Packrat", Diff: append(recordDiff(pl.Record), kept...)})
+	if err := m.planSpindown(ctx, pl, o, poolDisks(p, inv)); err != nil {
+		return nil, err
+	}
 	if o.Action == "adopt" {
 		if err := m.mergeOps(pl, p, pl.Record.ID, pl.Record.Name, managed); err != nil {
 			return nil, err

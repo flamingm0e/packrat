@@ -5,13 +5,15 @@
 	// pool's name typed.
 	import { api } from '#lib/api.js';
 	import { bytes } from '#lib/format.js';
+	import SpindownChoice from '#lib/SpindownChoice.svelte';
+	import { LENGTHS } from '#lib/spindown.js';
 
 	let builder = $state(null), pools = $state([]), error = $state(''), mode = $state('read-only');
 	let step = $state(1);
 	let engine = $state('zfs');
 	let sel = $state({}); // disk name → true
 	let wipe = $state({}); // disk name → typed serial
-	let o = $state({ name: '', mount: '', layout: '', compression: 'lz4', encrypt: false, pass1: '', pass2: '', fs: 'xfs', chunk: '512K', parity: 0, policy: 'epmfs', min_free: '20G', metadata: '', bcomp: 'zstd:1', maintenance: true, alerts: true, disable_old: true });
+	let o = $state({ name: '', mount: '', layout: '', compression: 'lz4', encrypt: false, pass1: '', pass2: '', fs: 'xfs', chunk: '512K', parity: 0, policy: 'epmfs', min_free: '20G', metadata: '', bcomp: 'zstd:1', maintenance: true, alerts: true, disable_old: true, spindown: 0 });
 	let touched = $state({ name: false, mount: false, layout: false, parity: false, minFree: false });
 	let plan = $state(null), planError = $state(''), planning = $state(false);
 	let typed = $state(''), applying = $state(false), result = $state(null);
@@ -197,7 +199,7 @@
 			if (o.encrypt) b.passphrase = withSecret ? o.pass1 : 'placeholder';
 		}
 		if (engine === 'mdadm') Object.assign(b, { layout: o.layout, fs: o.fs, chunk: o.chunk });
-		if (engine === 'snapraid') Object.assign(b, { parity: o.parity, policy: o.policy, min_free: o.min_free });
+		if (engine === 'snapraid') Object.assign(b, { parity: o.parity, policy: o.policy, min_free: o.min_free, spindown_minutes: o.spindown });
 		if (engine === 'btrfs') Object.assign(b, { layout: o.layout, metadata: meta, compression: o.bcomp });
 		return b;
 	}
@@ -431,6 +433,7 @@
 							{#if o.maintenance && plan?.schedules?.some((e) => !e.inert && !e.disabled_for)}
 								<label><input type="checkbox" bind:checked={o.disable_old} /><span>Turn off the old schedules that already cover this pool<span class="hint">{plan.schedules.filter((e) => !e.inert && !e.disabled_for).map((e) => `${e.task} (${e.source})`).join(', ')}. Packrat runs one scheduler per pool: with these left on, its maintenance waits.</span></span></label>
 							{/if}
+							{#if engine === 'snapraid'}<SpindownChoice bind:minutes={o.spindown} disks={picked.map((d) => d.name)} />{/if}
 							<label><input type="checkbox" bind:checked={o.alerts} /><span>Alerts for this pool<span class="hint">{engine === 'btrfs' ? 'A missing disk, device errors, scrub errors.' : engine === 'snapraid' ? 'Sync overdue, guard tripped, scrub errors.' : 'Degraded, failed disk, failed scrub or check.'}</span></span></label>
 						</fieldset>
 					</section>
@@ -497,6 +500,7 @@
 							<dt>Filesystem</dt><dd>{fsText}</dd>
 							<dt>Grow later</dt><dd>{growText}</dd>
 							<dt>Maintenance</dt><dd>{o.maintenance ? maintText : 'Off'}</dd>
+							{#if engine === 'snapraid'}<dt>Spin-down</dt><dd>{o.spindown ? `after ${LENGTHS(o.spindown)} idle` : 'never'}</dd>{/if}
 						</dl>
 						{#if step === 2}<p class="note warn">{caveat}</p>{/if}
 					</section>

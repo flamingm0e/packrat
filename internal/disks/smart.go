@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"packrat/internal/sys"
+	"packrat/internal/tz"
 )
 
 // SMART is the health summary of one disk.
@@ -26,6 +28,13 @@ type SMART struct {
 	Health         string     `json:"health"` // ok, watch, failing, unknown
 	Notes          []string   `json:"notes,omitempty"`
 	Error          string     `json:"error,omitempty"`
+	// Testing: a self-test runs inside the drive. It makes no reads the
+	// kernel can count, and spinning the disk down would end it.
+	Testing bool `json:"testing,omitempty"`
+	// ReadAt is when these were read. For a sleeping disk it's when that
+	// was seen, and Last has what it said when it was last awake (Phase 22).
+	ReadAt *time.Time `json:"read_at,omitempty"`
+	Last   *SMART     `json:"last,omitempty"`
 }
 
 // Attr is one ATA SMART attribute.
@@ -51,7 +60,7 @@ type SelfTest struct {
 }
 
 // keyAttrs are the attributes the Disk detail screen shows by default.
-var keyAttrs = map[int]bool{5: true, 9: true, 10: true, 12: true, 22: true, 187: true, 188: true, 194: true, 196: true, 197: true, 198: true, 199: true}
+var keyAttrs = map[int]bool{4: true, 5: true, 9: true, 10: true, 12: true, 22: true, 187: true, 188: true, 193: true, 194: true, 196: true, 197: true, 198: true, 199: true}
 
 type smartJSON struct {
 	Smartctl struct {
@@ -70,6 +79,13 @@ type smartJSON struct {
 	SmartStatus *struct {
 		Passed bool `json:"passed"`
 	} `json:"smart_status"`
+	ATAData *struct {
+		SelfTest struct {
+			Status struct {
+				Value int `json:"value"`
+			} `json:"status"`
+		} `json:"self_test"`
+	} `json:"ata_smart_data"`
 	Temperature *struct {
 		Current int `json:"current"`
 	} `json:"temperature"`
@@ -117,7 +133,24 @@ type smartJSON struct {
 // ReadSMART runs smartctl in display-only mode and never wakes a disk in
 // standby.
 func ReadSMART(ctx context.Context, r sys.Runner, dev string) *SMART {
-	out, err := r.Run(ctx, "smartctl", "-x", "--json", "-n", "standby,0", dev)
+	return readSMART(ctx, r, "-x", "--json", "-n", "standby,0", dev)
+}
+
+// WakeSMART reads a disk's SMART even when that wakes it: only for a
+// sleeping disk whose readings got old (Phase 22, Q67).
+func WakeSMART(ctx context.Context, r sys.Runner, dev string) *SMART {
+	return readSMART(ctx, r, "-x", "--json", dev)
+}
+
+func readSMART(ctx context.Context, r sys.Runner, args ...string) *SMART {
+	s := runSMART(ctx, r, args...)
+	at := tz.Now().UTC()
+	s.ReadAt = &at
+	return s
+}
+
+func runSMART(ctx context.Context, r sys.Runner, args ...string) *SMART {
+	out, err := r.Run(ctx, "smartctl", args...)
 	var ee *sys.ExitError
 	if err != nil && !errors.As(err, &ee) {
 		return &SMART{Health: "unknown", Error: err.Error()}
@@ -204,6 +237,8 @@ func ParseSMART(data []byte) (*SMART, error) {
 		s.PowerOnHours = &h
 	}
 	s.PowerCycles = j.PowerCycleCount
+	// 0xF0–0xFF: a test runs, the low digit being tenths left to do
+	s.Testing = j.ATAData != nil && j.ATAData.SelfTest.Status.Value>>4 == 15
 	health := "ok"
 	if j.ATAAttributes != nil {
 		for _, a := range j.ATAAttributes.Table {

@@ -50,6 +50,8 @@ pkr [flags] <noun> <verb> [arguments] [flags]
 | [`pkr pool replace-disk <pool> <disk>`](#pkr-pool-replace-disk) | Replace a disk: copy it first, or rebuild (plan first; the long part is a job) |
 | [`pkr disk mount\|format\|unmount`](#pkr-disk-mount-format-unmount) | Use a disk in no pool on its own |
 | [`pkr disk locate <disk>`](#pkr-disk-locate) | Blink the disk's bay LED |
+| [`pkr pool spindown <pool>`](#pkr-pool-spindown) | Show or set when a pool's idle disks are spun down |
+| [`pkr disk spindown <disk>`](#pkr-disk-spindown) | Spin a disk down now, or set when a disk in no pool is |
 | [`pkr pool scan`](#pkr-pool-scan) | Pools Packrat can adopt or import, with their existing schedules |
 | [`pkr pool adopt <pool>`](#pkr-pool-adopt) | Let Packrat look after a pool that is already running |
 | [`pkr pool mount <pool>`](#pkr-pool-mount) | Mount a running mdadm array Packrat manages that isn't mounted |
@@ -182,7 +184,7 @@ sdn   2.0 GiB   QEMU HARDDISK  md/fast          member  -     no SMART
 vda   30.0 GiB  -              system           system  -     no SMART
 ```
 
-(Shortened. The examples on this page come from the development VM, whose virtual disks have no SMART data. On real disks TEMP and HEALTH show the temperature and `ok`, `watch` or `failing`, or `standby` for a sleeping disk.)
+(Shortened. The examples on this page come from the development VM, whose virtual disks have no SMART data. On real disks TEMP and HEALTH show the temperature and `ok`, `watch` or `failing`, or `asleep` for a sleeping disk, `asleep, watch` if it needed watching when it was last awake.)
 
 ### pkr disk show
 
@@ -203,6 +205,7 @@ Used by      mediaPool · data (snapraid)
 Health       no SMART
 Temperature  -
 Power-on     -
+Spin-down    not available: Packrat can't tell yet whether a SAS or SCSI disk is asleep
   note: SMART is not available on this device
 
 Partitions
@@ -293,6 +296,7 @@ SnapRAID and mdadm pools are formatted and finished by a job: the command return
 | `--parity 1\|2` | SnapRAID | Parity disks (the largest); default 2 from 5 disks, else 1 |
 | `--policy POLICY` | SnapRAID | mergerfs create policy; default epmfs |
 | `--min-free SIZE` | SnapRAID | mergerfs minfreespace; default 20G (1G on disks under 400 GB) |
+| `--spindown 20m` | SnapRAID | [Spin idle disks down](spin-down.md) after `10m`, `20m`, `30m`, `1h` or `2h`; default never |
 | `--layout single\|raid1\|raid1c3` | Btrfs | The data profile; default raid1 from 2 disks, single with 1 (RAID5/6 aren't offered) |
 | `--metadata PROFILE` | Btrfs | The metadata profile; default raid1 (dup on one disk), or the same as the data |
 | `--compression zstd:1\|zstd:3\|lzo\|off` | Btrfs | A mount option; default zstd:1 |
@@ -430,6 +434,43 @@ See [A single disk](single-disk.md).
 ### pkr disk locate
 
 `pkr disk locate <disk> [--off]` blinks (or stops blinking) the identify LED of the disk's bay with `ledctl`, installing `ledmon` the first time. Needs managing mode.
+
+### pkr pool spindown
+
+`pkr pool spindown <pool>` shows when the pool's idle disks are spun down, how many are asleep, and how often they woke in the last 24 hours. `--after` sets it: `10m`, `20m`, `30m`, `1h`, `2h` or `never` (the default). Setting it needs managing mode and a pool Packrat manages; `--dry-run` checks it and changes nothing.
+
+```
+$ pkr pool spindown mediaPool --after 20m
+mediaPool's disks are spun down after 20 minutes without a read or write
+$ pkr pool spindown mediaPool
+mediaPool: after 20 min idle · 5 of 8 asleep · woken 11 times in the last 24 hours
+```
+
+A SnapRAID pool's disks sleep one by one; a ZFS, mdadm or Btrfs pool's all together. See [Spin down idle disks](spin-down.md).
+
+### pkr disk spindown
+
+`pkr disk spindown <disk>` spins the disk down now, with the rest of its pool when that is ZFS, mdadm or Btrfs. It wakes by itself at the next read or write. With `--after` it sets the time for a disk in no pool instead (the same times as above). `--dry-run` shows what would run:
+
+```
+$ pkr disk spindown sdr --dry-run
+Dry run, nothing changed: sdr, sdo, sdp, sdq would be spun down now
+  smartctl -s standby,now /dev/disk/by-id/wwn-0x5000dec0de000021
+  smartctl -s standby,now /dev/disk/by-id/wwn-0x5000dec0de000022
+  smartctl -s standby,now /dev/disk/by-id/wwn-0x5000dec0de000023
+  smartctl -s standby,now /dev/disk/by-id/wwn-0x5000dec0de000024
+```
+
+It refuses, with the reason, when the disk can't be spun down or is in use:
+
+```
+$ pkr disk spindown sdt
+pkr: can't spin down now: sdt is in use: something read or wrote it a few seconds ago
+$ pkr disk spindown vda
+pkr: vda can't be spun down: the system runs from it
+```
+
+`pkr disk show` prints the disk's state, how often it woke in the last 24 hours, and its setting.
 
 ### pkr pool scan
 
@@ -572,6 +613,7 @@ pkr pool import <pool> [options] [--dry-run] [--yes]
 | `--map PART=ROLE,…` | | | ✓ | Map disks by hand: PART is a probed partition (`sda1`, as `pkr pool scan --probe` lists them), ROLE a data disk name, `parity`, `2-parity`, … (`--map sda1=d1,sdb1=parity`) |
 | `--policy POLICY` | | | ✓ | mergerfs create policy (default `epmfs`) |
 | `--min-free SIZE` | | | ✓ | mergerfs `minfreespace` (default `20G`, `1G` when a data disk is under 400 GB) |
+| `--spindown 20m` | | | ✓ | [Spin idle disks down](spin-down.md) after `10m`, `20m`, `30m`, `1h` or `2h` (default never) |
 | `--diff-first` | | | ✓ | Run `snapraid diff` after mounting; its output is printed |
 
 Use one of `--snapraid-config`, `--from-content` and `--map`; without any, a config found on the disks is used, otherwise the content files. A SnapRAID import always writes `/etc/snapraid.conf` and adds the disks and the pool to `/etc/fstab` (`nofail`).

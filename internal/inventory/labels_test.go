@@ -90,7 +90,7 @@ func TestLabelsPartialAnswer(t *testing.T) {
 		f := &sys.Fake{Dir: dir, Commands: map[string]string{cmd: "part"}, Exit: map[string]int{cmd: 1}, Stderr: map[string]string{cmd: "I/O error"}}
 		l := &labels{now: func() time.Time { return now }}
 		return f, &now, func() string {
-			l.use(nil, nil, nil)
+			l.use(nil, nil, nil, nil)
 			out, _ := labelReader{f, l}.Run(context.Background(), "zpool", "import")
 			return string(out)
 		}
@@ -121,5 +121,45 @@ func TestLabelsPartialAnswer(t *testing.T) {
 	for range 3 {
 		*now = now.Add(24 * time.Hour)
 		check("then never", f, look(), "one", 4)
+	}
+}
+
+// A running array's UUID is read once: mdadm --detail reads a member each
+// time, and an idle array would never sleep (seen on the dev VM,
+// 2026-12-28). Another array of the same name is read again.
+func TestRunningArrayReadOnce(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("lsblk", `{"blockdevices":[]}`)
+	write("detail", "MD_LEVEL=raid1\nMD_UUID=a:b:c:d\n")
+	write("mdstat", "Personalities : [raid1]\nmd127 : active raid1 sdb1[1] sda1[0]\n      1000 blocks super 1.2 [2/2] [UU]\n\nunused devices: <none>\n")
+	const detail = "mdadm --detail --export /dev/md127"
+	f := &sys.Fake{Dir: dir, Commands: map[string]string{"lsblk -J -b -O": "lsblk", detail: "detail"}, Files: map[string]string{"/proc/mdstat": "mdstat"}}
+	known := &labels{}
+	for _, c := range []struct {
+		what string
+		want int
+	}{{"first look", 1}, {"again", 0}, {"other disks", 1}, {"and again", 0}} {
+		if c.what == "other disks" {
+			write("mdstat", "md127 : active raid1 sdd1[1] sdc1[0]\n      1000 blocks super 1.2 [2/2] [UU]\n")
+		}
+		f.Calls = nil
+		inv, err := collect(context.Background(), f, known)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, l := range f.Calls {
+			if l == detail {
+				n++
+			}
+		}
+		if n != c.want || len(inv.Pools) != 1 || inv.Pools[0].UUID != "a:b:c:d" {
+			t.Errorf("%s: read %d times, want %d: %+v", c.what, n, c.want, inv.Pools)
+		}
 	}
 }

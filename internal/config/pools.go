@@ -131,5 +131,8 @@ func (s *Store) RemovePool(id string) error {
 			out = append(out, p)
 		}
 	}
-	return s.write("pools.toml", poolsFile{out}, 0o644, "# Pools Packrat manages. Written by packratd; use the UI or pkr.\n")
+	if err := s.write("pools.toml", poolsFile{out}, 0o644, "# Pools Packrat manages. Written by packratd; use the UI or pkr.\n"); err != nil {
+		return err
+	}
+	return s.forgetSpindown(id)
 }

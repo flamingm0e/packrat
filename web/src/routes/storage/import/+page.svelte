@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import { bytes, engineLabel, notMounted } from '#lib/format.js';
 	import Unlock from '#lib/Unlock.svelte';
+	import SpindownChoice from '#lib/SpindownChoice.svelte';
 
 	let scan = $state(null), disks = $state([]), error = $state(''), mode = $state('read-only');
 	let sel = $state(''); // pool ID
@@ -62,7 +63,7 @@
 				const f = c.snapraid.filesystems.find((x) => x.disk === m.disk);
 				if (f && (m.role === 'data' || m.role === 'parity')) map[f.partition] = m.group;
 			}
-			Object.assign(o, { as: 'media', mount: '/mnt/media', policy: 'epmfs', min_free: '', diff: true, read_only: false,
+			Object.assign(o, { as: 'media', mount: '/mnt/media', policy: 'epmfs', min_free: '', diff: true, read_only: false, spindown_minutes: 0,
 				source: src.kind, config_on: src.on ?? '', config: '', config_name: '', map });
 		}
 		if (c.action === 'mount') Object.assign(o, { mount: `/mnt/${c.managed.name}`, read_only: false, persist: true });
@@ -424,6 +425,7 @@
 							{#if action === 'import' && cand.snapraid}
 								<label><input type="checkbox" bind:checked={o.diff} /><span><span>Run snapraid diff before the first sync</span><span class="hint">Shows what changed since the last sync, so you can spot missing or deleted files first.</span></span></label>
 								<label><input type="checkbox" bind:checked={o.read_only} /><span><span>Mount data disks read-only first</span><span class="hint">Parity disks are always mounted read-only until the first sync.</span></span></label>
+								<SpindownChoice bind:minutes={o.spindown_minutes} disks={cand.pool.members.map((m) => m.disk)} />
 							{/if}
 							{#if action === 'import' && cand.pool.engine === 'btrfs'}
 								<label><input type="checkbox" bind:checked={o.read_only} /><span><span>Mount read-only first</span><span class="hint">Browse and check your files, then remount it read-write.</span></span></label>

@@ -77,7 +77,7 @@ Click a disk anywhere (a square on a pool card, or a row in the disk table) to s
 
 ![Disk details](images/disk.png)
 
-Packrat reads SMART data without waking disks that are spun down. A sleeping disk shows as *standby* instead.
+Packrat reads SMART data without waking disks that are spun down. A sleeping disk shows as **Asleep**, with what its SMART data said when it was last awake. **Spin down now** and the **Spin-down** card, and the **Spin-down** row on a pool's card, are described in [Spin down idle disks](spin-down.md).
 
 A disk in no pool has a **Not in a pool** card (**Format or mount…** on Storage opens it): mount the filesystem on it, or format a blank one, to use it on its own. See [A single disk](single-disk.md).
 

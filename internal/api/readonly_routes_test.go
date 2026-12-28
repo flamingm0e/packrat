@@ -18,6 +18,10 @@ import (
 var readOnlyExempt = map[string]string{
 	"/api/v1/docker/updates/check": "asks registries, downloads and changes nothing (roadmap, Phase 17 part 1)",
 	"/api/v1/docker/updates/daily": "Packrat's own setting, like the notification settings",
+	// spinning disks down (Phase 22): s.spindownChange refuses it itself,
+	// except a dry run (TestSpindownReadOnly)
+	"/api/v1/pools/{pool}/spindown": "a dry run changes nothing; anything else is refused",
+	"/api/v1/disks/{disk}/spindown": "a dry run changes nothing; anything else is refused",
 	// restoring a settings backup (Phase 18 part 2): reading and reviewing
 	// it work in read-only mode; a pool is only ever mounted read-only
 	"/api/v1/recovery/begin":        "first-run setup: checks the one-time code",

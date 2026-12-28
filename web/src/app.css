@@ -266,7 +266,7 @@ h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .sq.parity { background: var(--pa); }
 .sq.watch { box-shadow: 0 0 0 2px var(--sf), 0 0 0 4px var(--wn); }
 .sq.failing { box-shadow: 0 0 0 2px var(--sf), 0 0 0 4px var(--er); }
-.sq.standby { opacity: 0.55; }
+.sq.standby { background: transparent; border: 2px dashed var(--pa); }
 
 /* Tables */
 .tablewrap { overflow-x: auto; }

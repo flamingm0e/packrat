@@ -3,12 +3,14 @@
 	import { bytes, pct, healthClass, engineLabel, cap, notMounted, hasBtrfs } from '#lib/format.js';
 	import DiskSquares from '#lib/DiskSquares.svelte';
 	import Unlock from '#lib/Unlock.svelte';
+	import PoolSpindown from '#lib/PoolSpindown.svelte';
+	import { asleepNames } from '#lib/spindown.js';
 
 	// Pools (design: canvas/desktop-rail/StoragePools.dc.html; owner,
 	// 2026-12-17): each pool with its disks by bay, then disks used on their
 	// own. Every disk is on Storage › Disks.
 	let pools = $state([]), disks = $state([]), error = $state(''), enclosure = $state(null), creating = $state(null);
-	let maint = $state(null), mode = $state('read-only'), runErr = $state('');
+	let maint = $state(null), mode = $state('read-only'), runErr = $state(''), spin = $state(null);
 	$effect(() => {
 		const on = (e) => { mode = e.detail; };
 		window.addEventListener('packrat:mode', on);
@@ -25,6 +27,7 @@
 			error = e.message;
 		}
 		[maint, mode] = await Promise.all([api.maintenance().catch(() => null), api.authState().then((a) => a.mode).catch(() => 'read-only')]);
+		spin = await api.spindown().catch(() => null);
 		enclosure = (await api.enclosure().catch(() => null))?.enclosure ?? null;
 	}
 	$effect(() => {
@@ -58,7 +61,10 @@
 	const used = $derived(pools.reduce((a, p) => a + (p.imported ? p.used_bytes : 0), 0));
 	const watch = $derived(disks.filter((d) => ['watch', 'failing'].includes(d.smart?.health)));
 	const okCount = $derived(disks.filter((d) => d.smart?.health === 'ok').length);
-	const standby = $derived(disks.filter((d) => d.smart?.standby).length);
+	const asleep = $derived(spin ? asleepNames(spin) : disks.filter((d) => d.smart?.standby).map((d) => d.name));
+	const standby = $derived(asleep.length);
+	// when a SnapRAID pool syncs every day
+	const syncAt = (p) => managedOf(p)?.tasks?.find((t) => t.task === 'sync' && t.enabled && t.freq === 'daily')?.time ?? '';
 
 	// where each disk sits: by-id path → its slot's name in the enclosure
 	const bays = $derived(Object.fromEntries((enclosure?.groups ?? []).flatMap((g) => g.slots.filter((s) => s.disk).map((s) => [s.disk, s.label]))));
@@ -94,10 +100,10 @@
 			<div class="k">Disk health</div>
 			{#if okCount + watch.length === 0}
 				<div class="v">No readings</div>
-				<div class="s">{standby ? `${standby} in standby, not woken` : 'SMART not available on these disks'}</div>
+				<div class="s">{standby ? `${standby} asleep, not woken` : 'SMART not available on these disks'}</div>
 			{:else}
 				<div class="v" style="color: var(--{watch.length ? 'wn' : 'tx'})">{okCount} OK{watch.length ? ` · ${watch.length} watch` : ''}</div>
-				<div class="s">{watch.length ? watch.map((d) => d.name).join(', ') : standby ? `${standby} in standby, not woken` : 'all readable disks OK'}</div>
+				<div class="s">{watch.length ? watch.map((d) => d.name).join(', ') : standby ? `${standby} asleep, not woken` : 'all readable disks OK'}</div>
 			{/if}
 		</div>
 	</section>
@@ -126,7 +132,7 @@
 					{#if p.locked?.length}<Unlock pool={p} ondone={load} />{/if}
 				</div>
 				<div class="right">
-					<DiskSquares pool={p} {disks} {bays} labels />
+					<DiskSquares pool={p} {disks} {bays} {asleep} labels />
 					{#if notMounted(p)}<div class="row"><a class="btn linkbtn primarylink" href="/storage/import?pool={encodeURIComponent(p.id)}">{managedOf(p) ? 'Mount…' : 'Adopt and mount…'}</a></div>{/if}
 					{#if actionsOf(p).length}
 						<div class="row" style="gap: 8px">
@@ -154,6 +160,9 @@
 					{/if}
 					{#if managedOf(p) && p.imported}<a class="small destroy" href="/storage/destroy?pool={encodeURIComponent(p.id)}">Destroy…</a>{/if}
 				</div>
+				{#each (spin?.pools ?? []).filter((x) => x.id === p.id) as sp (sp.id)}
+					<PoolSpindown p={sp} times={spin.times} other={spin.other} syncAt={syncAt(p)} readOnly={mode === 'read-only'} onchange={load} />
+				{/each}
 			</article>
 		{/each}
 	</section>

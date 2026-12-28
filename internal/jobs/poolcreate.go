@@ -47,7 +47,7 @@ func createText(s Step) string {
 			t += "\n  backup: " + s.Lines.Backup
 		}
 		return t
-	case "pool-record":
+	case "pool-record", "pool-spindown":
 		return "~ " + s.Dir + "\n  " + strings.ReplaceAll(s.New, "\n", "\n  ")
 	}
 	return "~ " + s.Dir + ": forget " + s.Pool
@@ -78,6 +78,9 @@ func (r *Runner) createStep(ctx context.Context, j *Job, s Step) error {
 		rec.Since, rec.By = r.now().UTC().Truncate(time.Second), j.By
 		j.logf(r.now(), "~ "+s.Dir+": "+rec.Name+" is managed by Packrat")
 		return r.Config.SavePool(rec)
+	case "pool-spindown":
+		j.logf(r.now(), fmt.Sprintf("~ %s: idle disks are spun down after %d minutes", s.Dir, s.After))
+		return r.Config.SetSpindownPool(s.Pool, s.After)
 	case "pool-forget":
 		return r.Config.RemovePool(s.Pool)
 	}

@@ -145,6 +145,7 @@ Test passwords are random and made on the VM, in files only root can read.
 | `netbird.sh [link]` | NetBird connected to a test management server: `netbirdio/netbird-server` on `http://<the VM's address>:8090` (owner `admin@example.com`, its password in `/srv/netbird/admin-pass`), set up and connected through `pkr` with a setup key, and a second peer `laptop` in a container. With `link`, the NAS is signed out so `pkr netbird up` shows a sign-in link. Switches to managing mode. |
 | `beszel-hub.sh [PORT [NAME]]` | A test Beszel hub in Docker (`http://localhost:8090`, or PORT, from the VM only; `admin@example.com`, its password in `/srv/beszel/admin-pass`) with a system `vault-dev` (or NAME). Prints its public key and token for `pkr beszel connect`; `beszel-hub.sh show [PORT]` prints what the hub has of the system. |
 | `pangolin.sh` | A test Pangolin server (Pangolin, Gerbil and Traefik in `/srv/pangolin`, on ports 9443, 9080 and UDP 51830; names under `example.test`, in `/etc/hosts`, with a test certificate authority the VM trusts; owner `admin@example.com`, its password in `/srv/pangolin/admin-pass`), the organization `home`, the site `vault-01` and an API key (`pangolin-setup.py`, copied beside it), then Packrat connected as that site through `pkr` with the key saved, and an nginx container on port 8099 to publish. |
+| `sleeping-disks.sh [undo]` | Disks that "sleep" for spin-down: a script in front of `smartctl` that remembers the standby command until the disk's next read or write. Virtual disks take the command but stay awake. Needs the pool disks on SATA first (below). What `smartctl` was asked is in `/run/fakesleep/log`. |
 | `zfs-encrypted.sh [--export]` | `NASPool/secure` (passphrase `correct horse battery`, with `NASPool/secure/finance`) is locked, and `NASPool/keyed` uses a key file. With `--export`, NASPool is exported too, for testing `--load-keys`. |
 
 ```sh
@@ -158,6 +159,8 @@ dev/vm/ssh.sh 'sudo bash /tmp/scen/snapraid-reinstall.sh'
 d=$(mktemp -d) && GOPATH=$d GOBIN= CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go install github.com/restic/rest-server/cmd/rest-server@v0.15.0
 vm_scp "$d/bin/rest-server" /tmp/scen/rest-server && dev/vm/ssh.sh 'sudo bash /tmp/scen/rest-server.sh'
 ```
+
+Packrat spins down SATA disks only, and the VM's are SCSI. With the VM shut down, `dev/vm/sata-disks.sh` puts the pool disks on SATA, with the same WWNs; `dev/vm/sata-disks.sh undo` puts them back.
 
 ## How it works
 

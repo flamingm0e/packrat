@@ -18,6 +18,7 @@ Packrat keeps its settings as plain files in `/etc/packrat`. `packratd` writes t
 | `setup.toml` | How far first-run setup got (see below) |
 | `apps.toml` | The apps on Overview: picked Docker containers and shortcuts (see below) |
 | `enclosure.toml` | Where each disk sits: groups of bays, each bay with a disk's `/dev/disk/by-id/…` path or none, and the known case the layout is, if it is one, or the 10-inch rack it was built as; the format is in [`pkr enclosure`](cli.md#pkr-enclosure) |
+| `spindown.toml` | When idle disks are spun down: minutes for each pool, and for disks in no pool by their `/dev/disk/by-id/…` path. Nothing in it means never; see [Spin down idle disks](spin-down.md) |
 | `desktops/` | Each person's desktop: `default.toml` (the default desktop), `admins/<name>.toml` and `users/<name>.toml`; the file format is in [The desktop](desktop.md#saved-on-the-nas) |
 | `systems.toml` | Linked systems: the links this NAS holds and the systems that may open it, with their tokens (mode 0600; see below) |
 | `copies.toml` | Linked systems that store their ZFS copies here (mode 0600; see [Linked systems](systems.md#let-a-linked-system-store-its-copies-here)): pool, dataset, limit, what's always kept, the account and public key, the plans each one sends, whether it may read its copies back (`read_back`), and its link when last seen (`[sender.link]`: date, address, certificate), to compare when a system of the same name links again |

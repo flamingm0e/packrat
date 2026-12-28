@@ -228,6 +228,32 @@ paths:
       responses:
         "200": { description: Done, content: { application/json: { schema: { type: object, properties: { message: { type: string } } } } } }
         "400": { description: "The bay has no identify LED, or no such disk", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/spindown:
+    get:
+      summary: "Spinning idle disks down: each running pool's time and how many of its disks sleep, and each disk's power state. Asking never wakes a disk."
+      operationId: getSpindown
+      responses:
+        "200": { description: Spin-down, content: { application/json: { schema: { $ref: "#/components/schemas/Spindown" } } } }
+  /api/v1/pools/{pool}/spindown:
+    post:
+      summary: "Save after how long without a read or write a managed pool's disks are spun down. SnapRAID: each disk on its own; ZFS, mdadm and Btrfs: all of them or none. Managing mode, except a dry run."
+      operationId: setPoolSpindown
+      parameters: [{ name: pool, in: path, required: true, schema: { type: string } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SpindownRequest" } } } }
+      responses:
+        "200": { description: Saved (or what would be), content: { application/json: { schema: { $ref: "#/components/schemas/SpindownResult" } } } }
+        "400": { description: "No such pool, or a time that isn't offered", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Read-only mode (code read_only); or refused, with the reason (code refused): the pool isn't managed, its disks can't be spun down, or something else already does it", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/disks/{disk}/spindown:
+    post:
+      summary: "Spin a disk down now (with its pool's other disks, for ZFS, mdadm and Btrfs), or with after_minutes save the time for a disk in no pool. It wakes by itself at the next read or write. Managing mode, except a dry run."
+      operationId: spindownDisk
+      parameters: [{ name: disk, in: path, required: true, schema: { type: string } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SpindownRequest" } } } }
+      responses:
+        "200": { description: Done (or what would be), content: { application/json: { schema: { $ref: "#/components/schemas/SpindownResult" } } } }
+        "400": { description: "No such disk, or a time that isn't offered", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Read-only mode (code read_only); or refused, with the reason (code refused): it can't be spun down, or a job, a self-test or something else uses it now", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/maintenance:
     get:
       summary: Running and waiting jobs, the next 7 days, every managed pool's schedule, SMART tests, and the last 50 jobs
@@ -2586,7 +2612,10 @@ components:
       type: object
       properties:
         available: { type: boolean }
-        standby: { type: boolean, description: Disk was spun down and not woken }
+        standby: { type: boolean, description: "Disk was spun down and not woken. health and notes are then the last reading's, when there is one" }
+        testing: { type: boolean, description: A self-test is running in the drive }
+        read_at: { type: string, format: date-time, description: "When this was read; for a sleeping disk, when it was seen asleep" }
+        last: { allOf: [{ $ref: "#/components/schemas/SMART" }], description: "For a sleeping disk, what it said when it was last awake" }
         passed: { type: boolean }
         temperature_c: { type: integer }
         power_on_hours: { type: integer }
@@ -2595,6 +2624,64 @@ components:
         self_tests: { type: array, items: { type: object } }
         notes: { type: array, items: { type: string } }
         error: { type: string }
+    SpindownRequest:
+      type: object
+      properties:
+        after_minutes: { type: integer, enum: [0, 10, 20, 30, 60, 120], description: "0 is never. Left out for a disk: spin it down now" }
+        dry_run: { type: boolean, description: "Check it and say what would be done, changing nothing" }
+    SpindownResult:
+      type: object
+      properties:
+        message: { type: string }
+        commands: { type: array, items: { type: string }, description: What is run }
+        dry_run: { type: boolean }
+    Spindown:
+      type: object
+      properties:
+        times: { type: array, items: { type: integer }, description: "The minutes to choose from; 0 is never" }
+        other:
+          type: object
+          description: "Something else on the NAS that already spins disks down (hd-idle, /etc/hdparm.conf, a udev rule); left out when nothing does. No time can be set, and none is followed, until it's off"
+          properties:
+            name: { type: string }
+            what: { type: string }
+            fix: { type: string, description: How to turn it off }
+        pools:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              engine: { type: string, enum: [zfs, mdadm, snapraid, btrfs] }
+              after_minutes: { type: integer, description: "0: never" }
+              together: { type: boolean, description: "All of its disks sleep, or none" }
+              can: { type: boolean }
+              reason: { type: string, description: Why it can't be set }
+              disks: { type: array, items: { type: string }, description: The disks that can be spun down }
+              cannot: { type: array, items: { type: string }, description: "Its spinning disks that can't be" }
+              asleep: { type: integer }
+              wakes: { type: integer, description: "How often its disks woke in the last 24 hours: each counted, or for disks that sleep together the most any had" }
+              note: { type: string, description: "When one woke more than 12 times: what to do about it" }
+        disks:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              by_id: { type: string }
+              can: { type: boolean }
+              reason: { type: string, description: Why it can't be spun down }
+              power: { type: string, enum: [awake, asleep], description: "Left out when it isn't known" }
+              since: { type: string, format: date-time, description: "Left out when it was so before packratd started" }
+              after_minutes: { type: integer, description: "Its pool's time, or its own; 0: never" }
+              pool_id: { type: string }
+              pool: { type: string }
+              together: { type: array, items: { type: string }, description: "The disks that sleep with it, itself included" }
+              refused: { type: string, description: Why it can't be spun down at this moment }
+              ignored: { type: boolean, description: It took the command and stayed awake }
+              wakes: { type: integer, description: How often it woke in the last 24 hours }
+              note: { type: string, description: "For a disk in no pool that woke more than 12 times: what to do about it" }
     PoolList:
       type: object
       properties:
@@ -3148,6 +3235,7 @@ components:
         map: { type: object, additionalProperties: { type: string }, description: "import (SnapRAID, manual): partition → data disk name, parity, 2-parity, …" }
         policy: { type: string, default: epmfs, description: "import (SnapRAID): mergerfs create policy" }
         min_free: { type: string, default: 20G, description: "import (SnapRAID): mergerfs minfreespace" }
+        spindown_minutes: { type: integer, enum: [0, 10, 20, 30, 60, 120], default: 0, description: "import (SnapRAID): spin its idle disks down after this many minutes; 0 is never" }
         diff: { type: boolean, description: "import (SnapRAID): snapraid diff after mounting (output in the result log)" }
         dataset: { type: string, description: "unlock: one encryption root (default: all locked ones)" }
         keys: { type: object, additionalProperties: { type: string }, description: "unlock / import with load_keys: passphrase per encryption root. Sent to zfs on stdin; never stored, logged or returned." }
@@ -3266,6 +3354,7 @@ components:
         parity: { type: integer, minimum: 1, maximum: 2, description: "snapraid: parity disks (the largest disks); default 1, or 2 from 5 disks" }
         policy: { type: string, default: epmfs, description: "snapraid: mergerfs create policy" }
         min_free: { type: string, default: 20G, description: "snapraid: mergerfs minfreespace" }
+        spindown_minutes: { type: integer, enum: [0, 10, 20, 30, 60, 120], default: 0, description: "snapraid: spin its idle disks down after this many minutes; 0 is never" }
         alerts: { type: boolean, default: true }
         maintenance: { type: boolean, default: true }
         revision: { type: string, description: "apply: the revision of the plan that was reviewed (required)" }

@@ -31,8 +31,8 @@ type Step struct {
 	// SnapRAID disk's filesystem UUID in pools.toml), file (write New to
 	// Dir, a file the allowlist names: Debian's contrib sources),
 	// stack-review, stack-file, stack-record, stack-check and stack-wait
-	// (stacks.go), mount, unmount, lines, unlines, pool-record and
-	// pool-forget (poolcreate.go), stack-note, stack-swap, stack-watch and
+	// (stacks.go), mount, unmount, lines, unlines, pool-record,
+	// pool-spindown and pool-forget (poolcreate.go), stack-note, stack-swap, stack-watch and
 	// stack-updated (stackupdate.go; Pool is the stack).
 	Kind   string   `json:"kind"`
 	Label  string   `json:"label"` // shown in the job's progress list
@@ -51,6 +51,7 @@ type Step struct {
 	// a new pool (poolcreate.go): the lines to change in Dir, the pool to record
 	Lines  *FileLines          `json:"lines,omitempty"`
 	Create *config.ManagedPool `json:"create,omitempty"`
+	After  int                 `json:"after,omitempty"` // pool-spindown: idle minutes
 }
 
 // Text is how a step reads in a plan and in the job's commands.
@@ -68,7 +69,7 @@ func (s Step) Text() string {
 		return "~ pools.toml: " + s.Dir + " is now filesystem " + s.New
 	case "stack-review", "stack-file", "stack-record", "stack-check", "stack-wait", "stack-note", "stack-swap", "stack-watch", "stack-updated":
 		return stackText(s)
-	case "mount", "unmount", "lines", "unlines", "pool-record", "pool-forget":
+	case "mount", "unmount", "lines", "unlines", "pool-record", "pool-spindown", "pool-forget":
 		return createText(s)
 	case "file":
 		return "+ " + s.Dir + "\n  " + strings.ReplaceAll(strings.TrimRight(s.New, "\n"), "\n", "\n  ")
@@ -273,7 +274,7 @@ func (r *Runner) diskStart(ctx context.Context, j *Job) error {
 			if err := r.Host.WriteFile(s.Dir, []byte(s.New)); err != nil {
 				return fmt.Errorf("%s: %w", s.Label, err)
 			}
-		case "mount", "unmount", "lines", "unlines", "pool-record", "pool-forget":
+		case "mount", "unmount", "lines", "unlines", "pool-record", "pool-spindown", "pool-forget":
 			if err := r.createStep(ctx, j, s); err != nil {
 				return fmt.Errorf("%s: %w", s.Label, err)
 			}

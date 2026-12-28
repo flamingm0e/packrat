@@ -844,6 +844,7 @@ func (v *reviewer) notify() error {
 		{"notifications.toml", "Notifications", "where alerts go, and which ones"},
 		{"apps.toml", "Apps", ""},
 		{"enclosure.toml", "Drive bays", ""},
+		{"spindown.toml", "Spin-down", "when idle disks sleep"},
 	} {
 		if !v.b.has(f.file) {
 			continue

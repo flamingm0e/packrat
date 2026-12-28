@@ -14,7 +14,9 @@ import (
 	"packrat/internal/tz"
 )
 
-// labels remembers what the labels of pools that aren't running said.
+// labels remembers what the labels of pools that aren't running said, and
+// the UUIDs of running mdadm arrays: mdadm --detail reads a member's
+// superblock each time, which would keep an idle array awake (Phase 22).
 // Reading them (mdadm --examine, zpool import, zdb -l) reads the disks, so
 // doing it on every look kept such disks from ever spinning down. They are
 // read again when the disks or the running pools change (see use), and
@@ -61,7 +63,7 @@ func noPools(err error) bool {
 }
 
 // use forgets the answers if they belong to other disks or running pools.
-func (l *labels) use(ds []disks.Disk, zp []storage.ZPool, stray []string) {
+func (l *labels) use(ds []disks.Disk, zp []storage.ZPool, md []storage.MDArray, stray []string) {
 	var b strings.Builder
 	for _, d := range ds {
 		for _, p := range d.Partitions {
@@ -72,6 +74,14 @@ func (l *labels) use(ds []disks.Disk, zp []storage.ZPool, stray []string) {
 	}
 	for _, p := range zp {
 		fmt.Fprintf(&b, "running %q\n", p.Name)
+	}
+	for _, a := range md {
+		var in []string
+		for _, m := range a.Members {
+			in = append(in, m.Device)
+		}
+		slices.Sort(in)
+		fmt.Fprintf(&b, "running array %q %q\n", a.Name, in)
 	}
 	fmt.Fprintf(&b, "not in a running array %q\n", stray)
 	if now := b.String(); now != l.seen || l.out == nil {
@@ -120,5 +130,5 @@ func (r labelReader) Run(ctx context.Context, name string, args ...string) ([]by
 
 func readsLabels(cmd []string) bool {
 	return slices.Equal(cmd, []string{"zpool", "import"}) ||
-		len(cmd) > 2 && (cmd[0] == "mdadm" && cmd[1] == "--examine" || cmd[0] == "zdb" && cmd[1] == "-l")
+		len(cmd) > 2 && (cmd[0] == "mdadm" && (cmd[1] == "--examine" || cmd[1] == "--detail") || cmd[0] == "zdb" && cmd[1] == "-l")
 }

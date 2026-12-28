@@ -236,7 +236,7 @@ func TestMaintenanceShapes(t *testing.T) {
 	unit := JobUnit(12, "sync")
 	ok := [][]string{
 		{"zpool", "scrub", "tank"}, {"zpool", "scrub", "-s", "tank"}, {"zpool", "trim", "tank"}, {"zpool", "trim", "-s", "tank"},
-		{"smartctl", "-t", "short", id}, {"smartctl", "-t", "long", id}, {"smartctl", "-X", id},
+		{"smartctl", "-t", "short", id}, {"smartctl", "-t", "long", id}, {"smartctl", "-X", id}, {"smartctl", "-s", "standby,now", id},
 		{"mount", "-o", "remount,rw", "/mnt/parity/1"},
 		append([]string{"systemd-run"}, JobUnitArgs(unit, "Packrat job 12: snapraid sync · media", []string{"snapraid", "-c", "/etc/snapraid.conf", "sync"})...),
 		append([]string{"systemd-run"}, JobUnitArgs(JobUnit(12, "scrub"), "Packrat job 12: snapraid scrub · media", []string{"snapraid", "-c", "/etc/snapraid.conf", "scrub", "-p", "8", "-o", "10"})...),
@@ -249,7 +249,7 @@ func TestMaintenanceShapes(t *testing.T) {
 	}
 	denied := [][]string{
 		{"zpool", "scrub", "-p", "tank"}, {"zpool", "trim", "-d", "tank"},
-		{"smartctl", "-t", "offline", id}, {"smartctl", "-t", "long", "/dev/sda"}, {"smartctl", "-s", "off", id},
+		{"smartctl", "-t", "offline", id}, {"smartctl", "-t", "long", "/dev/sda"}, {"smartctl", "-s", "off", id}, {"smartctl", "-s", "standby,now", "/dev/sda"}, {"smartctl", "-s", "standby,now", id + "-part1"}, {"smartctl", "-s", "standby,60", id}, {"smartctl", "-s", "apm,1", id},
 		{"mount", "-o", "remount,rw", "/"},
 		append([]string{"systemd-run"}, JobUnitArgs(unit, "x", []string{"snapraid", "-c", "/etc/snapraid.conf", "fix"})...),
 		append([]string{"systemd-run"}, JobUnitArgs(unit, "x", []string{"rm", "-rf", "/mnt"})...),

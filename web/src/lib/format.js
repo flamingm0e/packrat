@@ -46,7 +46,8 @@ export function healthClass(h) {
 /** Short label and class for a disk's SMART state. */
 export function smartState(s) {
 	if (!s) return { label: 'Unknown', cls: 'idle' };
-	if (s.standby) return { label: 'Standby', cls: 'idle' };
+	// asleep: its health is what it said when it was last awake
+	if (s.standby) return { watch: { label: 'Asleep · watch', cls: 'warn' }, failing: { label: 'Asleep · failing', cls: 'err' } }[s.health] ?? { label: 'Asleep', cls: 'idle' };
 	if (s.error) return { label: 'Unknown', cls: 'idle' };
 	if (!s.available) return { label: 'No SMART', cls: 'idle' };
 	return { ok: { label: 'OK', cls: 'ok' }, watch: { label: 'Watch', cls: 'warn' }, failing: { label: 'Failing', cls: 'err' } }[s.health] ?? { label: 'Unknown', cls: 'idle' };

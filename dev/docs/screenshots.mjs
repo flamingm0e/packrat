@@ -155,6 +155,19 @@ const SHOTS = [
 	// Storage › Disks (owner, 2026-12-17): the enclosure is saved first (16
 	// bays in front, the rest on a shelf), so the shot shows disks in bays.
 	// The first layout, from a known case: the enclosure is removed first
+	// spin-down-*: the dev VM's disks on SATA and a smartctl that lets them "sleep"
+	// (dev/vm/scenarios/sleeping-disks.sh), managing mode, mediaPool's disks spun down
+	{ name: 'spin-down-pool', extra: true, path: '/storage', size: desk, theme: 'aurora', clip: 'section[aria-label="Spin-down of mediaPool"]', within: 'article',
+		steps: ['new Promise((r) => setTimeout(r, 2500))', `document.querySelector('section[aria-label="Spin-down of mediaPool"] .btn').click()`, 'new Promise((r) => setTimeout(r, 300))', `[...document.querySelectorAll('.time')].find((b) => b.textContent === 'After 20 min').click()`, 'new Promise((r) => setTimeout(r, 300))'] },
+	{ name: 'spin-down-asleep', extra: true, path: '/storage', size: desk, theme: 'aurora', clip: 'section[aria-label="Spin-down of mediaPool"]', within: 'article', steps: ['new Promise((r) => setTimeout(r, 2500))'] },
+	{ name: 'spin-down-disk', extra: true, path: `/storage/disks/${process.env.PACKRAT_DISK || 'sdj'}`, size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 2500))'] },
+	// spin-down-new-pool: after snapraid-reinstall.sh too (no array on the system), blank disks new1-new3 picked, the box ticked
+	{ name: 'spin-down-new-pool', extra: true, path: '/storage/new', size: desk, theme: 'aurora', full: true,
+		steps: ['new Promise((r) => setTimeout(r, 1500))', click('SnapRAID + mergerfs'), 'new Promise((r) => setTimeout(r, 300))', `document.querySelector('.actions .primary').click()`, 'new Promise((r) => setTimeout(r, 800))',
+			`[...document.querySelectorAll('input[id^=pk-]')].filter((i) => !i.disabled && /blank/i.test(i.closest('tr').textContent)).slice(0, 3).forEach((i) => i.click())`, 'new Promise((r) => setTimeout(r, 500))', `document.querySelector('.actions .primary').click()`, 'new Promise((r) => setTimeout(r, 2000))',
+			`document.querySelector('.spin .tick input').click()`, 'new Promise((r) => setTimeout(r, 2500))'] },
+	// spin-down-waking: one disk woken more than 12 times (a read every time it's asleep)
+	{ name: 'spin-down-waking', extra: true, path: '/storage', size: desk, theme: 'aurora', clip: 'section[aria-label="Spin-down of mediaPool"]', within: 'article', steps: ['new Promise((r) => setTimeout(r, 2500))'] },
 	{ name: 'storage-disks-new', path: '/storage/disks', size: desk, theme: 'aurora', steps: [`fetch('/api/v1/enclosure/clear', { method: 'POST', headers: { 'X-Packrat': '1' } }).then(() => location.reload())`, 'new Promise((r) => setTimeout(r, 3500))', `(() => { const s = [...document.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'jonsbo-n5')); s.value = 'jonsbo-n5'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`, 'new Promise((r) => setTimeout(r, 600))'] },
 	{ name: 'storage-disks', path: '/storage/disks', size: desk, theme: 'aurora', full: true, steps: [ENCLOSURE, 'new Promise((r) => setTimeout(r, 3500))', `document.querySelector('button.bay')?.click()`, 'new Promise((r) => setTimeout(r, 600))'] },
 	// A known case drawn as the case (owner, 2026-12-18): the N5 on the whole
@@ -755,9 +768,9 @@ try {
 			await send('Emulation.setDeviceMetricsOverride', { width: w, height: Math.min(ht, 4000), deviceScaleFactor: 1, mobile });
 			await sleep(800);
 		}
-		// clip: only the card (section) that holds this element
+		// clip: only the card (section, or within) that holds this element
 		if (s.clip) {
-			const b = JSON.parse(await ev(`JSON.stringify((() => { const r = document.querySelector(${JSON.stringify(s.clip)}).closest('section').getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height }; })())`));
+			const b = JSON.parse(await ev(`JSON.stringify((() => { const r = document.querySelector(${JSON.stringify(s.clip)}).closest(${JSON.stringify(s.within || 'section')}).getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height }; })())`));
 			clip = { x: Math.max(0, b.x - 12), y: Math.max(0, b.y - 12), width: b.width + 24, height: b.height + 24, scale: 1 };
 		}
 		// Pages that refresh themselves (running jobs) never settle; pause

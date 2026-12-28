@@ -295,7 +295,7 @@
 						{#if drawn.note}<p class="small muted" style="margin: 0">{drawn.note}</p>{/if}
 						{@render looseDisks()}
 						<div class="legend small">
-							<span><i class="strip ok"></i>OK</span><span><i class="strip warn"></i>Watch</span><span><i class="strip err"></i>Failing</span><span><i class="strip"></i>Standby or unknown</span><span><i class="lg-empty"></i>Empty</span>
+							<span><i class="strip ok"></i>OK</span><span><i class="strip warn"></i>Watch</span><span><i class="strip err"></i>Failing</span><span><i class="strip"></i>Asleep or unknown</span><span><i class="lg-empty"></i>Empty</span>
 						</div>
 					</div>
 				</div>

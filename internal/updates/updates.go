@@ -365,6 +365,15 @@ func (m *Manager) WindowEnd(t time.Time) (time.Time, bool) {
 	return end, ok
 }
 
+// Window says whether t is in the maintenance window, and when the next
+// one after t starts (zero: there is none).
+func (m *Manager) Window(t time.Time) (open bool, next time.Time) {
+	w := m.settings().Window
+	_, _, open = w.Open(t)
+	next, _, _ = w.Next(t)
+	return open, next
+}
+
 // WindowText says when the window is ("Sundays 04:00–06:00").
 func (m *Manager) WindowText() string { return m.settings().Window.Describe() }
 

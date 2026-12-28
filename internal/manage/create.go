@@ -442,6 +442,9 @@ func (m *Manager) planCreate(ctx context.Context, o Options, inv *inventory.Inve
 	pl.Pkr += pkrCommon(o)
 	pl.Ops = append(pl.Ops, Op{Kind: "config", Path: m.Store.Dir + "/pools.toml", record: &pl.Record,
 		Why: "Record the pool as managed by Packrat", Diff: recordDiff(pl.Record)})
+	if err := m.planSpindown(ctx, pl, o, picked); err != nil {
+		return nil, err
+	}
 	if o.Engine == "snapraid" || o.Engine == "mdadm" {
 		if err := createAsJob(pl, picked); err != nil {
 			return nil, err
