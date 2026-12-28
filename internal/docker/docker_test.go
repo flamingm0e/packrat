@@ -164,6 +164,34 @@ func TestLogs(t *testing.T) {
 	if _, err := m.Logs(context.Background(), "nope", "x", 50); !errors.Is(err, ErrInput) {
 		t.Errorf("unknown stack: %v", err)
 	}
+	f.Commands["docker compose -p whoami -f "+stacks+"/whoami/compose.yaml --profile * logs --no-color --timestamps --tail 100"] = "logs-stack.txt"
+	out, err := m.Logs(context.Background(), "whoami", "", 0)
+	if err != nil || !strings.HasPrefix(out, "whoami ") || strings.Contains(out, "whoami-1") {
+		t.Errorf("stack logs = %q %v", out, err)
+	}
+	var at []string
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		_, text, _ := strings.Cut(l, " | ")
+		at = append(at, strings.Fields(text)[0])
+	}
+	if len(at) != 8 || !slices.IsSorted(at) {
+		t.Errorf("not in time order: %q", out)
+	}
+	if _, err := m.Logs(context.Background(), "nope", "", 0); !errors.Is(err, ErrInput) {
+		t.Errorf("unknown stack: %v", err)
+	}
+}
+
+func TestMergeLogs(t *testing.T) {
+	cs := []Container{{Name: "photos-database", Service: "db"}, {Name: "demo-web-1", Service: "web"}, {Name: "demo-web-2", Service: "web"}}
+	in := "photos-database  | 2026-12-28T15:20:25Z a | b\nphotos-database  | no time\nweb-1            | 2026-12-28T15:20:24.5Z one\nweb-2            | 2026-12-28T15:20:26Z two\n"
+	want := "web-1 | 2026-12-28T15:20:24.5Z one\ndb    | 2026-12-28T15:20:25Z a | b\ndb    | no time\nweb-2 | 2026-12-28T15:20:26Z two\n"
+	if got := mergeLogs(in, logNames("demo", cs)); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if got := mergeLogs("", nil); got != "" {
+		t.Errorf("nothing = %q", got)
+	}
 }
 
 // WebPorts: the running containers' published web ports, by stack and

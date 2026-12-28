@@ -970,21 +970,93 @@ func (m *Manager) locator(ctx context.Context, dataRoot string) func(string) (st
 	}
 }
 
-// Logs returns the last lines a stack's service wrote. Allowed in
-// read-only mode, for found stacks too.
+// Logs returns the last lines a stack's service wrote, or without a
+// service the last ones of each of the stack's containers, in time order,
+// each starting with its service. Allowed in read-only mode, for found
+// stacks too.
 func (m *Manager) Logs(ctx context.Context, stack, service string, tail int) (string, error) {
 	if tail <= 0 || tail > 5000 {
 		tail = 200
+		if service == "" {
+			tail = 100
+		}
 	}
 	s, err := m.find(ctx, stack)
 	if err != nil {
 		return "", err
+	}
+	if service == "" {
+		// (every profile: compose leaves out the containers of the others)
+		out, err := m.Host.Run(ctx, "docker", s.args("--profile", "*", "logs", "--no-color", "--timestamps", "--tail", fmt.Sprint(tail))...)
+		if err != nil {
+			return "", err
+		}
+		cs, err := m.listContainers(ctx, false, false)
+		if err != nil {
+			return "", err
+		}
+		return mergeLogs(string(out), logNames(s.Name, cs[s.Name])), nil
 	}
 	out, err := m.Host.Run(ctx, "docker", s.args("logs", "--no-color", "--no-log-prefix", "--timestamps", "--tail", fmt.Sprint(tail), service)...)
 	if err != nil {
 		return "", err
 	}
 	return string(out), nil
+}
+
+// logNames is the service of each name docker compose logs starts a line
+// with: the container's, without the project in front. Of a service with
+// several containers the names stay, to tell them apart.
+func logNames(project string, cs []Container) map[string]string {
+	n := map[string]int{}
+	for _, c := range cs {
+		n[c.Service]++
+	}
+	names := map[string]string{}
+	for _, c := range cs {
+		if c.Service != "" && n[c.Service] == 1 {
+			names[strings.TrimPrefix(c.Name, project+"-")] = c.Service
+		}
+	}
+	return names
+}
+
+// mergeLogs puts the lines of docker compose logs --timestamps, which come
+// container by container, in time order, with names replaced. A line
+// without a time stays after the one before it.
+func mergeLogs(out string, names map[string]string) string {
+	type line struct {
+		at         time.Time
+		name, text string
+	}
+	var ls []line
+	width := 0
+	for _, l := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
+		name, text, ok := strings.Cut(l, " | ")
+		if !ok {
+			name, text = "", l
+		}
+		name = strings.TrimSpace(name)
+		if s := names[name]; s != "" {
+			name = s
+		}
+		stamp, _, _ := strings.Cut(text, " ")
+		at, err := time.Parse(time.RFC3339Nano, stamp)
+		if err != nil && len(ls) > 0 {
+			at = ls[len(ls)-1].at
+		}
+		width = max(width, len(name))
+		ls = append(ls, line{at, name, text})
+	}
+	if out == "" {
+		return ""
+	}
+	slices.SortStableFunc(ls, func(a, b line) int { return a.at.Compare(b.at) })
+	var b strings.Builder
+	for _, l := range ls {
+		fmt.Fprintf(&b, "%-*s | %s\n", width, l.name, l.text)
+	}
+	return b.String()
 }
 
 func (m *Manager) find(ctx context.Context, name string) (*Stack, error) {

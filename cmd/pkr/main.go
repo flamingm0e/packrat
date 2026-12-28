@@ -349,7 +349,7 @@ Commands:
   stack show <name>    One stack: containers, CPU and memory, storage, devices, warnings
   stack check          Ask the registries now whether the managed stacks have newer images (nothing is downloaded)
   stack check daily on|off     Do that once a day, with a notification, or only by hand
-  stack logs <stack> <service> [--tail N]   The last lines a service wrote (default 200)
+  stack logs <stack> [<service>] [--tail N]   The last lines a service wrote (default 200), or every container of the stack (default 100 each)
   stack adopt <name> | stack adopt --dir DIR [name]
                        Let Packrat manage a stack where it is (nothing runs, its files stay)
   stack create <name> --dir DIR (--file compose.yaml | --template dockge|dockhand [--port N] [--stacks-dir DIR])
@@ -721,7 +721,7 @@ func main() {
 		newSubvolume: fs.String("new-subvolume", "", "stack create, move: a new Btrfs subvolume POOL/PATH for it"),
 		stacksDir:    fs.String("stacks-dir", "", "stack create --template dockge: where Dockge keeps its stacks, on a pool or a single disk"),
 		openPort:     fs.Bool("open-port", false, "stack create: open the web port in firewalld")}
-	tail := fs.Int("tail", 0, "stack logs: how many lines (default 200)")
+	tail := fs.Int("tail", 0, "stack logs: how many lines (default 200; a whole stack: 100 per container)")
 	ntf := netFlags{dhcp: fs.Bool("dhcp", false, "net set/bond: get the address from DHCP"),
 		static:  fs.String("static", "", "net set/bond: a static address with its prefix, e.g. 192.168.1.20/24"),
 		gateway: fs.String("gateway", "", "net set/bond: the gateway (none for no gateway)"),

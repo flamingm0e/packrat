@@ -126,6 +126,11 @@ func dockerRead(args []string) bool {
 		n, err := strconv.Atoi(rest[5])
 		return err == nil && n > 0 && n <= 5000 && composeService.MatchString(rest[6])
 	}
+	// a whole stack's: --profile * logs --no-color --timestamps --tail N
+	if len(rest) == 7 && slices.Equal(rest[:6], []string{"--profile", "*", "logs", "--no-color", "--timestamps", "--tail"}) {
+		n, err := strconv.Atoi(rest[6])
+		return err == nil && n > 0 && n <= 5000
+	}
 	return false
 }
 

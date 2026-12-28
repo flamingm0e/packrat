@@ -22,10 +22,30 @@ For the selected stack:
 
 - **Open ↗** opens the stack's web UI in a new tab: a Dockhand or Dockge you installed, Jellyfin, anything that publishes a port. It's there while a container runs and publishes a TCP port on the network (not only on `127.0.0.1`), and opens `http://<the name you reached Packrat by>:<port>` (`https` for ports 443, 8443 and 9443). A stack with several such ports gets one **Open :port** button each, and the published ports in the containers table are links too. If the page doesn't load, check that the port is open in the firewall (Network › Firewall).
 
-- **Containers**: what the registry has ([Newer images](#newer-images)), state, CPU, memory, published ports and image, refreshed every 15 seconds. CPU and memory come from Packrat's [system monitor](monitor.md), as on its page: CPU is the container's share of the whole NAS (0–100%, not a share of one core as `docker stats` shows it), memory is what its processes use (less than `docker stats`, which also counts file cache). **Logs** shows the last 300 lines and refreshes every 5 seconds. **Shell** opens a terminal in the container ([A shell in a container](#a-shell-in-a-container)); for a stopped container, or in read-only mode, it shows the `docker exec` command to run on the NAS over SSH instead.
+- **Logs**, at the top, shows what the whole stack wrote ([A stack's logs](#a-stacks-logs)).
+- **Containers**: what the registry has ([Newer images](#newer-images)), state, CPU, memory, published ports and image, refreshed every 15 seconds. CPU and memory come from Packrat's [system monitor](monitor.md), as on its page: CPU is the container's share of the whole NAS (0–100%, not a share of one core as `docker stats` shows it), memory is what its processes use (less than `docker stats`, which also counts file cache). **Logs** shows the container's last 300 lines and refreshes every 5 seconds. **Shell** opens a terminal in the container ([A shell in a container](#a-shell-in-a-container)); for a stopped container, or in read-only mode, it shows the `docker exec` command to run on the NAS over SSH instead.
 - **Devices** passed to containers, such as `/dev/dri` for a GPU.
 - **The compose file**, and when it last changed. A stack Packrat manages can be edited here ([Edit a stack's compose file](#edit-a-stacks-compose-file)); edit an adopted stack's file where you always have (a text editor, or the tool you manage it with).
 - **Storage used by this stack**: every folder and volume its services use, read only or read-write, and where it lives: a ZFS dataset, a SnapRAID pool, another pool, a single disk, Docker's data root, or not on a pool.
+
+### A stack's logs
+
+**Logs** beside the stack's name shows the last 100 lines of each of its containers, stopped ones included, together in time order. Each line starts with the service that wrote it, or the container when a service has several (`web-1`, `web-2`). It refreshes every 5 seconds and follows the newest lines unless you scroll up. It works for stacks Packrat only found, and in read-only mode. For one service alone, use **Logs** on its container.
+
+![The logs of a stack with two web containers and a database](images/docker-logs.png)
+
+From a terminal, leave out the service; `--tail` counts lines per container:
+
+```
+$ sudo pkr stack logs logdemo --tail 2
+tool  | 2026-12-28T15:20:22.237939550Z one-time import done
+db    | 2026-12-28T15:23:04.298688245Z checkpoint complete
+web-1 | 2026-12-28T15:23:04.607801933Z GET /photos/82 200
+web-2 | 2026-12-28T15:23:04.721201139Z GET /photos/82 200
+web-1 | 2026-12-28T15:23:06.610336063Z GET /photos/83 200
+web-2 | 2026-12-28T15:23:06.723683163Z GET /photos/83 200
+db    | 2026-12-28T15:23:07.301438814Z checkpoint complete
+```
 
 ### SnapRAID warning
 
@@ -441,7 +461,8 @@ Note: It runs as a job. Afterwards Packrat watches the containers for two minute
 Apply this plan? [y/N] y
 Started job 12 (Update whoami). Follow it with: pkr job show 12
 
-$ sudo pkr stack logs dozzle dozzle --tail 20
+$ sudo pkr stack logs dozzle dozzle --tail 20   # one service
+$ sudo pkr stack logs dozzle                    # the whole stack
 ```
 
 All commands are in the [command line reference](cli.md#pkr-docker-and-pkr-stack).
@@ -464,6 +485,8 @@ The screenshots come from the dev VM in managing mode, with `whoami` (from an ol
 ```sh
 make docs-screenshots SHOTS="docker docker-media docker-redeploy docker-logs docker-phone docker-new docker-new-dockge"
 ```
+
+`docker-logs` needs a stack named `logdemo` for as long as it's taken: `web` with two replicas and `db`, both `busybox` containers that `echo` a line every few seconds, and `tool`, which writes one line and exits.
 
 `docker-adopt`, `docker-move`, `docker-move-directory` and `docker-moved` need a running stack `notes` in `/opt/stacks/notes` with a full path in its compose file: found for the first, adopted for the next two, moved for the last. The pictures of the move take another stack's name from `PACKRAT_MOVE_STACK`. `docker-delete-old` needs it moved too.
 

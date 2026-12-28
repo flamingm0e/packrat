@@ -426,13 +426,16 @@ func cmdStackShow(c *client, out *printer, name string) error {
 }
 
 func cmdStackLogs(c *client, stack, service string, tail int) error {
-	if stack == "" || service == "" {
-		return fmt.Errorf("usage: pkr stack logs <stack> <service> [--tail N]")
+	if stack == "" {
+		return fmt.Errorf("usage: pkr stack logs <stack> [<service>] [--tail N]")
 	}
 	var r struct {
 		Log string `json:"log"`
 	}
-	q := url.Values{"stack": {stack}, "service": {service}}
+	q := url.Values{"stack": {stack}}
+	if service != "" {
+		q.Set("service", service)
+	}
 	if tail > 0 {
 		q.Set("tail", fmt.Sprint(tail))
 	}

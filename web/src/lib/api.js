@@ -259,7 +259,8 @@ export const api = {
 	dockerTemplates: () => get('/api/v1/docker/templates'),
 	dockerTemplate: (key, port, stacksDir) => get(`/api/v1/docker/template?${new URLSearchParams({ key, port: String(port || ''), stacks_dir: stacksDir || '' })}`),
 	applyStack: (q) => post('/api/v1/docker/apply', q),
-	stackLogs: (stack, service, tail) => get(`/api/v1/docker/logs?${new URLSearchParams({ stack, service, tail })}`),
+	// service '' is the whole stack, tail then per container
+	stackLogs: (stack, service, tail) => get(`/api/v1/docker/logs?${new URLSearchParams({ stack, ...(service && { service }), tail })}`),
 	shares: () => get('/api/v1/shares'),
 	planShare: (q) => post('/api/v1/shares/plan', q),
 	applyShare: (q) => post('/api/v1/shares/apply', q),

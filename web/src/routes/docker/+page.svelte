@@ -161,8 +161,9 @@
 	const TITLES = { adopt: 'Adopt', unmanage: 'Stop managing', start: 'Start', stop: 'Stop', restart: 'Restart', redeploy: 'Update stack', rollback: 'Go back to the previous images of', 'delete-old': 'Delete the old folder of', delete: 'Delete' };
 	const BUTTONS = { ...TITLES, 'delete-old': 'Delete the old folder', rollback: 'Go back to these images' };
 
+	// a container's logs, or without one the whole stack's
 	async function openLogs(c) {
-		logs = { stack: cur.name, service: c.service, name: c.name, text: '', err: '', loading: true };
+		logs = { stack: cur.name, service: c?.service ?? '', name: c?.name ?? cur.name, tail: c ? 300 : 100, text: '', err: '', loading: true };
 		logsOpen = true;
 		await refreshLogs();
 	}
@@ -171,7 +172,7 @@
 		logs.loading = true;
 		// follow the newest lines unless the reader scrolled up
 		const atEnd = !logEl || logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
-		try { logs.text = (await api.stackLogs(logs.stack, logs.service, 300)).log || '(nothing yet)'; logs.err = ''; }
+		try { logs.text = (await api.stackLogs(logs.stack, logs.service, logs.tail)).log || '(nothing yet)'; logs.err = ''; }
 		catch (e) { logs.err = e.message; }
 		logs.loading = false;
 		if (atEnd) { await tick(); if (logEl) logEl.scrollTop = logEl.scrollHeight; }
@@ -283,6 +284,7 @@
 					</div>
 					<div class="row" style="gap: 8px">
 						{#each webOf(cur) as w (w.port)}<a class="btn open" href={urlOf(w)} target="_blank" rel="noopener noreferrer" title="Open {w.service}'s web UI on port {w.port} in a new tab">Open{webOf(cur).length > 1 ? ` :${w.port}` : ''}<span aria-hidden="true" class="arrow">↗</span></a>{/each}
+						{#if cur.containers.length}<button class="btn" onclick={() => openLogs()}>Logs</button>{/if}
 						{#if cur.job}
 							<!-- a move holds it -->
 						{:else if cur.managed}
@@ -468,10 +470,10 @@
 <Modal bind:open={logsOpen} labelledby="lg-h">
 	{#if logs}
 		<div class="dialog wide">
-			<div class="row"><h2 id="lg-h" class="mono" style="flex: 1">{logs.name}</h2><span class="small muted">{logs.loading ? 'Refreshing…' : 'Last 300 lines · refreshes every 5 s'}</span></div>
+			<div class="row"><h2 id="lg-h" class="mono" style="flex: 1">{logs.name}</h2><span class="small muted">{logs.loading ? 'Refreshing…' : `Last ${logs.tail} lines${logs.service ? '' : ' of each container'} · refreshes every 5 s`}</span></div>
 			{#if logs.err}<p class="note err">{logs.err}</p>{/if}
 			<pre class="mono code logs" bind:this={logEl}>{logs.text}</pre>
-			<div class="mono small muted">From a terminal: <span style="color: var(--tx)">pkr stack logs {logs.stack} {logs.service} --tail 300</span></div>
+			<div class="mono small muted">From a terminal: <span style="color: var(--tx)">pkr stack logs {logs.stack}{logs.service ? ` ${logs.service}` : ''} --tail {logs.tail}</span></div>
 			<div class="row"><button class="btn spacer" onclick={() => (logsOpen = false)}>Close</button></div>
 		</div>
 	{/if}

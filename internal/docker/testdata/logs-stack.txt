@@ -1,0 +1,8 @@
+whoami-1         | 2026-12-28T15:20:22.146793757Z checkpoint complete
+whoami-1         | 2026-12-28T15:20:25.148946795Z checkpoint complete
+web-2            | 2026-12-28T15:20:24.489426545Z GET /photos/2 200
+web-2            | 2026-12-28T15:20:26.493628554Z GET /photos/3 200
+web-2            | 2026-12-28T15:20:28.497519366Z GET /photos/4 200
+web-1            | 2026-12-28T15:20:24.372849246Z GET /photos/2 200
+web-1            | 2026-12-28T15:20:26.376817882Z GET /photos/3 200
+web-1            | 2026-12-28T15:20:28.379904699Z GET /photos/4 200

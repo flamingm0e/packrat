@@ -992,12 +992,12 @@ paths:
         "409": { description: Read-only mode (code read_only), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/docker/logs:
     get:
-      summary: The last lines a stack's service wrote (docker compose logs). Works in read-only mode, for found stacks too.
+      summary: "The last lines a stack's service wrote (docker compose logs). Without service, the last ones of each of the stack's containers, in time order, each line starting with its service (the container, when the service has several) and |. Works in read-only mode, for found stacks too."
       operationId: stackLogs
       parameters:
         - { name: stack, in: query, required: true, schema: { type: string } }
-        - { name: service, in: query, required: true, schema: { type: string } }
-        - { name: tail, in: query, schema: { type: integer, default: 200, maximum: 5000 } }
+        - { name: service, in: query, description: "Left out: the whole stack", schema: { type: string } }
+        - { name: tail, in: query, description: "Lines: 200 unless given; for a whole stack, per container, 100 unless given", schema: { type: integer, maximum: 5000 } }
       responses:
         "200": { description: Log text, content: { application/json: { schema: { type: object, properties: { log: { type: string } } } } } }
         "400": { description: Unknown stack, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
