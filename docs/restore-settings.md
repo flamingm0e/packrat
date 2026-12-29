@@ -72,6 +72,7 @@ Untick a group to leave it out. **Show the commands** lists every command and fi
 - **Remote access** (dynamic DNS, the WireGuard server and connections, Pangolin, the reverse proxy) comes back turned off, and so do replication and two-way syncs: they must not run on two systems at once.
 - **The network isn't changed.** A wrong address would cut you off. The old settings are shown at the end.
 - **Tailscale** can't be restored: sign in again. Linked systems have to be linked again too (except the one the backup came from), and the [Beszel agent](beszel.md) connected again.
+- **[Other computers' backups](backups.md#other-computers)** stay on their pool. Turn the restic server on again with the same pool and dataset, then add each computer under its old name; each gets a new login.
 
 ### The run
 

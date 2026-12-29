@@ -296,11 +296,19 @@ Commands:
   restic create <plan> --sources DIR[,…] and/or --stacks STACK[,…] --repository NAME
                [--stop STACK[,…]] [--leave-out STACK:FOLDER[,…]] [--take STACK:FOLDER[,…]]
                [--every manual|hourly|daily [--at HH:MM] | --after RCLONE-JOB]
-               [--exclude A,B] --keep daily=7,weekly=4,monthly=24 [--off]
+               [--exclude A,B] --keep daily=7,weekly=4,monthly=24 [--test monthly|off] [--off]
   restic set <plan> [the same flags] [--on]
   restic delete <plan> Delete the plan (the repository and its snapshots stay)
   restic run <plan>    Back up now, then remove old snapshots (not on an append-only server) [--wait]
   restic check <plan|repository>  Check the repository (reads 5% of the data; --full: all of it) [--full] [--wait]
+  restic test <plan>   Restore up to 1 GB of the newest snapshot to a scratch folder now, and check it [--wait]
+  restic copy [list]   Second copies: a repository's snapshots copied to another repository
+  restic copy show <name>   One copy: its repositories, plans, rule and last run
+  restic copy create <name> --from REPOSITORY --to REPOSITORY [--plans PLAN[,…]]
+               [--after-backups | --every hourly|daily|manual [--at HH:MM]] --keep daily=7,weekly=8,monthly=12 [--off]
+  restic copy set <name> [the same flags] [--on]
+  restic copy delete <name>   Stop copying (what was copied stays)
+  restic copy run <name>      Copy now [--wait]
   restic snapshots <repository> [--plan PLAN|other]   Its restore points (other: another restic client's)
   restic ls <repository> <snapshot> [PATH]   A folder in a snapshot, compared with the NAS now
   restic get <repository> <snapshot> PATH [LOCAL|-]   Download a file, or a folder as a .zip
@@ -322,16 +330,34 @@ Commands:
   restic repo show <name>   Where it is, its plans, checks, prune and locks (read now)
   restic repo add <name> --repo DIR | s3:https://HOST/BUCKET[/PREFIX] | b2:BUCKET[:PREFIX] | rclone:REMOTE:PATH
                | rest:https://HOST:PORT/PATH/ [--cacert FILE] [--append-only] [--no-login]
-               [--keys] [--region R] [--password]
+               [--keys] [--region R] [--password] [--match REPOSITORY]
                        Set a repository up once (an existing one opens with its password); plans pick it
   restic repo set <name> [the same flags]   Change where it is, its keys or password
   restic repo remove <name>   Stop using it (no plan may use it; the repository and its data stay)
   restic repo check <name>   The same as restic check [--full] [--wait]
   restic repo unlock <name>  Remove stale locks (never a running restic's) as a job [--wait]
   restic repo dismiss  Hide the note about plans moved to repositories
-  replication list     ZFS replication plans and their targets
-  replication show <plan>  One plan: datasets, target, retention, last run, copies there
+  borg …               The same for Borg's plans and repositories: list, show, stacks, create, set, delete,
+                       run, check, test, snapshots, ls, get, restore and repo (no copy, no unlock)
+  borg repo add <name> --repo DIR | ssh://USER@HOST:PORT/PATH (/./PATH: in the user's home)
+                       [--existing] [--password] [--append-only] [--trust SHA256:…]
+                       Set up a Borg repository, installing Borg if needed; --existing opens one that's
+                       there with its password
+  computers            Other computers that back up to this NAS with restic: newest backup, space, overdue
+  computers show NAME  One computer
+  computers on --pool POOL [--dataset NAME] [--port 8210] [--cert own|NAME] [--host NAME|ADDRESS]
+                       Turn on the restic server they back up to, or change it (--cert: the reverse
+                       proxy's certificate for a name; --host: where they reach this NAS)
+  computers off        Turn it off (the backups and logins stay)
+  computers add NAME --space 500G [--overdue 3d|never]   A login and space of its own; the login is shown once
+  computers set NAME [--space 1T] [--overdue 7d|never]
+  computers login NAME   A new login; the old one stops working
+  computers remove NAME  Remove it and delete its backups here [--confirm NAME]
+  computers certificate [--out FILE]   The server's certificate, for a computer's restic --cacert
+  replication list     Replication plans and their targets
+  replication show <plan>  One plan: datasets or subvolumes, target, retention, last run, copies there
   replication create <plan> --datasets POOL/DS[,…] [--recursive] --to POOL/DS | USER@HOST:POOL/DS [--port N]
+               | --subvolumes POOL/PATH[,…] --to /FOLDER | root@HOST:/FOLDER (Btrfs)
                | --to-system NAME (a linked system that stores this NAS's copies)
                [--trust SHA256:…] [--every manual|hourly|daily [--at HH:MM]] --keep daily=30,monthly=12 [--off]
   replication set <plan> [the same flags] [--on]
@@ -378,6 +404,8 @@ Commands:
   stack unmanage <name>   Stop managing it (it keeps running)
   stack start|stop|restart <name>   docker compose up -d / stop / restart
   stack edit <name> --file FILE [--redeploy]   Replace a managed stack's compose file, after a check and review
+  stack edit <name> --env FILE [--redeploy]    The same for its .env; the review names what changes, never the values
+  stack env <name> [--values]   The names in a managed stack's .env; --values: the file itself, passwords too
   stack redeploy <name> [--wait]   Update it: pull newer images and recreate what changed, as a job; the old images stay
   stack update <name>… | --all [--wait]   Update several, one after the other (--all: every running stack with a newer image)
   stack auto-update <name> on|off   Update it by itself in the maintenance window
@@ -552,9 +580,12 @@ func main() {
 		fingerprint: fs.String("fingerprint", "", "systems link: the other system's fingerprint, checked instead of asking"),
 		color:       fs.Int("color", 0, "systems link/set: the link's color, 1 to 6"),
 		watchOnly:   fs.Bool("watch-only", false, "systems code: at most watch only; systems link: ask for watch only")}
-	cpf := copyFlags{pool: fs.String("pool", "", "systems allow-copies: the ZFS pool its copies go to"), limit: fs.String("limit", "", "systems allow-copies: the most space they may take, like 12T or 500G (none: no limit)"),
+	cpf := copyFlags{pool: fs.String("pool", "", "systems allow-copies, computers on: the ZFS pool the copies or backups go to"), limit: fs.String("limit", "", "systems allow-copies: the most space they may take, like 12T or 500G (none: no limit)"),
 		always: fs.String("always-keep", "", "systems allow-copies: what this NAS never removes, whatever the other system's plans say, e.g. daily=7")}
 	toSystem := fs.String("to-system", "", "replication create/set: send the copies to this linked system; settings backup: linked systems, comma-separated")
+	pcf := computerFlags{pool: cpf.pool, cert: fs.String("cert", "", "computers on: own, or a name of the reverse proxy's whose certificate to use"),
+		host: fs.String("host", "", "computers on: the name or address other computers reach this NAS at"), space: fs.String("space", "", "computers add/set: the most its backups may take, like 500G or 2T"),
+		overdue: fs.String("overdue", "", "computers add/set: warn after this long without a backup, like 3d, or never")}
 	onlySettings := fs.Bool("settings", false, "systems remove-copies: only the copies of its settings")
 	po := poolFlags{
 		as: fs.String("as", "", "pool import, pool adopt (mdadm): new name; replication bring-back: the new dataset"), mount: fs.String("mount", "", "pool import, adopt, mount (mdadm): mount point"),
@@ -588,7 +619,7 @@ func main() {
 		with:        fs.String("with", "", "pool replace-disk: the new disk"),
 		copyOld:     fs.Bool("copy", false, "pool replace-disk: copy the old disk first (it still works)"),
 		rebuild:     fs.Bool("rebuild", false, "pool replace-disk: rebuild from redundancy (the old disk failed or is gone)"),
-		confirm:     fs.String("confirm", "", "dataset destroy, pool destroy, user delete, stack delete, stack delete-old: the name, given here instead of typed when asked (for scripts); snapshot remove: the snapshot's name, or for several how many there are"),
+		confirm:     fs.String("confirm", "", "computers remove, dataset destroy, pool destroy, user delete, stack delete, stack delete-old: the name, given here instead of typed when asked (for scripts); snapshot remove: the snapshot's name, or for several how many there are"),
 	}
 	encModel := fs.String("model", "", "enclosure set: a known case's layout, every bay empty (see pkr enclosure models)")
 	rackUnits := fs.Int("units", 0, "enclosure rack: the rack's height in U, 1-12 (default: what its modules take)")
@@ -605,7 +636,7 @@ func main() {
 		wait: fs.Bool("wait", false, "pool scrub/sync/…, disk test, stack move: follow the job until it ends")}
 	nf := notifyFlags{smtp: fs.String("smtp", "", "notify set email: SMTP server HOST[:PORT]"), security: fs.String("security", "", "notify set email: starttls (default), tls or none"),
 		user: fs.String("user", "", "notify set email: SMTP user name (asks for the password); files bin, files bin empty (admins): only this bin folder's deletes (robin, admin-alex)"), from: fs.String("from", "", "notify set email: from address; desktop default set: whose desktop to copy; systems hand-over: whose copies they were (NAME@DATE); replication bring-back: the linked system that has the copy"),
-		to: fs.String("to", "", "notify set email: to addresses, comma-separated; replication create/set: the target, POOL/DS or USER@HOST:POOL/DS"), url: fs.String("url", "", "notify set ntfy|gotify: URL (ntfy: server and topic); apps add/set: the address a tile opens"),
+		to: fs.String("to", "", "notify set email: to addresses, comma-separated; replication create/set: the target, POOL/DS or USER@HOST:POOL/DS (Btrfs: a folder, /mnt/cold/nas or root@HOST:/mnt/cold/nas)"), url: fs.String("url", "", "notify set ntfy|gotify: URL (ntfy: server and topic); apps add/set: the address a tile opens"),
 		chat: fs.String("chat", "", "notify set telegram: chat ID"), level: fs.String("level", "", "notify route: critical, warning or info; logs: error, or warning (and errors)"),
 		secret: fs.Bool("secret", false, "notify set: ask for a new password or token"), all: fs.Bool("all", false, "alerts: show up to 1000; job dismiss: every job that needs attention")}
 	df := dsFlags{preset: fs.String("preset", "", "dataset create: general, media, db or backup"), volume: fs.String("volume", "", "dataset create: make a volume (zvol) of SIZE"),
@@ -623,7 +654,7 @@ func main() {
 		webdav: fs.Bool("webdav", false, "share create/set: WebDAV for the share"), noWebDAV: fs.Bool("no-webdav", false, "share set: WebDAV off"),
 		share: fs.String("share", "", "user key add: an rsync key limited to this share"), keyFile: fs.String("key-file", "", "user key add: the public key file (.pub)")}
 	cpf.from = nf.from
-	sf := shareFlags{dataset: fs.String("dataset", "", "share create: a new ZFS dataset POOL/NAME for the share; replication bring-back: the dataset to bring back; snapshot remove --group: only this dataset's snapshots"), path: fs.String("path", "", "share create: a folder to share"),
+	sf := shareFlags{dataset: fs.String("dataset", "", "share create: a new ZFS dataset POOL/NAME for the share; computers on: the dataset's name in the pool (default computers); replication bring-back: the dataset to bring back; snapshot remove --group: only this dataset's snapshots"), path: fs.String("path", "", "share create: a folder to share"),
 		rw: fs.String("rw", "", "share create/set: users and @groups with read-write access"), ro: fs.String("ro", "", "share create/set: users and @groups with read access"),
 		everyone: fs.String("everyone", "", "share create/set: none, r or rw for all users"),
 		guest:    fs.String("guest", "", "share create/set: none, r or rw for SMB guests (anyone on the network, no password)"), encryption: fs.String("encryption", "", "share create/set: SMB encryption off, desired or required"),
@@ -661,6 +692,7 @@ func main() {
 	delFolder := fs.Bool("folder", false, "stack delete: its folder too, with everything in it")
 	delVolumes := fs.Bool("volumes", false, "stack delete: its Docker volumes too")
 	stacksFolder := fs.Bool("stacks-folder", false, "stack move: the whole folder where Dockge (the stack named) keeps its stacks")
+	stackValues := fs.Bool("values", false, "stack env: the file itself, with its values (passwords too)")
 	stackRedeploy := fs.Bool("redeploy", false, "stack edit: docker compose up -d after saving")
 	shareUser := fs.Bool("share-user", false, "desktop show/reset/default set: the account is a share user (default: an admin)")
 	af := appFlags{container: fs.String("container", "", "apps add: the container (from pkr apps candidates)"),
@@ -672,7 +704,7 @@ func main() {
 	diskOnce := fs.Bool("once", false, "disk mount: only until the next restart (no /etc/fstab line)")
 	diskPart := fs.String("partition", "", "disk mount: which filesystem, when the disk has several (sdj2)")
 	wgConf := fs.String("conf", "", "wireguard connect: the config the other site made for this NAS (- for stdin)")
-	outFile := fs.String("out", "", "wireguard peer add: write the device's config to this file (root only) instead of printing it; proxy root: write the certificate to this file")
+	outFile := fs.String("out", "", "wireguard peer add: write the device's config to this file (root only) instead of printing it; proxy root, computers certificate: write the certificate to this file")
 	proxyHome := fs.Bool("home", false, "proxy add: a home-only name, signed by Caddy's own authority (not Let's Encrypt)")
 	proxyPublic := fs.Bool("public", false, "proxy set: a public certificate from Let's Encrypt (checked over ports 80 and 443)")
 	proxyDNS := fs.Bool("by-dns", false, "proxy add: a public name proved to Let's Encrypt with a DNS record (no open ports)")
@@ -685,7 +717,7 @@ func main() {
 	fonts := fs.String("fonts", "", "system set: the fonts for everyone (inter, plex, atkinson, source)")
 	start := fs.String("start", "", "system set: install and start services, comma-separated (smb, nfs)")
 	snf := snapFlags{datasets: fs.String("datasets", "", "snapshot and replication create/set: datasets, comma-separated"),
-		subvolumes: fs.String("subvolumes", "", "snapshot create/set: Btrfs subvolumes as POOL/PATH, comma-separated"),
+		subvolumes: fs.String("subvolumes", "", "snapshot and replication create/set: Btrfs subvolumes as POOL/PATH, comma-separated"),
 		every:      fs.String("every", "", "snapshot, restic, replication and sync create/set: how often (manual, 15min, hourly, 6h, daily: each takes what its usage lists)"),
 		keep:       fs.String("keep", "", "snapshot, restic, replication and sync create/set: what to keep, e.g. hourly=24,daily=14,weekly=8,monthly=12; sync set: none to stop keeping versions")}
 	yf := syncFlags{push: fs.Bool("push", false, "sync create/set: copy the local folder to the other machine"),
@@ -696,8 +728,8 @@ func main() {
 		local:      fs.String("local", "", "sync create/set: the folder on the NAS"),
 		remote:     fs.String("remote", "", "sync create/set: USER@HOST:/PATH or rsync://HOST/MODULE/PATH (a pull may list several: USER@HOST:/A,/B)"),
 		exclude:    fs.String("exclude", "", "sync create/set: patterns to leave out, comma-separated"),
-		trust:      fs.String("trust", "", "sync and replication create/set: the host key fingerprint you checked (SHA256:…)"),
-		port:       fs.Int("port", 0, "sync and replication create/set: SSH port (default 22); stack create --template: the web port; wireguard setup: the UDP port (default 51820); apps add/set: the port a Docker app opens at")}
+		trust:      fs.String("trust", "", "sync and replication create/set, borg repo add/set: the host key fingerprint you checked (SHA256:…)"),
+		port:       fs.Int("port", 0, "sync and replication create/set: SSH port (default 22); stack create --template: the web port; wireguard setup: the UDP port (default 51820); computers on: the restic server's port (default 8210); apps add/set: the port a Docker app opens at")}
 	rcf := rcloneSyncFlags{mode: fs.String("rclone", "", "sync create: an rclone job: copy, sync or bisync"), from: nf.from, to: nf.to,
 		bwlimit: fs.String("bwlimit", "", "sync create/set (rclone): bandwidth limit, e.g. 20M"), transfers: fs.Int("transfers", 0, "sync create/set (rclone): files at once (default 4)"),
 		flags: fs.String("flags", "", "sync create/set (rclone): extra flags, comma-separated (--checksum, --fast-list …)"), guard: mf.guard,
@@ -707,7 +739,7 @@ func main() {
 		region:     fs.String("region", "", "restic repo add/set: S3 region (optional)"),
 		keys:       fs.Bool("keys", false, "restic repo add/set: ask for the S3 or B2 keys, or the REST server's user name and password"),
 		cacert:     fs.String("cacert", "", "restic repo add/set (rest): the server's own certificate, a PEM file; none: the system's certificates"),
-		appendOnly: fs.Bool("append-only", false, "restic repo add/set (rest): the server refuses deletes, so runs keep every snapshot (--append-only=false: it doesn't)"),
+		appendOnly: fs.Bool("append-only", false, "restic repo add/set (rest), borg repo add/set (SSH): the server refuses deletes, so runs keep every snapshot (--append-only=false: it doesn't)"),
 		noLogin:    fs.Bool("no-login", false, "restic repo add/set (rest): connect without a login, dropping a saved one"),
 		after:      fs.String("after", "", "restic create/set: run after this rclone job (a copy or sync into a pool folder) instead of on a schedule; pool spindown, disk spindown: how long without a read or write, 10m, 20m, 30m, 1h or 2h, or never"),
 		repository: fs.String("repository", "", "restic create/set: the repository the plan backs up to; settings backup: one or more, comma-separated (pkr restic repo list); settings restore: where the backup is, as on the recovery sheet")}
@@ -720,6 +752,12 @@ func main() {
 		oldOff:     fs.Bool("old-nas-off", false, "settings restore, turn-on: the old NAS is off, or no longer has these disks and settings")}
 	rf.leaveOut, rsf.name, rsf.code = rsf.leaveOut, svf.name, sf2.code
 	rf.stacks = fs.String("stacks", "", "restic create/set: stacks to back up, comma-separated (pkr restic stacks lists them; \"\": none)")
+	rf.plans = fs.String("plans", "", "restic copy create/set: only these of the plans that back up to the first repository, comma-separated (all: every one)")
+	rf.afterBackups = fs.Bool("after-backups", false, "restic copy create/set: copy after each backup to the first repository")
+	rf.match = fs.String("match", "", "restic repo add: when it creates the repository, make it to match this one, for a second copy of it")
+	rf.existing = fs.Bool("existing", false, "restic, borg repo add: only open a repository that's there, never make one")
+	rf.trust = yf.trust
+	rf.test = fs.String("test", "", "restic create/set: restore a part of the newest snapshot to a scratch folder and check it, monthly or off")
 	rf.stop = fs.String("stop", "", "restic create/set: stop these of the plan's stacks during their backup, comma-separated (\"\": none)")
 	rf.take = fs.String("take", "", "restic create/set: what to back up of a stack that isn't by default, STACK:FOLDER or STACK:VOLUME[,…]")
 	rangeFlag := fs.String("range", "", "top: live (default), 1h, 24h or 7d for the CPU history")
@@ -727,8 +765,8 @@ func main() {
 	treeFlag := fs.Bool("tree", false, "top: every process under the one that started it")
 	sortFlag := fs.String("sort", "", "top: cpu (default) or mem")
 	dir := fs.String("dir", "", "stack adopt: the stack's folder (one Packrat didn't find); stack create, move: its new folder on a pool or a single disk")
-	stf := stackFlags{file: fs.String("file", "", "stack create: the compose file to use (- for stdin)"),
-		env:          fs.String("env", "", "stack create: a .env file to put beside it (root only)"),
+	stf := stackFlags{file: fs.String("file", "", "stack create, edit: the compose file to use (- for stdin)"),
+		env:          fs.String("env", "", "stack create: a .env file to put beside it (root only); stack edit: the stack's new .env (- for stdin)"),
 		template:     fs.String("template", "", "stack create: a Docker manager instead of a file: dockge or dockhand"),
 		newDataset:   fs.String("new-dataset", "", "stack create, move: a new ZFS dataset POOL/PATH for it (the folder goes in it)"),
 		newSubvolume: fs.String("new-subvolume", "", "stack create, move: a new Btrfs subvolume POOL/PATH for it"),
@@ -780,7 +818,7 @@ func main() {
 		case (a == "--replace" || a == "-replace") && i+1 < len(argv) && len(rest) > 1 && rest[1] == "cp":
 			flags = append(flags, a+"="+argv[i+1]) // it takes a value there
 			i++
-		case strings.HasPrefix(a, "-"):
+		case strings.HasPrefix(a, "-") && a != "-": // - is a file: standard output
 			flags = append(flags, a)
 		default:
 			rest = append(rest, a)
@@ -803,6 +841,9 @@ func main() {
 			fmt.Fprintf(os.Stderr, "pkr: %s changes things right away and has no --dry-run; nothing was sent\n", cmd)
 			os.Exit(2)
 		}
+	}
+	if len(args) > 0 && args[0] == "borg" { // the same commands, for Borg's plans and repositories
+		backupTool, args[0] = "borg", "restic"
 	}
 	switch strings.Join(first(args, 2), " ") {
 	case "status", "status " + at(args, 1):
@@ -959,7 +1000,7 @@ func main() {
 		case "unlock":
 			err = cmdRunJob(c, out, jobs.Request{Pool: at(args, 3), Task: "restic-unlock"}, po, mf)
 		default:
-			err = fmt.Errorf("pkr restic repo: list, show, add, set, remove, check, unlock or dismiss")
+			err = errors.New("pkr " + backupTool + " repo: list, show, add, set, remove, check, unlock or dismiss")
 		}
 	case "restic snapshots":
 		err = cmdResticSnapshots(c, out, at(args, 2), *snapPlan)
@@ -975,6 +1016,25 @@ func main() {
 		err = cmdResticRestore(c, out, args[min(2, len(args)):], *nf.to, po, mf)
 	case "restic create", "restic set", "restic delete":
 		err = cmdResticChange(c, out, args[1], at(args, 2), po, uf, mf, snf, yf, rf)
+	case "restic test":
+		err = cmdRunJob(c, out, jobs.Request{Pool: at(args, 2), Task: "restic-test"}, po, mf)
+	case "restic copy", "restic copies":
+		if backupTool != "restic" {
+			err = fmt.Errorf("second copies are between restic repositories (pkr restic copy)")
+			break
+		}
+		switch at(args, 2) {
+		case "", "list", "ls":
+			err = cmdResticCopies(c, out)
+		case "show":
+			err = cmdResticCopyShow(c, out, at(args, 3))
+		case "create", "set", "delete":
+			err = cmdResticCopyChange(c, out, at(args, 2), at(args, 3), *nf.from, *nf.to, po, uf, mf, snf, rf)
+		case "run":
+			err = cmdRunJob(c, out, jobs.Request{Pool: at(args, 3), Task: "restic-copy"}, po, mf)
+		default:
+			err = fmt.Errorf("pkr restic copy: list, show, create, set, delete or run")
+		}
 	case "restic run":
 		err = cmdRunJob(c, out, jobs.Request{Pool: at(args, 2), Task: "restic"}, po, mf)
 	case "restic check":
@@ -1011,6 +1071,19 @@ func main() {
 		err = cmdSystemRemove(c, out, at(args, 2))
 	case "systems allow":
 		err = cmdSystemAllow(c, out, at(args, 2), at(args, 3))
+	case "computers", "computers list":
+		err = cmdComputers(c, out, "")
+	case "computers show":
+		if at(args, 2) == "" {
+			err = fmt.Errorf("usage: pkr computers show NAME")
+			break
+		}
+		err = cmdComputers(c, out, at(args, 2))
+	case "computers on", "computers off", "computers add", "computers set", "computers login", "computers remove":
+		pcf.dataset, pcf.port = sf.dataset, yf.port
+		err = cmdComputersChange(c, out, args[1], at(args, 2), pcf, po, uf.set)
+	case "computers certificate":
+		err = cmdComputersCertificate(c, *outFile)
 	case "systems copies":
 		err = cmdCopies(c, out, at(args, 2))
 	case "systems allow-copies", "systems stop-copies", "systems remove-copies":
@@ -1079,6 +1152,8 @@ func main() {
 		err = cmdStackAuto(c, out, args[2:])
 	case "stack update":
 		err = cmdStackUpdate(c, out, args[2:], *nf.all, po, *mf.wait)
+	case "stack env":
+		err = cmdStackEnv(c, out, at(args, 2), *stackValues)
 	case "stack show":
 		err = cmdStackShow(c, out, at(args, 2))
 	case "logs keep":
@@ -1101,7 +1176,7 @@ func main() {
 	case "stack delete":
 		err = cmdStackChange(c, out, docker.Request{Action: "delete", Name: at(args, 2), Folder: *delFolder, Volumes: *delVolumes, Confirm: *po.confirm}, po, *mf.wait)
 	case "stack edit":
-		err = cmdStackEdit(c, out, at(args, 2), *stf.file, *stackRedeploy, po)
+		err = cmdStackEdit(c, out, at(args, 2), *stf.file, *stf.env, *stackRedeploy, po)
 	case "stack create":
 		var q docker.Request
 		if q, err = stf.request(at(args, 2), *dir, *yf.port); err == nil {

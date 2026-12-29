@@ -200,7 +200,7 @@ Packrat works with the firewall that's running: **firewalld** (EL10, and Debian 
 
 - whether firewalld is installed and running, and its **default zone**;
 - the services and ports that zone allows;
-- what Packrat's shares and users need: `samba` for SMB shares; `nfs`, `mountd` and `rpc-bind` for NFS shares; `ssh` for users with SFTP or rsync;
+- what Packrat's shares and users need: `samba` for SMB shares; `nfs`, `mountd` and `rpc-bind` for NFS shares; `ssh` for users with SFTP or rsync; port 8210 for [other computers' backups](backups.md#other-computers), always from this NAS's own networks only;
 - which services Packrat opened itself.
 
 **Packrat turns the firewall on only when you ask** (see [Turn the firewall on](#turn-the-firewall-on)): a firewall that blocks by default could cut off your shares, so it's a reviewed change with a rollback, never something Packrat does by itself. While it's off, share and user changes don't touch it.

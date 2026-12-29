@@ -864,7 +864,7 @@ func TestTimeMachine(t *testing.T) {
 	if _, err := m.Plan(ctx, Request{Action: "set", Name: "family", TimeMachine: ptr(false), TMLimit: &lots}); !errors.Is(err, ErrInput) {
 		t.Errorf("a limit with Time Machine off: %v", err)
 	}
-	if w := firewall.Want(cfg, nil); w["mdns"] == "" || w["samba"] == "" {
+	if w := firewall.Want(cfg, nil, config.Computers{}); w["mdns"] == "" || w["samba"] == "" {
 		t.Errorf("firewall wants %v", w)
 	}
 }

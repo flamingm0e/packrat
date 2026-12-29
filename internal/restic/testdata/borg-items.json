@@ -1,0 +1,3 @@
+{"type": "d", "mode": "drwxr-xr-x", "user": "alex", "group": "users", "uid": 1000, "gid": 100, "path": "tank/docs/sub", "healthy": true, "source": "", "linktarget": "", "flags": 0, "size": 0, "mtime": "2026-12-29T18:26:57.056111"}
+{"type": "-", "mode": "-rw-r--r--", "user": "alex", "group": "users", "uid": 1000, "gid": 100, "path": "tank/docs/a.txt", "healthy": true, "source": "", "linktarget": "", "flags": 0, "size": 6, "mtime": "2026-12-29T18:26:57.056111"}
+{"type": "l", "mode": "lrwxrwxrwx", "user": "alex", "group": "users", "uid": 1000, "gid": 100, "path": "tank/docs/link", "healthy": true, "source": "a.txt", "linktarget": "a.txt", "flags": 0, "size": 5, "mtime": "2026-12-29T18:26:57.056111"}

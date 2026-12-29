@@ -1,0 +1,76 @@
+== source
+zzdst/s/packrat-repl-cold-20261229-020000
+	Name: 			packrat-repl-cold-20261229-020000
+	UUID: 			40f97acc-289d-7c4f-9660-fd8e6935e7a6
+	Parent UUID: 		5525fb43-b13f-3b4a-b783-6062bda85976
+	Received UUID: 		-
+	Creation time: 		2026-12-29 17:28:19 +0000
+	Subvolume ID: 		272
+	Generation: 		33
+	Gen at creation: 	33
+	Parent ID: 		271
+	Top level ID: 		271
+	Flags: 			readonly
+	Send transid: 		0
+	Send time: 		2026-12-29 17:28:19 +0000
+	Receive transid: 	0
+	Receive time: 		-
+	Snapshot(s):
+	Quota group:		n/a
+== whole
+zzdst/w/packrat-repl-cold-20261229-020000
+	Name: 			packrat-repl-cold-20261229-020000
+	UUID: 			e6175861-35cd-8c45-8a69-021c51877eee
+	Parent UUID: 		-
+	Received UUID: 		40f97acc-289d-7c4f-9660-fd8e6935e7a6
+	Creation time: 		2026-12-29 17:28:19 +0000
+	Subvolume ID: 		273
+	Generation: 		34
+	Gen at creation: 	34
+	Parent ID: 		271
+	Top level ID: 		271
+	Flags: 			readonly
+	Send transid: 		33
+	Send time: 		2026-12-29 17:28:19 +0000
+	Receive transid: 	34
+	Receive time: 		2026-12-29 17:28:19 +0000
+	Snapshot(s):
+	Quota group:		n/a
+== writable
+zzdst/w/packrat-repl-cold-20261229-020000
+	Name: 			packrat-repl-cold-20261229-020000
+	UUID: 			e6175861-35cd-8c45-8a69-021c51877eee
+	Parent UUID: 		-
+	Received UUID: 		-
+	Creation time: 		2026-12-29 17:28:19 +0000
+	Subvolume ID: 		273
+	Generation: 		34
+	Gen at creation: 	34
+	Parent ID: 		271
+	Top level ID: 		271
+	Flags: 			-
+	Send transid: 		0
+	Send time: 		2026-12-29 17:28:19 +0000
+	Receive transid: 	37
+	Receive time: 		2026-12-29 17:28:19 +0000
+	Snapshot(s):
+	Quota group:		n/a
+== part
+zzdst/p/packrat-repl-cold-20261229-020000
+	Name: 			packrat-repl-cold-20261229-020000
+	UUID: 			46a6a96a-0db2-cf47-bcbf-2e700aa16dc6
+	Parent UUID: 		-
+	Received UUID: 		-
+	Creation time: 		2026-12-29 17:28:19 +0000
+	Subvolume ID: 		274
+	Generation: 		38
+	Gen at creation: 	38
+	Parent ID: 		271
+	Top level ID: 		271
+	Flags: 			-
+	Send transid: 		0
+	Send time: 		2026-12-29 17:28:19 +0000
+	Receive transid: 	0
+	Receive time: 		-
+	Snapshot(s):
+	Quota group:		n/a

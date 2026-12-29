@@ -1,0 +1,5 @@
+main has 7 snapshots of docs, apps; 2 snapshots to copy
+progress 41.5
+snapshot 1234abcd saved, copied from source snapshot 9f8e7d6c
+pruned offsite
+result Copied 2 snapshots to offsite; removed 1 old one; pruned offsite

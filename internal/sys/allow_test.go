@@ -592,3 +592,17 @@ func TestToolCommandKernelModules(t *testing.T) {
 		}
 	}
 }
+
+// The kept versions of a stack's .env have passwords: told apart from the
+// compose files', which anyone may read.
+func TestStackEnvBackup(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/etc/packrat/backup/stack-media-.env.20261205-100000":         true,
+		"/etc/packrat/backup/stack-media-compose.yaml.20261205-100000": false,
+		"/etc/packrat/backup/stack-media-.env.x/../../shadow":          false,
+	} {
+		if got := stackEnvBackup(p); got != want {
+			t.Errorf("stackEnvBackup(%s) = %v", p, got)
+		}
+	}
+}

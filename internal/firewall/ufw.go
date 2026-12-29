@@ -120,6 +120,11 @@ func (u *ufwState) has(port string) bool {
 	return ok
 }
 
+// from: a rule allows a TCP port from a network.
+func (u *ufwState) from(port, network string) bool {
+	return slices.Contains(u.limited[port+"/tcp"], "from "+network) || slices.Contains(u.limited[port], "from "+network)
+}
+
 func (u *ufwState) covers(svc string) bool {
 	if p, ok := ufwProfiles[svc]; ok {
 		if _, ok := u.allow[p]; ok {
@@ -158,6 +163,23 @@ func ufwPlan(st *Status, fs *state, want map[string]string, pl *Plan) *Plan {
 		if n.Open {
 			continue
 		}
+		if p, ok := sys.FirewallPort(n.Service); ok {
+			for _, nw := range fs.nets() {
+				if u.from(p, nw) {
+					continue
+				}
+				pl.Steps = append(pl.Steps, steps.Step{Cmd: append(append([]string{"ufw"}, sys.UfwFrom(nw, n.Service)...), "comment", sys.UfwComment(n.Service))})
+				if r := (config.FirewallRule{Service: n.Service, Zone: ufwZone, Source: nw, Runtime: true, Permanent: true}); !slices.Contains(pl.Rules, r) {
+					pl.Rules = append(pl.Rules, r)
+				}
+			}
+			if len(fs.nets()) == 0 {
+				pl.Warnings = append(pl.Warnings, "The firewall stays closed for "+show(n.Service)+": this NAS's own networks couldn't be read.")
+			} else {
+				pl.Notes = append(pl.Notes, "Firewall: ufw allows "+show(n.Service)+" from "+list(fs.nets())+" only, for "+n.For+" (rules tagged \"packrat: …\").")
+			}
+			continue
+		}
 		if n.Limited != "" {
 			// someone allowed it for some clients on purpose: a rule for
 			// everyone would undo that, so Packrat leaves it (#154)
@@ -185,11 +207,16 @@ func ufwPlan(st *Status, fs *state, want map[string]string, pl *Plan) *Plan {
 	}
 	var keep []config.FirewallRule
 	for _, r := range pl.Rules {
-		if _, ok := want[r.Service]; ok || r.Zone != ufwZone {
+		p, port := sys.FirewallPort(r.Service)
+		if _, ok := want[r.Service]; ok && (!port || slices.Contains(fs.nets(), r.Source)) || r.Zone != ufwZone {
 			keep = append(keep, r)
 			continue
 		}
 		removed := false
+		if port && u.from(p, r.Source) {
+			pl.Steps = append(pl.Steps, steps.Step{Cmd: append([]string{"ufw", "delete"}, sys.UfwFrom(r.Source, r.Service)...)})
+			closes = append(closes, show(r.Service)+" from "+r.Source)
+		}
 		for _, p := range sys.UfwPorts[r.Service] {
 			if c, ok := u.allow[p]; ok && c == sys.UfwComment(r.Service) { // only Packrat's own rule
 				pl.Steps = append(pl.Steps, steps.Step{Cmd: []string{"ufw", "delete", "allow", p}})

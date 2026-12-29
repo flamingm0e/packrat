@@ -1,0 +1,5 @@
+main has 7 snapshots of docs, apps, gone; 0 snapshots to copy
+holds docs 2026-12-05T03:30:04Z
+holds apps 2026-12-01T03:30:00Z
+holds gone -
+result Nothing new to copy: offsite has everything it keeps

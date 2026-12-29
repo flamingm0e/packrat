@@ -185,12 +185,27 @@ func TestDestroyZFS(t *testing.T) {
 	if err := m.Store.SaveBackups(b); err != nil {
 		t.Fatal(err)
 	}
+	// the restic server other computers back up to (Phase 24)
+	if err := m.Store.UpdateComputers(func(c *config.Computers) error {
+		*c = config.Computers{On: true, Pool: "fast", Dataset: "fast/computers", Port: 8210, List: []config.Computer{{Name: "robin-laptop", Space: "500G"}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// and a linked system's copies: said, but no reason to refuse
+	if err := m.Store.UpdateCopies(func(c *config.Copies) error {
+		c.Senders = []config.CopySender{{Name: "vault-02", Dataset: "fast/packrat/vault-02"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	pl, err := m.Plan(ctx, Options{Action: "destroy", Pool: "fast", WipeDisks: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []string{"zpool destroy fast", "zpool labelclear -f " + id("53") + "-part1", "wipefs -a " + id("54") + "\n",
-		"- replication plan from", "- replication plan into", "~ replication plan part: - fast/docs"} {
+		"- replication plan from", "- replication plan into", "~ replication plan part: - fast/docs",
+		"systemctl disable --now packrat-computers.service", "- backups of robin-laptop", "- copies from vault-02"} {
 		if !strings.Contains(pl.Text+"\n", w) {
 			t.Errorf("missing %q in\n%s", w, pl.Text)
 		}
@@ -212,6 +227,12 @@ func TestDestroyZFS(t *testing.T) {
 		t.Errorf("replication: %+v", b.Replication)
 	}
 	calls := strings.Join(f.Calls, "\n")
+	if c, err := m.Store.Computers(); err != nil || c.On || len(c.List) > 0 {
+		t.Errorf("computers: %+v %v", c, err)
+	}
+	if i := strings.Index(calls, "disable --now packrat-computers"); i < 0 || i > strings.Index(calls, "zpool destroy fast") {
+		t.Errorf("the restic server isn't stopped before the destroy:\n%s", calls)
+	}
 	if strings.Index(calls, "zpool destroy fast") > strings.Index(calls, "zpool labelclear") {
 		t.Errorf("labels cleared before the destroy:\n%s", calls)
 	}
@@ -840,4 +861,27 @@ func TestDestroyZFSWholeDiskTwoPools(t *testing.T) {
 			t.Errorf("should refuse: %v", err)
 		}
 	})
+}
+
+// Btrfs replication plans from and into a destroyed pool (Phase 24).
+func TestDestroyBtrfsReplication(t *testing.T) {
+	m, _, _ := destroySetup(t)
+	b, _ := m.Store.Backups()
+	b.Replication = []config.ReplicationPlan{
+		{Name: "from", Subvolumes: []string{"vault/photos"}, Target: config.ReplTarget{Kind: "ssh", User: "root", Host: "b2", Path: "/backup"}},
+		{Name: "into", Subvolumes: []string{"cold/x"}, Target: config.ReplTarget{Kind: "local", Path: "/mnt/vault/copies"}},
+		{Name: "part", Subvolumes: []string{"vault/docs", "cold/y"}, Target: config.ReplTarget{Kind: "local", Path: "/mnt/vault2/copies"}},
+	}
+	if err := m.Store.SaveBackups(b); err != nil {
+		t.Fatal(err)
+	}
+	pl, err := m.Plan(context.Background(), Options{Action: "destroy", Pool: "vault"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"- replication plan from", "- replication plan into", "~ replication plan part: - vault/docs"} {
+		if !strings.Contains(pl.Text+"\n", w+"\n") {
+			t.Errorf("missing %q in\n%s", w, pl.Text)
+		}
+	}
 }

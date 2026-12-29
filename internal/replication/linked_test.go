@@ -150,7 +150,7 @@ func TestLinkedPlanAndRun(t *testing.T) {
 	day := time.Date(2026, 12, 5, 2, 0, 0, 0, time.Local)
 	for d := range 3 {
 		h.clock = day.AddDate(0, 0, d)
-		if err := Run(ctx, h, m.Store, l, "offsite", rev, h.clock, func(s string) { log = append(log, s) }); err != nil {
+		if err := Run(ctx, h, m.Store, l, nil, "offsite", rev, h.clock, func(s string) { log = append(log, s) }); err != nil {
 			t.Fatalf("%v\n%s", err, strings.Join(log, "\n"))
 		}
 	}
@@ -168,7 +168,7 @@ func TestLinkedPlanAndRun(t *testing.T) {
 	// the permission ended there: nothing is snapshotted or sent
 	l.in.Allowed, l.in.Reason = false, "Doesn't store copies for this NAS yet."
 	before := len(h.calls)
-	if err := Run(ctx, h, m.Store, l, "offsite", rev, h.clock, func(string) {}); err == nil || err.Error() != "backup-02: doesn't store copies for this NAS yet." {
+	if err := Run(ctx, h, m.Store, l, nil, "offsite", rev, h.clock, func(string) {}); err == nil || err.Error() != "backup-02: doesn't store copies for this NAS yet." {
 		t.Errorf("err = %v", err)
 	}
 	if len(h.calls) != before {
@@ -253,7 +253,7 @@ func TestLinkedDropsAPartialOverTheLink(t *testing.T) {
 	h.token = "1-a-b-0123"
 	fh := &failResume{h, errors.New("cannot resume")}
 	h.clock = time.Now()
-	Run(context.Background(), fh, m.Store, l, "offsite", m.Revision("offsite"), h.clock, func(string) {}) //nolint:errcheck
+	Run(context.Background(), fh, m.Store, l, nil, "offsite", m.Revision("offsite"), h.clock, func(string) {}) //nolint:errcheck
 	if !slices.Equal(l.dropped, []string{there + "/photos"}) {
 		t.Errorf("dropped %v", l.dropped)
 	}
@@ -284,7 +284,7 @@ func TestLinkedKeepsAPartialThatCanGoOn(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.there[there+"/photos"], h.token, h.clock = nil, "1-a-b-0123", time.Now()
-		if err := Run(context.Background(), &failResume{h, e}, m.Store, l, "offsite", m.Revision("offsite"), h.clock, func(string) {}); err == nil {
+		if err := Run(context.Background(), &failResume{h, e}, m.Store, l, nil, "offsite", m.Revision("offsite"), h.clock, func(string) {}); err == nil {
 			t.Error("no error")
 		}
 		if len(l.dropped) != 0 {
@@ -353,7 +353,7 @@ func TestLinkedPropertiesNotSet(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.clock = time.Now()
-		err := Run(context.Background(), &failProps{h, c.words, c.drop}, m.Store, l, "offsite", m.Revision("offsite"), h.clock, func(string) {})
+		err := Run(context.Background(), &failProps{h, c.words, c.drop}, m.Store, l, nil, "offsite", m.Revision("offsite"), h.clock, func(string) {})
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%q: %v", c.words, err)
 		}

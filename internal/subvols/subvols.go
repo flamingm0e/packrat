@@ -364,6 +364,28 @@ func (m *Manager) All(ctx context.Context) []string {
 	return out
 }
 
+// At is the Btrfs pool mounted where dir is (the deepest mount point).
+func (m *Manager) At(ctx context.Context, dir string) (*Overview, error) {
+	inv, err := m.Inventory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	name, top := "", ""
+	for _, p := range inv.Pools {
+		mnt := strings.TrimSuffix(p.Mountpoint, "/")
+		if mnt != "" && p.Imported && len(mnt) > len(top) && (dir == mnt || strings.HasPrefix(dir, mnt+"/")) {
+			name, top = "", mnt
+			if p.Btrfs() {
+				name = p.Name
+			}
+		}
+	}
+	if name == "" {
+		return nil, inputErr("%s isn't on a Btrfs pool of this NAS", dir)
+	}
+	return m.List(ctx, name)
+}
+
 // SnapshotsOf finds the subvolume holding dir (the deepest one) and
 // returns its snapshots, each with dir's place inside it ("" when dir
 // isn't in a subvolume of a Btrfs pool).
@@ -414,9 +436,10 @@ func (m *Manager) SnapshotsOf(ctx context.Context, dir string) []struct {
 	return out
 }
 
-// isSnap: a snapshot is read-only with a source, or anything in .snapshots.
+// isSnap: a snapshot is read-only with a source, or anything in .snapshots,
+// or a copy a replication plan put here (Phase 24).
 func isSnap(p, parent string, ro bool) bool {
-	return p == ".snapshots" || strings.HasPrefix(p, ".snapshots/") || (parent != "" && ro)
+	return p == ".snapshots" || strings.HasPrefix(p, ".snapshots/") || (parent != "" && ro) || (ro && sys.ReplSnapshot(path.Base(p)))
 }
 
 // Plan works out a change. Allowed in read-only mode.
@@ -628,7 +651,7 @@ func (m *Manager) plan(ctx context.Context, q Request) (*Plan, error) {
 		}
 		pl.Pkr = "pkr subvolume rename " + label + " " + ov.Name + "/" + q.NewPath
 	case "delete":
-		snapshot := strings.HasPrefix(q.Path, ".snapshots/") && slices.ContainsFunc(ov.Snapshots, func(x Snap) bool { return x.Path == q.Path })
+		snapshot := (strings.HasPrefix(q.Path, ".snapshots/") || sys.ReplSnapshot(path.Base(q.Path))) && slices.ContainsFunc(ov.Snapshots, func(x Snap) bool { return x.Path == q.Path })
 		s := find(q.Path)
 		if s == nil && !snapshot {
 			return nil, inputErr("%s isn't a subvolume or snapshot", label)
@@ -642,6 +665,11 @@ func (m *Manager) plan(ctx context.Context, q Request) (*Plan, error) {
 					kids = append(kids, x.Path)
 				}
 			}
+			for _, x := range ov.Snapshots { // like the copies a replication plan put in it
+				if strings.HasPrefix(x.Path, q.Path+"/") {
+					kids = append(kids, x.Path)
+				}
+			}
 			sort.Slice(kids, func(i, k int) bool { return strings.Count(kids[i], "/") > strings.Count(kids[k], "/") })
 			del = append(kids, q.Path)
 			mine := map[string]bool{}
@@ -651,7 +679,7 @@ func (m *Manager) plan(ctx context.Context, q Request) (*Plan, error) {
 			var snaps []string
 			oldest := ""
 			for _, x := range ov.Snapshots {
-				if mine[x.Of] {
+				if mine[x.Of] && !mine[x.Path] {
 					snaps = append(snaps, x.Path)
 					if x.Created != nil {
 						oldest = x.Created.Format("2 Jan 2006")
@@ -702,6 +730,15 @@ func (m *Manager) plan(ctx context.Context, q Request) (*Plan, error) {
 			}
 		} else {
 			del = []string{q.Path}
+			if m.Store != nil {
+				if bk, err := m.Store.Backups(); err == nil {
+					for _, p := range bk.Replication {
+						if p.Btrfs() && strings.HasPrefix(q.Path, ".snapshots/") && sys.ReplSnapshotOf(p.Name, path.Base(q.Path)) {
+							pl.Blocked = "The replication plan " + p.Name + " made it, and its next run starts from the newest: the plan removes its own."
+						}
+					}
+				}
+			}
 			pl.Warnings = append(pl.Warnings, "The snapshot is gone for good; the subvolume itself stays.")
 		}
 		for _, d := range del {
@@ -927,13 +964,30 @@ func follow(b config.Backups, y config.Syncs, pool, from, to, absFrom, absTo str
 		}
 		b.Snapshots[i] = p
 	}
+	b.Replication = slices.Clone(b.Replication)
+	for i, p := range b.Replication {
+		p.Subvolumes = slices.Clone(p.Subvolumes)
+		for k, sv := range p.Subvolumes {
+			if sv == pool+"/"+from || strings.HasPrefix(sv, pool+"/"+from+"/") {
+				p.Subvolumes[k] = pool + "/" + to + strings.TrimPrefix(sv, pool+"/"+from)
+				bl = append(bl, "replication plan "+p.Name+": "+sv+" → "+p.Subvolumes[k])
+			}
+		}
+		if p.Target.Kind == "local" && p.Target.Path != "" {
+			if n, ok := move(p.Target.Path); ok {
+				bl = append(bl, "replication plan "+p.Name+": copies in "+p.Target.Path+" → "+n)
+				p.Target.Path = n
+			}
+		}
+		b.Replication[i] = p
+	}
 	b.Restic = slices.Clone(b.Restic)
 	for i, p := range b.Restic {
 		p.Sources = slices.Clone(p.Sources)
 		for k, s := range p.Sources {
 			if n, ok := move(s); ok {
 				p.Sources[k] = n
-				bl = append(bl, "restic plan "+p.Name+": "+s+" → "+n)
+				bl = append(bl, p.Repo.Tool()+" plan "+p.Name+": "+s+" → "+n)
 			}
 		}
 		p.Stacks = slices.Clone(p.Stacks)
@@ -943,7 +997,7 @@ func follow(b config.Backups, y config.Syncs, pool, from, to, absFrom, absTo str
 				for x, f := range *l {
 					if n, ok := move(f); ok {
 						(*l)[x] = n
-						bl = append(bl, "restic plan "+p.Name+", stack "+s.Name+": "+f+" → "+n)
+						bl = append(bl, p.Repo.Tool()+" plan "+p.Name+", stack "+s.Name+": "+f+" → "+n)
 					}
 				}
 			}
@@ -956,7 +1010,7 @@ func follow(b config.Backups, y config.Syncs, pool, from, to, absFrom, absTo str
 	for i, r := range b.Repos {
 		if r.Repo.Kind == "local" {
 			if n, ok := move(r.Repo.Path); ok {
-				bl = append(bl, "restic repository "+r.Name+": "+r.Repo.Path+" → "+n)
+				bl = append(bl, r.Repo.Tool()+" repository "+r.Name+": "+r.Repo.Path+" → "+n)
 				r.Repo.Path = n
 			}
 		}

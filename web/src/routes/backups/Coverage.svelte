@@ -47,7 +47,7 @@
 				{#if open === i.id}
 					<div class="more">
 						{#each i.copies as c, n (n)}
-							<div class="copy"><span class="muted lab">{c.label}</span><span class="txt">{#if c.link}<a href={c.link}>{c.text}</a>{:else}{c.text}{/if}</span><span class:warnt={c.late} class="muted">{[c.last ? when(c.last) : '', c.note].filter(Boolean).join('; ')}</span></div>
+							<div class="copy"><span class="muted lab">{c.label}</span><span class="txt">{#if c.link}<a href={c.link}>{c.text}</a>{:else}{c.text}{/if}</span><span class:warnt={c.late} class="muted">{[c.last ? when(c.last) : '', c.tested ? 'restores tested ' + when(c.tested) : '', c.note].filter(Boolean).join('; ')}</span></div>
 						{/each}
 						{#each i.notes as t (t)}<p class="t2 mut">{t}</p>{/each}
 						{#if i.state === 'bad'}
@@ -65,7 +65,7 @@
 			<p class="small muted" style="margin: 0">{view.items.length ? 'Nothing here.' : 'There are no shares, stacks or datasets yet.'}</p>
 		{/each}
 	</div>
-	<p class="t2 mut">Snapshots and a pool’s redundancy aren’t counted: they are on the same disks. Packrat sees that a copy was made, not that it can be restored: open a file from it now and then.</p>
+	<p class="t2 mut">Snapshots and a pool’s redundancy aren’t counted: they are on the same disks. Packrat sees that a copy was made; only a restore shows that it can be read. A restic plan can test one every month; for the rest, open a file from it now and then.</p>
 </section>
 
 {#if view.destinations.length}

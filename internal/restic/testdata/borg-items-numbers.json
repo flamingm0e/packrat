@@ -1,0 +1,2 @@
+{"type": "d", "mode": "drwx------", "user": 70, "group": 70, "uid": 70, "gid": 70, "path": "tank/docs/db/base", "healthy": true, "source": "", "linktarget": "", "flags": 0, "size": 0, "mtime": "2026-12-29T19:03:18.224698"}
+{"type": "-", "mode": "-rw-------", "user": 70, "group": "root", "uid": 70, "gid": 0, "path": "tank/docs/db/postgresql.conf", "healthy": true, "source": "", "linktarget": "", "flags": 0, "size": 30777, "mtime": "2026-12-29T19:03:18.147698"}

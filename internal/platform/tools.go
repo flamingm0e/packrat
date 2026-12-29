@@ -224,6 +224,8 @@ func (i Info) fedoraToolSteps(key, kernel string) [][]string {
 		}
 	case "restic", "rclone":
 		return [][]string{{"dnf", "install", "-y", key}}
+	case "borg":
+		return [][]string{{"dnf", "install", "-y", "borgbackup"}}
 	case "btrfs": // Fedora's kernel has Btrfs (its root is Btrfs)
 		return [][]string{{"dnf", "install", "-y", "btrfs-progs"}}
 	case "docker":
@@ -260,6 +262,8 @@ func (i Info) debianToolSteps(key, kernel string) [][]string {
 		}
 	case "mdadm", "gdisk", "xfsprogs", "e2fsprogs", "attr", "ledmon", "rsync", "restic", "rclone":
 		return apt(key)
+	case "borg":
+		return apt("borgbackup")
 	case "btrfs": // Debian's kernel has the module
 		return apt("btrfs-progs")
 	case "smart":
@@ -302,6 +306,8 @@ func (i Info) elToolSteps(key, kernel string) [][]string {
 		return [][]string{{"dnf", "install", "-y", "rsync"}, {"dnf", "install", "-y", "rsync-rrsync"}}
 	case "restic": // EPEL
 		return [][]string{{"dnf", "install", "-y", "epel-release"}, {"dnf", "install", "-y", "restic"}}
+	case "borg": // EPEL
+		return [][]string{{"dnf", "install", "-y", "epel-release"}, {"dnf", "install", "-y", "borgbackup"}}
 	case "btrfs": // EPEL (Phase 6); the module comes with AlmaLinux's kernel-modules (#135)
 		steps := [][]string{{"dnf", "install", "-y", "epel-release"}, {"dnf", "install", "-y", "btrfs-progs"}}
 		if kernel != "" {
@@ -363,7 +369,7 @@ func (i Info) ToolSource(key string) string {
 	switch key {
 	case "zfs":
 		return "the OpenZFS repository (zfsonlinux.org), built for the running kernel with DKMS; EPEL and CRB for DKMS"
-	case "btrfs", "restic", "rclone":
+	case "btrfs", "restic", "borg", "rclone":
 		return "EPEL"
 	case "docker":
 		return "Docker's repository (download.docker.com)"

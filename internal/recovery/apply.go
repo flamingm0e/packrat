@@ -630,7 +630,9 @@ func (j *job) plans(ctx context.Context) (string, error) {
 		if strings.HasPrefix(f, "rsync-") {
 			return true
 		}
-		return slices.ContainsFunc(of, func(r string) bool { return strings.HasPrefix(f, "restic-"+r+".") })
+		return slices.ContainsFunc(of, func(r string) bool {
+			return strings.HasPrefix(f, "restic-"+r+".") || strings.HasPrefix(f, "borg-"+r+".")
+		})
 	})
 	files = append(files, sys.SyncKey, sys.SyncKey+".pub", sys.SyncKnownHosts)
 	if err := j.copyIn(files...); err != nil {
@@ -660,6 +662,11 @@ func (j *job) plans(ctx context.Context) (string, error) {
 	for _, p := range old.Restic {
 		if take("restic", p.Name, &p.Enabled) {
 			add.Restic = append(add.Restic, p)
+		}
+	}
+	for _, c := range old.Copies {
+		if take("restic-copy", c.Name, &c.Enabled) {
+			add.Copies = append(add.Copies, c)
 		}
 	}
 	for _, p := range old.Replication {
@@ -707,6 +714,7 @@ func (j *job) plans(ctx context.Context) (string, error) {
 	}
 	if err := j.m.Store.UpdateBackups(func(c *config.Backups) (bool, error) {
 		c.Repos, c.Snapshots = append(c.Repos, add.Repos...), append(c.Snapshots, add.Snapshots...)
+		c.Copies = append(c.Copies, add.Copies...)
 		c.Restic, c.Replication = append(c.Restic, add.Restic...), append(c.Replication, add.Replication...)
 		if len(c.Coverage.NotNeeded)+len(c.Coverage.Offsite) == 0 {
 			c.Coverage = old.Coverage

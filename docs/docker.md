@@ -230,13 +230,13 @@ A stack Packrat manages has **Edit** on its compose file card. Change the text (
 
 - Packrat checks it with `docker compose config` in the stack's folder, including its `.env` and any additional Compose files in their recorded order. A file that doesn't check out shows Docker's message, and nothing is saved.
 - Otherwise the review shows **what changes**, the storage each service uses (with the SnapRAID warning when a service writes to a SnapRAID pool), and where the version before is kept: `/etc/packrat/backup/stack-<name>-<file>.<time>`, the last 10 of them.
-- **Save** writes the file; the containers keep running as they are until the stack is redeployed. **Save and redeploy** also runs `docker compose up -d`, which recreates only the containers whose settings changed.
+- **Save** writes the file; the containers keep running as they are until `docker compose up -d` runs (**Save and redeploy**, **Start** or **Update stack**; a restart isn't enough). **Save and redeploy** also runs `docker compose up -d`, which recreates only the containers whose settings changed.
 - Background refreshes keep your draft open. If the resolved configuration changes between review and save, review again before saving or redeploying.
 - If the file changed on disk after you opened it (another tool such as Dockge, or someone over SSH), Packrat won't save over it: copy your changes and open the new version.
 
 ![The review: the change, the version kept, Save or Save and redeploy](images/docker-compose-review.png)
 
-Only stacks Packrat manages can be edited ([adopt](#adopt-a-stack) a found one first). A stack with several compose files edits its first; its `.env` isn't edited here.
+Only stacks Packrat manages can be edited ([adopt](#adopt-a-stack) a found one first). A stack with several compose files edits its first. Its `.env` has [a card of its own](#edit-a-stacks-env).
 
 ```console
 $ sudo pkr stack edit whoami --file new-compose.yaml --redeploy
@@ -250,6 +250,47 @@ What Packrat will run:
 The change:
   -     ports: ["8081:80"]
   +     ports: ["8090:80"]
+…
+```
+
+## Edit a stack's .env
+
+A stack Packrat manages has a **.env** card beside its compose file: the values the compose file reads (`${DB_PASSWORD}`), kept in the stack's folder. It lists the variables' names with their values hidden.
+
+![The .env card, with the values hidden](images/docker-env.png)
+
+- **Show values** shows the file as it is, passwords included. The values are sent to your browser only when you ask for them, here or with **Edit**.
+- **Edit** opens the file (**Add** when the stack has none), then **Review…** checks the compose files with the new values (`docker compose config`). If they don't check out, Docker's message is shown and nothing is saved.
+- The review lists **what changes by name only**: `+` added, `-` taken out, `~` a new value. It warns when a compose file still uses a variable you take out.
+- **Save** writes the file; running containers keep their old values. **Save and redeploy** also runs `docker compose up -d`, which recreates only the containers whose settings changed.
+- The version before is kept as `/etc/packrat/backup/stack-<name>-.env.<time>`, readable by root only, the last 10 of them. **They hold the old passwords**, and stay when the stack is deleted: delete them yourself if they shouldn't.
+- As with the compose file, a `.env` that changed on disk after you opened it isn't saved over.
+
+A new `.env` is readable by root only (mode 600). One that's there keeps its permissions and owner. A `.env` that is a link to another file isn't edited here: edit the file it points to.
+
+A variable in `.env` reaches a container only if the compose file passes it on, under `environment:` or with `env_file:`. If a service has `env_file: .env` and the file isn't there yet, Docker can't check the stack before it's saved, and the review says so.
+
+![The review: names only, never the values](images/docker-env-review.png)
+
+```console
+$ sudo pkr stack env notes
+/mnt/apps/notes/.env
+  TZ
+  DB_USER
+  DB_PASSWORD
+  LOG_LEVEL
+
+With the values: pkr stack env notes --values
+$ sudo pkr stack edit notes --env new.env --redeploy
+Edit the .env of notes
+
+What Packrat will run:
+  ~ /etc/packrat/backup/stack-notes-.env.<time>   (the version before)
+  ~ /mnt/apps/notes/.env   (as reviewed)
+  docker compose -p notes -f /mnt/apps/notes/compose.yaml up -d
+
+The change:
+  ~ DB_PASSWORD   (new value)
 …
 ```
 
@@ -475,7 +516,7 @@ The containers become a list with a **Logs** button each; logs and the shell com
 
 ## Not yet supported
 
-- Not yet: moving the data in Docker volumes to a pool, editing a stack's `.env`, a Containers tab, and containers that don't belong to a Compose project.
+- Not yet: moving the data in Docker volumes to a pool, a Containers tab, and containers that don't belong to a Compose project.
 - Logs refresh every few seconds rather than streaming live.
 
 ## Screenshots
@@ -494,4 +535,4 @@ The `docker-update-*` pictures, `docker-updating` and `docker-rollback` need two
 
 `docker-delete` needs a managed stack `notes` with a Docker volume.
 
-`docker-compose-edit` and `docker-compose-review` need `whoami` adopted, on port 8090 (`pkr stack edit whoami --file … --redeploy`). `docker-images`, `docker-volumes` and `docker-networks` also need an unused image (`docker pull busybox`), an unused volume with data (`docker volume create old_postgres-data`, then write 20 MB into it from a container), a stack `wiki` with a volume and no containers (`docker compose create`, then `down`) and a network inside the LAN (`docker network create --subnet 192.168.122.128/25 test_net`).
+`docker-compose-edit` and `docker-compose-review` need `whoami` adopted, on port 8090 (`pkr stack edit whoami --file … --redeploy`). `docker-env` and `docker-env-review` need a managed stack `notes` with a `.env` that has `TZ`, `DB_USER` and `DB_PASSWORD`, all used by its compose file. `docker-images`, `docker-volumes` and `docker-networks` also need an unused image (`docker pull busybox`), an unused volume with data (`docker volume create old_postgres-data`, then write 20 MB into it from a container), a stack `wiki` with a volume and no containers (`docker compose create`, then `down`) and a network inside the LAN (`docker network create --subnet 192.168.122.128/25 test_net`).

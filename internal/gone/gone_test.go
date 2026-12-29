@@ -161,3 +161,20 @@ func TestUpdateBackupsKeepsFollowers(t *testing.T) {
 		t.Fatal("a plan switched to Manual for a job it wasn't given")
 	}
 }
+
+// Btrfs replication plans lose a deleted subvolume, and go when the folder
+// their copies are in goes (Phase 24).
+func TestApplyBtrfsReplication(t *testing.T) {
+	b := config.Backups{Replication: []config.ReplicationPlan{
+		{Name: "two", Subvolumes: []string{"fast/projects", "fast/other"}, Target: config.ReplTarget{Kind: "ssh", Path: "/mnt/fast/projects"}},
+		{Name: "one", Subvolumes: []string{"fast/projects/a"}, Target: config.ReplTarget{Kind: "ssh", Path: "/x"}},
+		{Name: "into", Subvolumes: []string{"fast/other"}, Target: config.ReplTarget{Kind: "local", Path: "/mnt/fast/projects/copies"}},
+	}}
+	nb, _, bl, _ := Gone{Subvolume: "fast/projects", Paths: []string{"/mnt/fast/projects"}}.Apply(b, config.Syncs{})
+	if !slices.Equal(bl, []string{"~ replication plan two: - fast/projects", "- replication plan one (its copies on the target stay)", "- replication plan into (its copies in /mnt/fast/projects/copies are deleted)"}) {
+		t.Errorf("%q", bl)
+	}
+	if len(nb.Replication) != 1 || !slices.Equal(nb.Replication[0].Subvolumes, []string{"fast/other"}) {
+		t.Errorf("%+v", nb.Replication)
+	}
+}

@@ -41,6 +41,7 @@ type Host interface {
 	sys.InputRunner
 	sys.Writer
 	ReplaceFile(string, []byte, []byte) error
+	WriteNewFile(string, []byte) error
 }
 
 type Manager struct {
@@ -1078,7 +1079,7 @@ type Request struct {
 	auto  bool
 	until time.Time
 
-	Action string `json:"action"` // create, edit, adopt, unmanage, start, stop, restart, redeploy, move, delete-old, delete
+	Action string `json:"action"` // create, edit, env, adopt, unmanage, start, stop, restart, redeploy, move, delete-old, delete
 	Name   string `json:"name"`
 	// Dir: adopt the stack in this folder (one Packrat didn't find);
 	// create: the new stack's folder, on a pool or a single disk; move:
@@ -1096,7 +1097,9 @@ type Request struct {
 	StacksDir    string `json:"stacks_dir,omitempty"`
 	OpenPort     bool   `json:"open_port,omitempty"`
 	// edit: Compose is the new text; Base the ComposeHash it was opened
-	// at; Redeploy runs docker compose up -d after saving.
+	// at; Redeploy runs docker compose up -d after saving. env: the same
+	// for the stack's .env, with Env as the new text and Base its
+	// EnvFile.Hash.
 	Base     string `json:"base,omitempty"`
 	Redeploy bool   `json:"redeploy,omitempty"`
 	// move: Name is Dockge, and its whole stacks folder moves.
@@ -1122,7 +1125,8 @@ type Plan struct {
 	Warnings []string `json:"warnings,omitempty"`
 	// Check: create, edit: what docker compose config made of the file.
 	Check *Check `json:"check,omitempty"`
-	// Diff: edit: the change ("+ line", "- line").
+	// Diff: edit: the change ("+ line", "- line"); env: the variables
+	// that change, by name only.
 	Diff []string `json:"diff,omitempty"`
 	// Move: move, delete-old: the folders, their size and what changes.
 	Move *MovePlan `json:"move,omitempty"`
@@ -1191,6 +1195,10 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		if err := m.planEdit(ctx, q, pl, rec); err != nil {
 			return nil, err
 		}
+	case "env":
+		if err := m.planEnv(ctx, q, pl, rec); err != nil {
+			return nil, err
+		}
 	case "adopt":
 		s, err := m.adoptable(ctx, q)
 		if err != nil {
@@ -1247,7 +1255,7 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		}
 		pl.Pkr = "pkr stack " + q.Action + " " + q.Name
 	default:
-		return nil, inputErr("unknown action %q (create, edit, adopt, unmanage, start, stop, restart, redeploy, rollback, move, delete-old, delete)", q.Action)
+		return nil, inputErr("unknown action %q (create, edit, env, adopt, unmanage, start, stop, restart, redeploy, rollback, move, delete-old, delete)", q.Action)
 	}
 	for _, o := range pl.ops {
 		pl.Commands = append(pl.Commands, "docker "+strings.Join(o, " "))
@@ -1293,7 +1301,7 @@ func (m *Manager) adoptable(ctx context.Context, q Request) (*Stack, error) {
 // and again by the host.
 func (m *Manager) Apply(ctx context.Context, q Request, user string) (*Result, error) {
 	res, err := m.apply(ctx, q, user)
-	if err == nil && res.OK && res.Job == nil && slices.Contains([]string{"adopt", "create", "edit", "start"}, q.Action) {
+	if err == nil && res.OK && res.Job == nil && slices.Contains([]string{"adopt", "create", "edit", "env", "start"}, q.Action) {
 		go m.checkNew(context.WithoutCancel(ctx))
 	}
 	return res, err
@@ -1357,7 +1365,9 @@ func (m *Manager) apply(ctx context.Context, q Request, user string) (*Result, e
 		case o.file != "":
 			res.Log = append(res.Log, "~ "+o.file)
 			var err error
-			if o.before != nil {
+			if o.fresh {
+				err = m.Host.WriteNewFile(o.file, []byte(o.data))
+			} else if o.before != nil {
 				err = m.Host.ReplaceFile(o.file, []byte(o.data), o.before)
 			} else {
 				err = m.Host.WriteFile(o.file, []byte(o.data))
@@ -1377,7 +1387,7 @@ func (m *Manager) apply(ctx context.Context, q Request, user string) (*Result, e
 			}
 		}
 	}
-	if q.Action == "create" || q.Action == "edit" {
+	if q.Action == "create" || q.Action == "edit" || q.Action == "env" {
 		m.unstarted.Delete(pl.Name)
 		return res, nil
 	}

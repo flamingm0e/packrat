@@ -7,14 +7,19 @@
 	// embedded: the form inside a new plan's Where it goes; preset: what a
 	// new one starts with (kind, name, path). Phase 14
 	// (design canvas/restic-restore/RepoUpkeep): its locks, Unlock (stale
-	// locks only) and Check now with Quick or Full.
+	// locks only) and Check now with Quick or Full. Phase 24 (design
+	// canvas/more-backups/Main): a repository that is the second copy of
+	// another one says so, and says which snapshots the first still has;
+	// match: a new one is made to match that repository. program: a new
+	// one's backup program (design step borg): Borg's are in a folder or on
+	// another machine over SSH, whose host key is checked once.
 	import { untrack } from 'svelte';
 	import { api } from '#lib/api.js';
 	import FolderPicker from '#lib/FolderPicker.svelte';
 	import RestoreBrowse from './RestoreBrowse.svelte';
 	import { bytes } from '#lib/format.js';
 
-	let { repo = null, editing = undefined, readOnly = true, embedded = false, preset = null, onclose, onsaved, onedit, onstale, when = (t) => t ?? '—' } = $props();
+	let { repo = null, editing = undefined, readOnly = true, embedded = false, preset = null, match = '', program = 'restic', copies = [], onclose, onsaved, onedit, onstale, oncopy, oneditcopy, onstopped, when = (t) => t ?? '—' } = $props();
 
 	let remotes = $state([]), picking = $state('');
 	let form = $state(null), preview = $state(null), planned = null, planErr = $state(''), planning = $state(false), busy = $state(false), result = $state(null);
@@ -49,23 +54,52 @@
 	}
 	$effect(() => {
 		const name = openName;
-		locks = null; locksErr = ''; reviewing = ''; full = false;
+		// a plan's failed test restore links to a full check
+		const at = new URLSearchParams(location.search);
+		full = !!name && at.get('check') === 'full' && at.get('repo') === name;
+		locks = null; locksErr = ''; reviewing = full ? 'check' : ''; stopping = false;
 		if (!name) return;
 		untrack(loadLocks);
 	});
 	const lockList = $derived(locks?.locks ?? []);
 	// locks that are there but couldn't be read count too (#374)
 	const lockCount = $derived(lockList.length + (locks?.more || 0) + (locks?.unread || 0));
+	const borg = $derived((form ? form.program : repo?.repo.program) === 'borg');
+	const tool = $derived(borg ? 'Borg' : 'restic');
+	// Borg's restore points are archives
+	const points1 = $derived(borg ? ['archive', 'archives'] : ['snapshot', 'snapshots']);
+	const needsTrust = $derived(!!preview?.host_keys?.length && !preview.host_keys.some((k) => k.fingerprint === form?.trust));
 	const cloud = $derived(repo && ['s3', 'b2', 'rclone'].includes(repo.repo.kind));
-	const provider = $derived(repo ? ({ s3: 'the S3 storage', b2: 'Backblaze B2', rclone: 'the rclone remote ' + repo.repo.remote, rest: 'the REST server', local: 'the folder' })[repo.repo.kind] : '');
+	// the copy that fills this repository, and the ones that read it (Phase 24)
+	const into = $derived(repo ? copies.find((c) => c.to === repo.name) : null);
+	const outOf = $derived(repo ? copies.filter((c) => c.from === repo.name) : []);
+	let stopping = $state(false), stopPlan = $state(null), stopErr = $state('');
+	async function askStop() {
+		stopping = true; stopPlan = null; stopErr = '';
+		try { stopPlan = await api.planResticCopy({ action: 'delete', name: into.name }); } catch (e) { stopErr = e.message; }
+	}
+	async function stopCopy() {
+		busy = true; stopErr = '';
+		try {
+			const r = await api.applyResticCopy({ action: 'delete', name: into.name, revision: stopPlan.revision });
+			if (r.ok) { stopping = false; runMsg = 'Copying stopped. What was copied stays.'; onstopped?.(); } else stopErr = r.error;
+		} catch (e) { stopErr = e.message; }
+		busy = false;
+	}
+	async function copyNow() {
+		runMsg = '';
+		try { const j = await api.runJob({ task: 'restic-copy', pool: into.name, revision: into.revision }); runMsg = `Started job ${j.id}. Follow it on the Jobs page.`; }
+		catch (e) { runMsg = e.message; onstale?.(); }
+	}
+	const provider = $derived(repo ? ({ s3: 'the S3 storage', b2: 'Backblaze B2', rclone: 'the rclone remote ' + repo.repo.remote, rest: 'the REST server', ssh: repo.repo.host, local: 'the folder' })[repo.repo.kind] : '');
 	function lockWho(l) { return `${l.username} on ${l.here ? 'this NAS' : l.hostname}`; }
 	function ago(t) {
 		const m = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000));
 		return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
 	}
 	// what a repair by hand starts from (Q34): the same as pkr restic repo show
-	const byHand = $derived(repo ? `sudo bash -c '${repo.repo.kind === 'local' ? '' : `set -a; . /etc/packrat/secrets/restic-${repo.name}.env; set +a; `}restic -r ${repoArg(repo.repo)} --password-file /etc/packrat/secrets/restic-${repo.name}.password --cache-dir /var/cache/packrat/restic repair index'` : '');
-	const tags = $derived(['All', ...(repo?.plans ?? []), ...(points.some((p) => p.settings) ? ['Settings'] : []), ...(points.some((p) => !p.plan && !p.settings) ? ['Other'] : [])]);
+	const byHand = $derived(!repo ? '' : borg ? `sudo bash -c 'set -a; . /etc/packrat/secrets/borg-${repo.name}.env; set +a; borg check --repair ${repoArg(repo.repo)}'` : `sudo bash -c '${repo.repo.kind === 'local' ? '' : `set -a; . /etc/packrat/secrets/restic-${repo.name}.env; set +a; `}restic -r ${repoArg(repo.repo)} --password-file /etc/packrat/secrets/restic-${repo.name}.password --cache-dir /var/cache/packrat/restic repair index'`);
+	const tags = $derived(['All', ...new Set([...(repo?.plans ?? []), ...(into?.copied ?? [])]), ...(points.some((p) => p.settings) ? ['Settings'] : []), ...(points.some((p) => !p.plan && !p.settings) ? ['Other'] : [])]);
 	const shownPoints = $derived(points.filter((p) => tag === 'All' || (tag === 'Other' ? !p.plan && !p.settings : tag === 'Settings' && p.settings ? true : p.plan === tag)));
 
 	// editing: undefined (closed), null (a new repository) or the one to edit
@@ -74,21 +108,30 @@
 		result = null; picking = '';
 		if (r === undefined) { form = null; return; }
 		form = r
-			? { action: 'set', name: r.name, kind: r.repo.kind, path: r.repo.path || '', remote: r.repo.remote || '', endpoint: r.repo.endpoint || '', bucket: r.repo.bucket || '', prefix: r.repo.prefix || '',
+			? { action: 'set', name: r.name, program: r.repo.program || 'restic', address: r.repo.kind === 'ssh' ? repoArg(r.repo) : '', existing: false, trust: '', kind: r.repo.kind, path: r.repo.path || '', remote: r.repo.remote || '', endpoint: r.repo.endpoint || '', bucket: r.repo.bucket || '', prefix: r.repo.prefix || '',
 				url: r.repo.url || 'https://', cacert: !!r.repo.cacert, appendOnly: !!r.repo.append_only, pem: '', noLogin: false, keyId: '', key: '', region: '', password: '' }
-			: { action: 'create', name: '', kind: 'b2', path: '', remote: '', endpoint: 'https://', bucket: '', prefix: '', url: 'https://', cacert: false, appendOnly: false, pem: '', noLogin: false, keyId: '', key: '', region: '', password: '', ...(preset ?? {}) };
+			: { action: 'create', name: '', program, address: '', existing: false, trust: '', kind: program === 'borg' ? 'local' : 'b2', path: '', remote: '', endpoint: 'https://', bucket: '', prefix: '', url: 'https://', cacert: false, appendOnly: false, pem: '', noLogin: false, keyId: '', key: '', region: '', password: '', ...(preset ?? {}) };
 		if (r?.repo.kind === 'rclone') untrack(loadRemotes);
 	});
 
 	function request() {
 		if (confirmDelete && repo) return { action: 'delete', name: repo.name };
 		if (!form || !form.name.trim()) return null;
+		if (form.program === 'borg') {
+			const at = form.kind === 'ssh' ? sshAt(form.address) : { path: form.path.trim() };
+			if (!at || (form.kind === 'ssh' ? !form.address.trim() : !at.path)) return null;
+			return {
+				action: form.action, name: form.name.trim(), repo: { program: 'borg', kind: form.kind, ...at, append_only: form.kind === 'ssh' && form.appendOnly },
+				...(form.password ? { password: form.password } : {}), ...(form.existing ? { existing: true } : {}), ...(form.trust ? { trust_key: form.trust } : {})
+			};
+		}
 		return {
 			action: form.action, name: form.name.trim(),
 			repo: { kind: form.kind, path: form.path.trim(), remote: form.kind === 'rclone' ? form.remote : '', endpoint: form.endpoint.trim(), bucket: form.bucket.trim(), prefix: form.prefix.trim(),
 				url: form.url.trim(), cacert: form.cacert, append_only: form.appendOnly },
 			...(form.kind === 'rest' && form.noLogin ? { no_login: true } : form.keyId || form.key ? { key_id: form.keyId.trim(), key: form.key.trim(), region: form.region.trim() } : {}),
 			...(form.password ? { password: form.password } : {}),
+			...(match && form.action === 'create' ? { match } : {}),
 			...(form.kind === 'rest' && form.cacert && form.pem.trim() ? { cacert_pem: form.pem } : {})
 		};
 	}
@@ -135,7 +178,13 @@
 		e.currentTarget.value = '';
 	}
 	const keyLabels = $derived(form?.kind === 's3' ? ['Access key ID', 'Secret key'] : form?.kind === 'rest' ? ['User name (optional)', 'Password'] : ['Account ID or key ID', 'Application key']);
-	// the repository as restic -r takes it (RepoArg in internal/restic)
+	// ssh://user@host:port/path as its parts; null: not one
+	function sshAt(s) {
+		const m = /^(?:ssh:\/\/)?([^@/\s]+)@([^:/\s]+)(?::(\d+))?\/(.+)$/.exec(s.trim());
+		return m && { user: m[1], host: m[2], port: Number(m[3] || 22), path: /^(\.|~)\//.test(m[4]) ? m[4] : '/' + m[4] };
+	}
+	const badAddress = $derived(form?.kind === 'ssh' && form.address.trim() && !sshAt(form.address));
+	// the repository as restic -r takes it, or Borg (RepoArg in internal/restic)
 	function repoArg(r) {
 		const tail = (x) => (x ? x.replace(/^\/+|\/+$/g, '') : '');
 		switch (r.kind) {
@@ -143,6 +192,7 @@
 			case 'b2': return `b2:${r.bucket}${tail(r.prefix) ? ':' + tail(r.prefix) : ''}`;
 			case 'rclone': return `rclone:${r.remote}:${tail(r.path)}`;
 			case 'rest': return `rest:${r.url}`;
+			case 'ssh': return `ssh://${r.user}@${r.host}:${r.port || 22}${r.path.startsWith('/') ? '' : '/'}${r.path}`;
 		}
 		return r.path;
 	}
@@ -150,11 +200,19 @@
 
 {#if form}
 	<section class={embedded ? 'embedded stack' : 'card stack'} aria-labelledby="rr-h">
-		<h2 id="rr-h">{form.action === 'create' ? (embedded ? 'A new repository' : 'New restic repository') : `Edit ${form.name}`}</h2>
+		<h2 id="rr-h">{form.action === 'create' ? (embedded ? `A new ${borg ? 'Borg ' : ''}repository` : `New ${tool} repository`) : `Edit ${form.name}`}</h2>
 		{#if form.action === 'create'}
-			<label class="fld">Repository name<input class="mono" bind:value={form.name} placeholder="e.g. b2-main" spellcheck="false" autocomplete="off" />
-				<span class="hint">Plans pick it by this name, and can share it: restic stores what they have in common once.</span></label>
+			<label class="fld">Repository name<input class="mono" bind:value={form.name} placeholder={borg ? 'e.g. borg-host' : 'e.g. b2-main'} spellcheck="false" autocomplete="off" />
+				<span class="hint">Plans pick it by this name, and can share it: {tool} stores what they have in common once.</span></label>
 		{/if}
+		{#if borg}
+			<div class="fld">Where
+				<div class="seg" role="group" aria-label="Where">
+					<button aria-pressed={form.kind === 'local'} onclick={() => { form.kind = 'local'; }}>Folder</button>
+					<button aria-pressed={form.kind === 'ssh'} onclick={() => { form.kind = 'ssh'; picking = ''; }}>Another machine (SSH)</button>
+				</div>
+			</div>
+		{:else}
 		<div class="fld">Where
 			<div class="seg" role="group" aria-label="Where">
 				<button aria-pressed={form.kind === 'b2'} onclick={() => { form.kind = 'b2'; picking = ''; }}>Backblaze B2</button>
@@ -164,7 +222,12 @@
 				<button aria-pressed={form.kind === 'rest'} onclick={() => { form.kind = 'rest'; picking = ''; }}>REST server</button>
 			</div>
 		</div>
-		{#if form.kind === 'rclone'}
+		{/if}
+		{#if form.kind === 'ssh'}
+			<label class="fld">Address<input class="mono" bind:value={form.address} placeholder="ssh://backup@borg.example.com:22/./nas" spellcheck="false" autocomplete="off" />
+				<span class="hint">That machine needs Borg, and Packrat's SSH key. <span class="mono">/./nas</span> is a folder in the user's home there, <span class="mono">/srv/borg/nas</span> a full path.</span></label>
+			{#if badAddress}<p class="note err">An address looks like ssh://backup@borg.example.com:22/./nas</p>{/if}
+		{:else if form.kind === 'rclone'}
 			<div class="fields">
 				<label class="fld">Remote<select bind:value={form.remote} onchange={() => (picking = '')}>{#each remotes as r (r.name)}<option value={r.name}>{r.name} ({r.type})</option>{/each}</select></label>
 				<label class="fld grow">Folder on the remote<input class="mono" bind:value={form.path} placeholder="restic-nas" spellcheck="false" /></label>
@@ -176,7 +239,7 @@
 			<p class="small muted" style="margin: 0">Any remote from <a href="/storage/remotes">Storage › Remotes</a>. rclone carries the repository with the remote's own credentials (no keys to give here).</p>
 		{:else if form.kind === 'local'}
 			<div class="fields">
-				<label class="fld grow">Folder<input class="mono" bind:value={form.path} placeholder="/mnt/backup-disk/restic" spellcheck="false" /></label>
+				<label class="fld grow">Folder<input class="mono" bind:value={form.path} placeholder={borg ? '/mnt/backup-disk/borg' : '/mnt/backup-disk/restic'} spellcheck="false" /></label>
 				<button class="btn tall" onclick={() => (picking = picking === 'repo' ? '' : 'repo')}>Browse…</button>
 			</div>
 			{#if picking === 'repo'}
@@ -214,12 +277,35 @@
 				{#if form.kind === 's3'}<label class="fld">Region (optional)<input class="mono short" bind:value={form.region} placeholder="us-east-1" /></label>{/if}
 			</div>
 		{/if}
+		{#if borg && form.action === 'create'}
+			<div class="cards" role="radiogroup" aria-label="Is it there already?">
+				<label class="pickone" class:on={form.existing}><input type="radio" name="rr-ex" checked={form.existing} onchange={() => (form.existing = true)} /><span>It already exists<span class="hint">Open it with its passphrase. Its archives stay as they are.</span></span></label>
+				<label class="pickone" class:on={!form.existing}><input type="radio" name="rr-ex" checked={!form.existing} onchange={() => (form.existing = false)} /><span>Make a new one<span class="hint">With a new passphrase, shown once.</span></span></label>
+			</div>
+		{/if}
+		{#if borg}
+			<label class="fld">Passphrase<input type="password" bind:value={form.password} autocomplete="new-password"
+				placeholder={form.action === 'set' ? 'saved: type to change' : form.existing ? 'The repository’s passphrase' : 'empty: Packrat makes one (shown once)'} />
+				<span class="hint">Borg encrypts everything with it: without it, nothing can be restored.</span></label>
+			{#if form.kind === 'ssh'}
+				<label class="pickone"><input type="checkbox" bind:checked={form.appendOnly} /><span>The server is append-only<span class="hint">Tick this if that machine lets this NAS only add. Packrat then keeps every archive and removes none. Someone with a stolen key could still mark archives as deleted there, and that has to be undone on that machine.</span></span></label>
+			{/if}
+		{:else}
 		<label class="fld">Repository password<input type="password" bind:value={form.password} autocomplete="new-password"
 			placeholder={form.action === 'create' ? 'empty: Packrat makes one (shown once)' : 'saved: type to change'} />
 			<span class="hint">For an existing repository, its password: it's opened as it is. restic encrypts everything with it: without it, nothing can be restored.</span></label>
+		{/if}
 		{#if planErr}<p class="note err">{planErr}</p>{/if}
 		{#if preview}
 			{#each preview.warnings ?? [] as w, i (i)}<p class="note warn">{w}</p>{/each}
+			{#if preview.host_keys?.length}
+				<fieldset class="hostkeys">
+					<legend>{sshAt(form.address)?.host}'s keys: check one against what that machine shows (<span class="mono">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</span>)</legend>
+					{#each preview.host_keys as k (k.fingerprint)}
+						<label class="check"><input type="radio" name="rr-trust" value={k.fingerprint} bind:group={form.trust} /> <span class="mono small">{k.type} {k.fingerprint}</span></label>
+					{/each}
+				</fieldset>
+			{/if}
 			{#each preview.notes ?? [] as w, i (i)}<p class="note info">{w}</p>{/each}
 			{#if preview.commands.length}<pre class="mono code" class:stale={planning}>{preview.commands.join('\n')}</pre>{/if}
 			<div class="mono small muted">Same thing from a terminal: <span style="color: var(--tx)">{preview.pkr}</span>{form.kind === 'rest' && form.keyId && !form.noLogin ? ' --keys' : ''}{form.kind === 'rest' && form.noLogin ? ' --no-login' : ''}</div>
@@ -227,7 +313,7 @@
 		{#if result && !result.ok}<div class="note err" role="status"><strong>Failed: {result.error}</strong></div>{/if}
 		<div class="row" style="gap: 8px">
 			<button class="btn big" onclick={() => { form = null; onclose?.(); }}>Cancel</button>
-			<button class="primary big2" disabled={readOnly || !preview || planning || busy} onclick={apply}>{busy ? 'Working…' : form.action === 'create' ? 'Set up the repository' : 'Save changes'}</button>
+			<button class="primary big2" disabled={readOnly || !preview || planning || busy || needsTrust} onclick={apply}>{busy ? 'Working…' : form.action === 'create' ? (preview?.commands.some((c) => /install.* borgbackup$/.test(c)) ? 'Install Borg and set up the repository' : 'Set up the repository') : 'Save changes'}</button>
 		</div>
 		{#if readOnly}<p class="small muted" style="margin: 0">Read-only mode: you can see the plan; saving needs managing mode.</p>{/if}
 	</section>
@@ -236,29 +322,38 @@
 {:else if repo}
 	<section class="card detail" aria-labelledby="rv-h">
 		<div class="row" style="align-items: flex-start">
-			<div style="min-width: 0"><div class="small muted">restic repository</div><h2 id="rv-h" class="mono big-name">{repo.name}</h2></div>
+			<div style="min-width: 0"><div class="small muted">{tool} repository{into ? ' · second copy' : ''}</div><h2 id="rv-h" class="mono big-name">{repo.name}</h2></div>
 			{#if lockCount}
 				<span class="pill warn spacer">Locked</span>
+			{:else if into?.enabled && into.last?.state === 'failed'}
+				<span class="pill err spacer">Copy failed</span>
 			{:else}
-				<span class="pill {repo.plans.length ? 'ok' : 'idle'} spacer">{repo.plans.length ? 'In use' : 'Not used'}</span>
+				<span class="pill {repo.plans.length || into ? 'ok' : 'idle'} spacer">{repo.plans.length || into ? 'In use' : 'Not used'}</span>
 			{/if}
 		</div>
 		{#if repo.last_check}
 			<div class="result" class:bad={repo.last_check.state === 'failed'}>Checked {when(repo.last_check.finished)}: {(repo.last_check.result || repo.last_check.state).replace(/\.?$/, '.')}{repo.last_prune ? ` Pruned ${when(repo.last_prune)}.` : ''}</div>
 			{#if repo.last_check.state === 'failed' && !/exit 11/.test(repo.last_check.result || '')}
 				<div class="note warn repair">
-					<span>Packrat doesn't repair a repository: <span class="mono">restic repair</span> rebuilds its index or drops broken snapshots, and the right step depends on what the check found. Run it on the NAS (the guide's <strong>Backups › When a check finds problems</strong> has the steps), with Packrat's password, keys and cache, then check again:</span>
+					<span>Packrat doesn't repair a repository: {#if borg}<span class="mono">borg check --repair</span> drops what's broken{:else}<span class="mono">restic repair</span> rebuilds its index or drops broken snapshots{/if}, and the right step depends on what the check found. Run it on the NAS (the guide's <strong>Backups › When a check finds problems</strong> has the steps), with Packrat's password, keys and cache, then check again:</span>
 					<pre class="code">{byHand}</pre>
 				</div>
 			{/if}
 		{/if}
 		<dl class="facts big">
 			<dt>Location</dt><dd class="mono">{repoArg(repo.repo)}</dd>
-			<dt>Where</dt><dd>{({ local: 'A folder', s3: 'S3-compatible storage', b2: 'Backblaze B2', rclone: 'The rclone remote ' + repo.repo.remote, rest: 'A REST server' })[repo.repo.kind]}{repo.repo.kind === 's3' || repo.repo.kind === 'b2' ? ' · keys kept root-only on the NAS' : ''}{repo.repo.kind === 'rest' ? (repo.repo.cacert ? ' · checked against its own certificate' : '') + (repo.repo.append_only ? ' · append-only' : '') : ''}</dd>
-			<dt>Password</dt><dd>Kept in <span class="mono">/etc/packrat/secrets/restic-{repo.name}.password</span> (shown once, when Packrat made it)</dd>
-			<dt>Used by</dt><dd>{#if repo.plans.length}{#each repo.plans as p, i (p)}{i ? ', ' : ''}<a class="mono" href="/backups?plan={encodeURIComponent(p)}">{p}</a>{/each}{:else if !repo.settings}No plan{/if}{#if repo.settings}{repo.plans.length ? ', ' : ''}<a href="/backups?settings=1">this NAS's settings</a>{/if}</dd>
-			<dt>Upkeep</dt><dd>{repo.repo.append_only ? 'Nothing is removed: the server is append-only' : `One plan at a time; pruned once a day after the last one${repo.last_prune ? ` (last ${when(repo.last_prune)})` : ''}`}{repo.next_check ? `; checked weekly, next ${when(repo.next_check)}` : ''}</dd>
+			<dt>Where</dt><dd>{({ local: 'A folder', s3: 'S3-compatible storage', b2: 'Backblaze B2', rclone: 'The rclone remote ' + repo.repo.remote, rest: 'A REST server', ssh: `${repo.repo.host}, over SSH${repo.repo.append_only ? ' · append-only' : ''}` })[repo.repo.kind]}{repo.repo.kind === 's3' || repo.repo.kind === 'b2' ? ' · keys kept root-only on the NAS' : ''}{repo.repo.kind === 'rest' ? (repo.repo.cacert ? ' · checked against its own certificate' : '') + (repo.repo.append_only ? ' · append-only' : '') : ''}</dd>
+			{#if into}
+				<dt>Copy of</dt><dd><a class="mono" href="/backups?repo={encodeURIComponent(into.from)}">{into.from}</a>, {into.schedule.replace(/^./, (x) => x.toLowerCase())}{into.enabled ? '' : ' · off'}{into.plans?.length ? ` · only ${into.plans.join(', ')}` : ''}{into.next ? ` · next ${when(into.next)}` : ''}</dd>
+				<dt>Last copy</dt><dd>{into.last ? `${when(into.last.finished)} · ${into.last.result || into.last.state}` : 'Not run yet'}</dd>
+				<dt>Keep</dt><dd>{into.keep_text}</dd>
+			{/if}
+			{#each outOf as c (c.name)}<dt>Copied to</dt><dd><a class="mono" href="/backups?repo={encodeURIComponent(c.to)}">{c.to}</a>, {c.schedule.replace(/^./, (x) => x.toLowerCase())}{c.enabled ? '' : ' · off'}</dd>{/each}
+			<dt>Password</dt><dd>{into ? 'Its own. ' : ''}Kept in <span class="mono">/etc/packrat/secrets/{borg ? 'borg' : 'restic'}-{repo.name}.password</span> (shown once, when Packrat made it)</dd>
+			<dt>Used by</dt><dd>{#if repo.plans.length}{#each repo.plans as p, i (p)}{i ? ', ' : ''}<a class="mono" href="/backups?plan={encodeURIComponent(p)}">{p}</a>{/each}{:else if into}The copy <span class="mono">{into.name}</span>{:else if !repo.settings}No plan{/if}{#if repo.settings}{repo.plans.length ? ', ' : ''}<a href="/backups?settings=1">this NAS's settings</a>{/if}</dd>
+			<dt>Upkeep</dt><dd>{repo.repo.append_only ? 'Nothing is removed: the server is append-only' : `${into && !repo.plans.length ? 'Pruned once a day, after a copy' : `One plan at a time; ${borg ? 'compacted' : 'pruned'} once a day after the last one`}${repo.last_prune ? ` (last ${when(repo.last_prune)})` : ''}`}{repo.next_check ? `; checked weekly, next ${when(repo.next_check)}` : ''}</dd>
 		</dl>
+		{#if !borg}
 		<div class="points" aria-labelledby="rv-locks">
 			<div class="row" style="flex-wrap: wrap; gap: 8px">
 				<h3 id="rv-locks">Locks</h3>
@@ -283,10 +378,11 @@
 			{/if}
 			<p class="small muted" style="margin: 0">A running restic refreshes its lock every 5 minutes. A lock is <strong>stale</strong> when its process is gone from this NAS, or when it hasn't been refreshed for 30 minutes. Runs and checks remove stale locks on their own, and say so in their log.</p>
 		</div>
+		{/if}
 		<div class="points">
 			<div class="row" style="flex-wrap: wrap; gap: 8px">
 				<h3>Restore points</h3>
-				<span class="small muted">{pointsLoading ? 'reading…' : `${points.length} ${points.length === 1 ? 'snapshot' : 'snapshots'}`}</span>
+				<span class="small muted">{pointsLoading ? 'reading…' : `${points.length} ${points1[points.length === 1 ? 0 : 1]}`}</span>
 				<span class="spacer"></span>
 				<div class="chips" role="group" aria-label="Plan">
 					{#each tags as t (t)}<button aria-pressed={tag === t} onclick={() => (tag = t)}>{t}</button>{/each}
@@ -295,21 +391,22 @@
 			{#if pointsErr}<p class="note err">The repository can't be read: {pointsErr}</p>{/if}
 			<div class="scroll">
 				<table class="tbl">
-					<thead><tr><th>Taken</th><th>Plan</th><th>Snapshot</th><th>Folders</th><th style="text-align: right">Added</th><th><span class="sr">Open</span></th></tr></thead>
+					<thead><tr><th>Taken</th><th>Plan</th><th>{borg ? 'Archive' : 'Snapshot'}</th><th>Folders</th>{#if !borg}<th style="text-align: right">Added</th>{/if}{#if into}<th>Also in {into.from}</th>{/if}<th><span class="sr">Open</span></th></tr></thead>
 					<tbody>
 						{#each shownPoints.slice(0, 50) as p (p.full)}
-							<tr><td>{when(p.time)}</td><td class="mono small">{p.plan || (p.settings ? `Settings of ${p.host}` : 'Other')}</td><td class="mono small">{p.id}</td><td class="mono small muted">{p.paths.join(', ')}</td>
-								<td class="muted" style="text-align: right">{p.added_bytes ? '+' + bytes(p.added_bytes) : ''}</td>
+							<tr><td>{when(p.time)}</td><td class="mono small">{p.plan || (p.settings ? `Settings of ${p.host}` : 'Other')}</td><td class="mono small" title={p.archive}>{!borg || p.plan ? p.id : p.archive}</td><td class="mono small muted">{p.paths.join(', ')}</td>
+								{#if !borg}<td class="muted" style="text-align: right; white-space: nowrap">{p.added_bytes ? '+' + bytes(p.added_bytes) : ''}</td>{/if}
+								{#if into}<td class="muted">{!p.original ? 'Made here' : p.in_source === true ? 'Yes' : p.in_source === false ? 'No, removed there' : 'Not known'}</td>{/if}
 								<td style="text-align: right"><button class="linkish" onclick={() => (browsing = p.id)}>Browse</button></td></tr>
 						{:else}
-							<tr><td colspan="6" class="muted">{pointsLoading ? '' : 'No snapshots yet.'}</td></tr>
+							<tr><td colspan={into ? 7 : 6} class="muted">{pointsLoading ? '' : `No ${points1[1]} yet.`}</td></tr>
 						{/each}
 					</tbody>
 				</table>
 			</div>
-			{#if shownPoints.length > 50}<p class="small muted" style="margin: 0">The newest 50: <span class="mono">pkr restic snapshots {repo.name}</span> lists them all.</p>{/if}
+			{#if shownPoints.length > 50}<p class="small muted" style="margin: 0">The newest 50: <span class="mono">pkr {borg ? 'borg' : 'restic'} snapshots {repo.name}</span> lists them all.</p>{/if}
 			{#if points.some((p) => p.settings)}<p class="small muted" style="margin: 0"><strong>Settings</strong> are a NAS's own settings, with its secrets: they can be browsed, but not downloaded or restored one by one.</p>{/if}
-			{#if points.some((p) => !p.plan && !p.settings)}<p class="small muted" style="margin: 0">Snapshots another restic client made here are under <strong>Other</strong>: Packrat can browse and restore them, and never removes them.</p>{/if}
+			{#if points.some((p) => !p.plan && !p.settings)}<p class="small muted" style="margin: 0">{borg ? 'Archives another Borg client' : 'Snapshots another restic client'} made here are under <strong>Other</strong>: Packrat can browse and restore them, and never removes them.</p>{/if}
 		</div>
 		{#if runMsg}<p class="note info" role="status">{runMsg}</p>{/if}
 		{#if reviewing === 'unlock'}
@@ -333,38 +430,51 @@
 				<h3 id="rv-check">Check {repo.name}</h3>
 				<fieldset class="depth">
 					<legend class="small">How much to read</legend>
-					<label class="check top"><input type="radio" name="depth" checked={!full} onchange={() => (full = false)} /> <span><strong>Quick</strong>: the repository's structure and 5% of the data. The weekly check is this one.</span></label>
+					<label class="check top"><input type="radio" name="depth" checked={!full} onchange={() => (full = false)} /> <span><strong>Quick</strong>: {borg ? 'up to an hour of reading, from where the last one stopped' : "the repository's structure and 5% of the data"}. The weekly check is this one.</span></label>
 					<label class="check top"><input type="radio" name="depth" checked={full} onchange={() => (full = true)} /> <span><strong>Full</strong>: all the data. Finds damage the quick check can miss.</span></label>
 				</fieldset>
 				<ul class="small muted bullets">
-					<li>{full ? (cloud ? `Downloads all the data from ${provider}: it can take hours, and ${provider} may charge for downloads.` : `Reads all the data from ${provider}.`) : `Reads 5% of the data from ${provider}.`}</li>
+					<li>{full ? (cloud ? `Downloads all the data from ${provider}: it can take hours, and ${provider} may charge for downloads.` : `Reads all the data from ${provider}.`) : borg ? `Reads up to an hour from ${provider}.` : `Reads 5% of the data from ${provider}.`}</li>
 					<li>Plans on {repo.name} wait while it runs; their backups start after it.</li>
 					<li>Runs as a job: you can leave this page.</li>
 				</ul>
-				<pre class="code">restic -r {repoArg(repo.repo)} check {full ? '--read-data' : '--read-data-subset=5%'}</pre>
+				<pre class="code">{borg ? `borg check ${full ? '--verify-data' : '--repository-only --max-duration=3600'} ${repoArg(repo.repo)}` : `restic -r ${repoArg(repo.repo)} check ${full ? '--read-data' : '--read-data-subset=5%'}`}</pre>
 				<div class="row" style="gap: 8px; justify-content: flex-end"><button class="btn" onclick={() => (reviewing = '')}>Cancel</button><button class="primary" disabled={readOnly} onclick={check}>{full ? 'Run full check' : 'Check'}</button></div>
-				<div class="mono small muted">pkr restic check {repo.name}{full ? ' --full' : ''}</div>
+				<div class="mono small muted">pkr {borg ? 'borg' : 'restic'} check {repo.name}{full ? ' --full' : ''}</div>
 			</div>
 		{/if}
-		{#if confirmDelete}
-			<p class="note warn">Stop using <strong>{repo.name}</strong>? The repository, its snapshots, its password and keys stay where they are.</p>
+		{#if stopping && into}
+			<p class="note warn">Stop copying <strong>{into.from}</strong> to <strong>{repo.name}</strong>? What was copied stays, and nothing removes old snapshots there any more.</p>
+			{#if stopErr}<p class="note err">{stopErr}</p>{/if}
+			<div class="row" style="gap: 8px">
+				<button class="btn big" onclick={() => (stopping = false)}>Keep copying</button>
+				<button class="primary big2 danger-btn" disabled={readOnly || !stopPlan || busy} onclick={stopCopy}>{busy ? 'Working…' : 'Stop copying'}</button>
+			</div>
+		{:else if confirmDelete}
+			<p class="note warn">Stop using <strong>{repo.name}</strong>? The repository, its {points1[1]}, its password and keys stay where they are.</p>
 			{#if planErr}<p class="note err">{planErr}</p>{/if}
 			<div class="row" style="gap: 8px">
 				<button class="btn big" onclick={() => (confirmDelete = false)}>Keep it</button>
 				<button class="primary big2 danger-btn" disabled={readOnly || !preview || busy} onclick={apply}>{busy ? 'Working…' : `Remove ${repo.name}`}</button>
 			</div>
 		{:else}
-			<div class="row" style="gap: 8px">
-				<button class="btn danger" disabled={readOnly || repo.plans.length > 0 || repo.settings} title={repo.plans.length ? 'Used by ' + repo.plans.join(', ') + ': delete or move them first' : repo.settings ? "This NAS's settings are backed up to it: pick another repository for them first" : ''} onclick={() => (confirmDelete = true)}>Remove…</button>
+			<div class="row" style="gap: 8px; flex-wrap: wrap; justify-content: flex-end">
+				<button class="btn danger" disabled={readOnly || repo.plans.length > 0 || repo.settings || !!into || outOf.length > 0} title={into || outOf.length ? 'The copy ' + (into ?? outOf[0]).name + ' uses it: stop it first' : repo.plans.length ? 'Used by ' + repo.plans.join(', ') + ': delete or move them first' : repo.settings ? "This NAS's settings are backed up to it: pick another repository for them first" : ''} onclick={() => (confirmDelete = true)}>Remove…</button>
 				<span class="spacer"></span>
+				{#if into}
+					<button class="btn" disabled={readOnly} onclick={askStop}>Stop copying…</button>
+					<button class="btn" onclick={() => oneditcopy?.(into)}>Edit the copy</button>
+				{/if}
+				{#if repo.plans.length && !borg}<button class="btn" onclick={() => oncopy?.()}>Copy to another repository…</button>{/if}
 				<button class="btn" onclick={() => onedit?.()}>Edit</button>
-				{#if locks?.unlockable !== false && !repo.repo.append_only}
+				{#if !borg && locks?.unlockable !== false && !repo.repo.append_only}
 					<button class="btn" aria-pressed={reviewing === 'unlock'} onclick={() => (reviewing = reviewing === 'unlock' ? '' : 'unlock')}>Unlock…</button>
 				{/if}
-				<button class="primary" aria-pressed={reviewing === 'check'} onclick={() => (reviewing = reviewing === 'check' ? '' : 'check')}>Check now…</button>
+				<button class={into ? 'btn' : 'primary'} aria-pressed={reviewing === 'check'} onclick={() => (reviewing = reviewing === 'check' ? '' : 'check')}>Check now…</button>
+				{#if into}<button class="primary" disabled={readOnly || !into.enabled} onclick={copyNow}>Copy now</button>{/if}
 			</div>
 		{/if}
-		<div class="mono small muted">pkr restic repo show {repo.name}</div>
+		<div class="mono small muted">pkr {borg ? 'borg' : 'restic'} repo show {repo.name}</div>
 	</section>
 {/if}
 
@@ -372,6 +482,7 @@
 	h2 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
 	.stack, .detail { display: flex; flex-direction: column; gap: 14px; }
 	.embedded { padding: 16px; border-radius: 12px; background: var(--sb); }
+	.embedded .seg { flex-wrap: wrap; }
 	.fields { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; }
 	.fld { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; }
 	.fld.grow { flex: 1 1 260px; }
@@ -383,6 +494,14 @@
 	.file { position: relative; display: inline-flex; align-items: center; cursor: pointer; }
 	.file input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 	.file:focus-within { outline: 2px solid var(--ac); outline-offset: 2px; }
+	.cards { display: flex; flex-direction: column; gap: 8px; }
+	.pickone { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--bd); font-size: 14px; cursor: pointer; }
+	.pickone.on { border-color: var(--ac); }
+	.pickone input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ac); }
+	.pickone > span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+	.pickone .hint { line-height: 1.5; }
+	.hostkeys { margin: 0; padding: 12px 14px; border: 1px solid var(--bd); border-radius: 8px; font-size: 13px; }
+	.hostkeys .mono { overflow-wrap: anywhere; }
 	.check { display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 32px; }
 	.big-name { margin: 0; font-size: 22px; font-weight: 500; }
 	.result { padding: 10px 12px; border-radius: 8px; font-size: 13px; line-height: 1.45; color: var(--t2); background: var(--sb); }

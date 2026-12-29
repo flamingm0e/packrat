@@ -59,6 +59,9 @@ type Resticker interface {
 	// RepoWhere names a repository by its own name (as restic -r takes
 	// it): Repository looks for a plan of that name first (#373).
 	RepoWhere(repo string) string
+	// RepoProgram is a repository's backup program: restic or borg (Phase 24
+	// part 4). A step that program doesn't need has no command.
+	RepoProgram(repo string) string
 	// Stage gathers what the settings backup (settings@<repository>) adds
 	// to its folders, and says what for the log; nothing for a plan.
 	Stage(ctx context.Context, name string) ([]string, error)
@@ -73,6 +76,21 @@ type Resticker interface {
 	StackStops(name string) []string
 	Apps(ctx context.Context, name string, job int64) (*appdata.Run, error)
 	AppsStep(name string, paths []string) ([]string, string, error)
+	// Phase 24 part 1, second copies: DueCopies lists the ones due in (from,
+	// to], CopiesAfter the ones that follow a plan's backup; CopyEnds are
+	// the repositories one reads and writes, and its plans.
+	DueCopies(from, to time.Time) ([]SnapshotSlot, error)
+	CopiesAfter(plan string) []string
+	PrepareCopy(name string) (string, []string, error)
+	CopyRevision(name string) string
+	CopyEnds(name string) (from, to string, plans []string)
+	CopyPruneDue(name string) bool
+	// Test restores of a plan, and the places for one's scratch folder.
+	DueTests(from, to time.Time) ([]SnapshotSlot, error)
+	PrepareTest(plan string) (string, []string, error)
+	TestPlaces(plan string) []string
+	// ForgetRepo drops a repository's cached restore points.
+	ForgetRepo(repo string)
 }
 
 // settingsRun starts the name of the settings backup's runs (package
@@ -122,7 +140,7 @@ type RestoreJob struct {
 // can't remove what it's reading) and waits like a backup.
 func (r *Runner) SubmitRestore(ctx context.Context, q RestoreJob, user string) (*Job, error) {
 	if r.Restic == nil {
-		return nil, inputErr("restic isn't available")
+		return nil, inputErr("backups aren't available")
 	}
 	if len(q.Paths) == 0 || q.Mount == "" {
 		return nil, inputErr("nothing to restore")
@@ -143,6 +161,7 @@ func (r *Runner) SubmitRestore(ctx context.Context, q RestoreJob, user string) (
 			// the location that was reviewed: a restore that waited through
 			// an edit of the repository doesn't start on another one (#369)
 			"rev": r.Restic.RepoRevision(q.Repository)}}
+	r.program(j.Params, q.Repository)
 	if user == "local" {
 		user = "pkr on the NAS"
 	}
@@ -156,6 +175,13 @@ func (r *Runner) SubmitRestore(ctx context.Context, q RestoreJob, user string) (
 	}
 	r.wake()
 	return j, nil
+}
+
+// program notes the repository's program, unless it's restic.
+func (r *Runner) program(params map[string]string, repo string) {
+	if p := r.Restic.RepoProgram(repo); p != "restic" {
+		params["program"] = p
+	}
 }
 
 // restoreStart makes the staging folder and runs restic restore into it.
@@ -219,9 +245,14 @@ func (r *Runner) restorePlace(j *Job, status int) {
 	now := r.now()
 	rs, _ := r.Host.(sys.Restorer)
 	stage := j.Params["stage"]
-	if status != 0 {
-		j.finish(now, Failed, "error", fmt.Sprintf("restic restore failed (exit %d)%s", status, resticExit(status))+r.restoreClean(j))
+	if status != 0 && !warnedOnly(j, status) {
+		j.finish(now, Failed, "error", fmt.Sprintf("%s failed (exit %d)%s", stepName(j, "restore"), status, resticExit(j, status))+r.restoreClean(j))
 		return
+	}
+	if l, ok := r.Host.(interface{ RelabelStage(string) error }); ok && borgJob(j) {
+		if err := l.RelabelStage(stage); err != nil {
+			j.logf(r.now(), "Couldn't set the SELinux labels: "+err.Error())
+		}
 	}
 	var paths []string
 	into := map[string]string{}
@@ -258,7 +289,10 @@ func (r *Runner) restorePlace(j *Job, status int) {
 		j.finish(now, Failed, "error", "Nothing was restored: "+strings.Join(failed, ", ")+left)
 	case len(failed) > 0:
 		j.finish(now, Done, "warn", res+"; not restored: "+strings.Join(failed, ", ")+left)
-	case left != "":
+	case left != "" || status != 0:
+		if status != 0 {
+			res += "; " + programName(j) + " had warnings, see the log"
+		}
 		j.finish(now, Done, "warn", res+left)
 	default:
 		j.finish(now, Done, "ok", res)
@@ -292,6 +326,7 @@ func (r *Runner) newResticJob(name string, check bool) (*Job, error) {
 	if r.Restic.AppendOnly(name) {
 		params["append_only"] = "1"
 	}
+	r.program(params, params["repo"])
 	for _, s := range r.Restic.StackStops(name) {
 		disks = append(disks, StackLock(s))
 	}
@@ -322,6 +357,7 @@ func (r *Runner) newRepoJob(name, task string) (*Job, error) {
 		disks = append(disks, "repository "+where)
 	}
 	kind, params := "restic-check", map[string]string{"repo": repo, "rev": rev}
+	r.program(params, repo)
 	switch task {
 	case "fullcheck":
 		params["full"] = "1"
@@ -355,6 +391,7 @@ func (r *Runner) repoStart(ctx context.Context, j *Job) error {
 // dry run, so a snapshot never holds a half-copied folder. A skipped run
 // sends no alert of its own: the job's failure already did.
 func (r *Runner) followUp(j *Job) {
+	r.copyAfter(j)
 	if r.Restic == nil || j.Kind != "rsync" || j.Params["tool"] != "rclone" || j.Active() {
 		return
 	}
@@ -400,12 +437,15 @@ func (r *Runner) followUp(j *Job) {
 	}
 }
 
-var resticLabel = map[string]string{"reach": "Reaching the linked system", "backup": "Backing up", "forget": "Removing old snapshots", "prune": "Pruning the repository", "check": "Checking the repository", "fullcheck": "Checking the repository (all the data)", "unlock": "Removing stale locks", "restore": "Restoring"}
+var resticLabel = map[string]string{"reach": "Reaching the linked system", "backup": "Backing up", "forget": "Removing old snapshots", "prune": "Pruning the repository", "check": "Checking the repository", "fullcheck": "Checking the repository (all the data)", "unlock": "Removing stale locks", "restore": "Restoring", "secondcopy": "Copying snapshots", "testrestore": "Testing a restore"}
 
 // unlocked is restic unlock's report of what it removed.
 var unlocked = regexp.MustCompile(`successfully removed (\d+) locks?`)
 
 func (r *Runner) resticStep(ctx context.Context, j *Job, step string) error {
+	if ownRun(j) {
+		return r.ownRunStep(ctx, j)
+	}
 	// Each step's command comes from the plan as it is now: run it only
 	// while that's the plan the job was queued (and reserved) for (#145).
 	// Jobs saved before revisions were recorded have none.
@@ -463,6 +503,9 @@ func (r *Runner) resticStep(ctx context.Context, j *Job, step string) error {
 	if err != nil {
 		return err
 	}
+	if cmd == nil && step == "unlock" && j.Params["next"] != "" {
+		return r.resticStep(ctx, j, j.Params["next"]) // this program removes its stale locks itself
+	}
 	return r.resticUnit(ctx, j, step, cmd, env)
 }
 
@@ -484,7 +527,12 @@ func (r *Runner) resticUnit(ctx context.Context, j *Job, step string, cmd []stri
 			return err
 		}
 	}
-	_, err := r.Host.Run(ctx, "systemd-run", sys.JobUnitArgsBinds(j.Unit, fmt.Sprintf("Packrat job %d: %s · %s", j.ID, step, j.PoolName), env, binds, cmd)...)
+	desc := fmt.Sprintf("Packrat job %d: %s · %s", j.ID, step, j.PoolName)
+	args := sys.JobUnitArgsBinds(j.Unit, desc, env, binds, cmd)
+	if step == "restore" && borgJob(j) { // it writes where it runs
+		args = sys.JobUnitArgsIn(j.Unit, desc, env, j.Params["stage"], cmd)
+	}
+	_, err := r.Host.Run(ctx, "systemd-run", args...)
 	if err != nil {
 		if loaded, _ := r.unitLoaded(ctx, j.Unit); loaded {
 			j.logf(r.now(), j.Unit+" is already running: following it")
@@ -544,7 +592,42 @@ func size(n int64) string {
 	return fmt.Sprintf("%.1f %s", f, u)
 }
 
+// readRestic reads the lines of a restic step.
+func readRestic(j *Job, lines []string) backupOutput {
+	var o backupOutput
+	for _, l := range lines {
+		var m resticMsg
+		if strings.HasPrefix(l, "{") && json.Unmarshal([]byte(l), &m) == nil {
+			switch m.Type {
+			case "status":
+				o.last = &m
+				continue
+			case "summary":
+				o.summary = &m
+				continue
+			case "verbose_status": // only the settings backup asks for these
+				if (m.Action == "new" || m.Action == "modified") && !strings.HasSuffix(m.Item, "/") {
+					o.changed = append(o.changed, path.Base(m.Item))
+				}
+				continue
+			case "error":
+				if m.Error != nil {
+					o.kept = append(o.kept, "error: "+m.Item+": "+m.Error.Message)
+				}
+				continue
+			}
+		}
+		if j.Step != "reach" || !strings.HasPrefix(l, "Reached [") { // that one is for Reached
+			o.kept = append(o.kept, l)
+		}
+	}
+	return o
+}
+
 func (r *Runner) resticPoll(ctx context.Context, j *Job) error {
+	if ownRun(j) {
+		return r.ownRunPoll(ctx, j)
+	}
 	if appsOf(j) != nil && (j.Unit == "" || appsStep(j.Step)) {
 		return r.appsPoll(ctx, j)
 	}
@@ -553,34 +636,14 @@ func (r *Runner) resticPoll(ctx context.Context, j *Job) error {
 		return err
 	}
 	lines := r.unitOutput(ctx, j.Unit, false)
-	var last, summary *resticMsg
-	var kept, changed []string
-	for _, l := range lines {
-		var m resticMsg
-		if strings.HasPrefix(l, "{") && json.Unmarshal([]byte(l), &m) == nil {
-			switch m.Type {
-			case "status":
-				last = &m
-				continue
-			case "summary":
-				summary = &m
-				continue
-			case "verbose_status": // only the settings backup asks for these
-				if (m.Action == "new" || m.Action == "modified") && !strings.HasSuffix(m.Item, "/") {
-					changed = append(changed, path.Base(m.Item))
-				}
-				continue
-			case "error":
-				if m.Error != nil {
-					kept = append(kept, "error: "+m.Item+": "+m.Error.Message)
-				}
-				continue
-			}
-		}
-		if j.Step != "reach" || !strings.HasPrefix(l, "Reached [") { // that one is for Reached
-			kept = append(kept, l)
+	out := readRestic(j, lines)
+	if borgJob(j) {
+		out = readBorg(lines)
+		if delete(j.Params, "why"); out.why != "" {
+			j.Params["why"] = out.why
 		}
 	}
+	last, kept := out.last, out.kept
 	if running {
 		if last != nil {
 			j.Progress = last.Percent * 100
@@ -635,37 +698,31 @@ func (r *Runner) resticPoll(ctx context.Context, j *Job) error {
 		}
 		return nil
 	case "backup":
-		// 3: some files couldn't be read, the snapshot was made without them
 		if status == -1 {
-			j.finish(now, Failed, "error", "The backup was cut short: its restic is gone, as after a restart of the NAS")
+			j.finish(now, Failed, "error", "The backup was cut short: its "+programName(j)+" is gone, as after a restart of the NAS")
 			return nil
 		}
-		if status != 0 && status != 3 {
-			j.finish(now, Failed, "error", fmt.Sprintf("restic backup failed (exit %d)%s", status, resticExit(status)))
+		made, partial := backupEnd(j, status, out)
+		if !made {
+			j.finish(now, Failed, "error", fmt.Sprintf("%s failed (exit %d)%s", stepName(j, "backup"), status, resticExit(j, status)))
 			return nil
 		}
-		res := "Backed up"
-		if summary != nil {
-			res = fmt.Sprintf("Backed up: %d new and %d changed files, %s added (snapshot %s)", summary.FilesNew, summary.FilesChg, size(summary.DataAdded), summary.Snapshot[:min(8, len(summary.Snapshot))])
-		}
-		if summary != nil && strings.HasPrefix(j.Params["plan"], settingsRun) {
-			res = fmt.Sprintf("Backed up: %s (snapshot %s)", changedText(changed), summary.Snapshot[:min(8, len(summary.Snapshot))])
-		}
+		res := backedUp(j, out)
 		j.Params["result"], j.Params["outcome"] = res, "ok"
 		run := appsOf(j)
 		if run != nil {
 			b, _ := json.Marshal(run.Paths)
 			j.Params["reads"] = string(b)
 		}
-		j.copied(status == 3)
+		j.copied(partial)
 		if run != nil && len(run.Warn) > 0 {
 			res += ". " + strings.Join(run.Warn, ". ")
 			j.Params["result"], j.Params["outcome"] = res, "warn"
 		}
-		if status == 3 {
+		if partial {
 			// The snapshot is incomplete: keep every older restore point
 			// rather than let retention count it in their place (#144).
-			j.finish(now, Done, "warn", res+"; some files couldn't be read (see the log), so old snapshots were kept")
+			j.finish(now, Done, "warn", res+"; some files couldn't be read (see the log), so "+strings.Replace(oldStay(j), "stay", "were kept", 1))
 			return nil
 		}
 		if j.Params["append_only"] == "1" {
@@ -674,7 +731,7 @@ func (r *Runner) resticPoll(ctx context.Context, j *Job) error {
 				j.finish(now, Done, j.Params["outcome"], res)
 				return nil
 			}
-			j.finish(now, Done, j.Params["outcome"], res+"; old snapshots stay: the server is append-only")
+			j.finish(now, Done, j.Params["outcome"], res+"; "+oldStay(j)+": the server is append-only")
 			return nil
 		}
 		// remove stale locks first, so a run that was killed doesn't stop
@@ -696,7 +753,7 @@ func (r *Runner) resticPoll(ctx context.Context, j *Job) error {
 			return nil
 		}
 		if status != 0 {
-			j.logf(now, fmt.Sprintf("restic unlock failed (exit %d)%s: going on", status, resticExit(status)))
+			j.logf(now, fmt.Sprintf("restic unlock failed (exit %d)%s: going on", status, resticExit(j, status)))
 		} else if n > 0 {
 			j.Params["unlocked"] = strconv.Itoa(n)
 			j.logf(now, "Removed "+locksText(n, "stale lock")+" first")
@@ -723,18 +780,17 @@ func (r *Runner) resticPoll(ctx context.Context, j *Job) error {
 		j.Params["pruned"] = j.Params["repo"]
 		j.finish(now, Done, j.Params["outcome"], j.Params["result"]+"; pruned "+j.Params["repo"]+unlockNote(j))
 	case "check", "fullcheck":
-		read := "5% of the data read"
-		if j.Step == "fullcheck" {
-			read = "all the data read"
-		}
 		switch {
-		case status == 11:
-			j.finish(now, Failed, "error", fmt.Sprintf("restic check couldn't start (exit 11)%s", r.exitWhy(ctx, j, status)))
+		case status == 11 && !borgJob(j):
+			j.finish(now, Failed, "error", "restic check couldn't start (exit 11)"+r.exitWhy(ctx, j, status))
+		case borgJob(j) && status > 1:
+			// 1 is a damaged repository; anything else, and nothing was found
+			j.finish(now, Failed, "error", fmt.Sprintf("borg check didn't finish (exit %d)%s", status, resticExit(j, status)))
 		case status != 0:
 			// repair stays manual (Phase 14, Q34): the guide has the steps
-			j.finish(now, Failed, "error", fmt.Sprintf("restic check found problems (exit %d)%s: see the log, and the guide's repair steps (Backups › When a check finds problems)", status, resticExit(status)))
+			j.finish(now, Failed, "error", fmt.Sprintf("%s check found problems (exit %d)%s: see the log, and the guide's repair steps (Backups › When a check finds problems)", strings.ToLower(programName(j)), status, resticExit(j, status)))
 		default:
-			j.finish(now, Done, "ok", "The repository is fine ("+read+")"+unlockNote(j))
+			j.finish(now, Done, "ok", "The repository is fine ("+checkText(j)+")"+unlockNote(j))
 		}
 	}
 	return nil
@@ -745,7 +801,7 @@ func (r *Runner) resticPoll(ctx context.Context, j *Job) error {
 func (r *Runner) unlockDone(ctx context.Context, j *Job, status, n int) {
 	now := r.now()
 	if status != 0 {
-		j.finish(now, Failed, "error", fmt.Sprintf("restic unlock failed (exit %d)%s", status, resticExit(status)))
+		j.finish(now, Failed, "error", fmt.Sprintf("restic unlock failed (exit %d)%s", status, resticExit(j, status)))
 		return
 	}
 	res := "No stale locks to remove"
@@ -777,15 +833,25 @@ func locksText(n int, what string) string {
 
 // exitWhy explains an exit code; for a lock (11) it says who holds it.
 func (r *Runner) exitWhy(ctx context.Context, j *Job, status int) string {
-	if status == 11 {
+	if status == 11 && !borgJob(j) {
 		if held := r.Restic.LockHolders(ctx, j.Params["repo"]); len(held) > 0 {
 			return ": the repository is locked by " + strings.Join(held, "; ")
 		}
 	}
-	return resticExit(status)
+	return resticExit(j, status)
 }
 
-func resticExit(code int) string {
+func resticExit(j *Job, code int) string {
+	if borgJob(j) {
+		if w := borgExits[code]; w != "" || j.Params["why"] == "" {
+			return w
+		}
+		why := strings.Join(strings.Fields(j.Params["why"]), " ")
+		if len(why) > 200 {
+			why = strings.ToValidUTF8(why[:200], "") + "…"
+		}
+		return ": " + strings.TrimSuffix(why, ".")
+	}
 	w := map[int]string{10: ": the repository doesn't exist", 11: ": the repository is locked by another restic", 12: ": wrong repository password"}[code]
 	return w
 }

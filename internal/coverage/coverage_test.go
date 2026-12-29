@@ -358,3 +358,122 @@ func TestWrappedRemoteIsOnePlace(t *testing.T) {
 		t.Errorf("two accounts = %q", v)
 	}
 }
+
+// The same snapshots in a second repository are a copy of their own, as old
+// as the backups it copied, and a plan says when a restore was last tested
+// (Phase 24).
+func TestSecondCopy(t *testing.T) {
+	w := setup(t)
+	w.b.Restic = []config.ResticPlan{plan("docs", "near", "/tank/docs")}
+	w.ran("restic-docs", 2*time.Hour)
+	w.want("share:docs", "ok", "2 copies, none offsite")
+	w.b.Copies = []config.ResticCopy{{Name: "near-far", From: "near", To: "far", Every: "after", Enabled: true, Keep: config.Keep{Daily: 7}}}
+	i := w.want("share:docs", "ok", "2 copies, none offsite")
+	if c := i.Copies[2]; c.Label != "Not yet" {
+		t.Errorf("before its first run: %+v", c)
+	}
+	ran := func(ago time.Duration) {
+		_, dest := Ends(w.b, w.s, "restic-copy.near-far")
+		w.runs["restic-copy.near-far"] = Copied{At: now.Add(-ago), Known: true, Reads: []string{"/tank/docs"}, Dest: dest}
+	}
+	ran(time.Hour)
+	tested := now.Add(-48 * time.Hour)
+	w.m.LastTest = func(plan string) (*time.Time, bool) { return &tested, true }
+	i = w.want("share:docs", "ok", "3 copies, 1 offsite")
+	if c := i.Copies[1]; c.Tested == nil || !strings.Contains(c.Note, "last test restore failed") {
+		t.Errorf("tested: %+v", c)
+	}
+	if c := i.Copies[2]; c.Label != "Offsite" || c.Tested != nil {
+		t.Errorf("second copy: %+v", c)
+	}
+	// it runs, but the backups it copies stopped
+	w.ran("restic-docs", 10*24*time.Hour)
+	if i = w.item("share:docs"); i.State != "late" {
+		t.Errorf("state %s %s", i.State, i.Verdict)
+	}
+}
+
+// A second copy is as old as the newest backup it holds, not as the last one
+// made here (#430).
+func TestSecondCopyAge(t *testing.T) {
+	const day = 24 * time.Hour
+	w := setup(t)
+	w.b.Restic = []config.ResticPlan{plan("docs", "near", "/tank/docs"), plan("pics", "near", "/tank/photos")}
+	w.b.Copies = []config.ResticCopy{{Name: "near-far", From: "near", To: "far", Every: "daily", Time: "05:30", Enabled: true, Keep: config.Keep{Daily: 7}}}
+	copied := func(ago time.Duration, holds map[string]time.Duration, lacks ...string) {
+		_, dest := Ends(w.b, w.s, "restic-copy.near-far")
+		c := Copied{At: now.Add(-ago), Known: true, Reads: []string{"/tank/docs", "/tank/photos"}, Dest: dest, Newest: map[string]time.Time{}, Lacks: lacks}
+		for p, a := range holds {
+			c.Newest[p] = now.Add(-a)
+		}
+		w.runs["restic-copy.near-far"] = c
+	}
+	second := func() Copy {
+		t.Helper()
+		i := w.item("share:docs")
+		return i.Copies[2]
+	}
+	w.ran("restic-docs", 10*day)
+	w.ran("restic-pics", 2*time.Hour)
+	copied(time.Hour, map[string]time.Duration{"docs": 10 * day, "pics": 2 * time.Hour})
+	if c := second(); !c.Late || !c.Last.Equal(now.Add(-10*day)) {
+		t.Errorf("old: %+v", c)
+	}
+	// only the backup here ran since
+	w.ran("restic-docs", time.Minute)
+	if c := second(); !c.Late || !c.Last.Equal(now.Add(-10*day)) {
+		t.Errorf("after a backup here: %+v", c)
+	}
+	if i := w.item("share:docs"); i.State != "late" || !strings.Contains(i.Verdict, "10 days old") {
+		t.Errorf("%s %s", i.State, i.Verdict)
+	}
+	// the copy takes it
+	copied(0, map[string]time.Duration{"docs": time.Minute, "pics": 2 * time.Hour}, "docs")
+	if c := second(); c.Late || !strings.Contains(c.Note, "couldn’t be read") {
+		t.Errorf("copied: %+v", c)
+	}
+	// a daily copy just before the daily backup holds one that is a day old
+	// already: not late until the next one is missed
+	copied(30*time.Hour, map[string]time.Duration{"docs": 53 * time.Hour})
+	if c := second(); c.Late {
+		t.Errorf("a day behind: %+v", c)
+	}
+	copied(49*time.Hour, map[string]time.Duration{"docs": 50 * time.Hour})
+	if c := second(); !c.Late {
+		t.Errorf("it stopped: %+v", c)
+	}
+	// no backup of the plan is in it
+	copied(time.Hour, map[string]time.Duration{"pics": 2 * time.Hour})
+	if c := second(); c.Label != "Not yet" {
+		t.Errorf("none: %+v", c)
+	}
+	// a plan without a schedule: its copy isn't late when nothing is new
+	w.b.Restic[0].Every = "manual"
+	copied(time.Hour, map[string]time.Duration{"docs": 10 * day})
+	if c := second(); c.Late {
+		t.Errorf("by hand: %+v", c)
+	}
+}
+
+// A Btrfs plan copies a subvolume without the ones inside it (Phase 24).
+func TestBtrfsReplicationNeedsWhatIsInside(t *testing.T) {
+	w := setup(t)
+	w.inv.Pools = append(w.inv.Pools, inventory.Pool{ID: "btrfs-shelf", Name: "shelf", Engine: "btrfs", Imported: true, Mountpoint: "/mnt/shelf"},
+		inventory.Pool{ID: "btrfs-cold", Name: "cold", Engine: "btrfs", Imported: true, Mountpoint: "/mnt/cold"})
+	w.m.Subvolumes = func(context.Context) []string { return []string{"shelf/apps", "shelf/apps/db", "shelf/photos"} }
+	if err := w.m.Store.SaveShares(config.Shares{Shares: []config.Share{{Name: "apps", Path: "/mnt/shelf/apps"}, {Name: "raw", Path: "/mnt/shelf/photos/raw"}, {Name: "loose", Path: "/mnt/shelf/loose"}}}); err != nil {
+		t.Fatal(err)
+	}
+	w.b.Replication = []config.ReplicationPlan{{Name: "c", Subvolumes: []string{"shelf/apps", "shelf/photos"}, Target: config.ReplTarget{Kind: "local", Path: "/mnt/cold/nas"}, Every: "daily", Enabled: true}}
+	w.ran("repl-c", time.Hour)
+	w.want("share:raw", "ok", "2 copies, none offsite")
+	w.want("share:apps", "bad", "Only a part has a copy")
+	w.want("share:loose", "bad", "Only on shelf")
+	w.b.Replication[0].Subvolumes = append(w.b.Replication[0].Subvolumes, "shelf/apps/db")
+	w.ran("repl-c", time.Hour)
+	w.want("share:apps", "ok", "2 copies, none offsite")
+	// the same pool is no copy
+	w.b.Replication[0].Target.Path = "/mnt/shelf/copies"
+	w.ran("repl-c", time.Hour)
+	w.want("share:raw", "bad", "Only on shelf")
+}

@@ -27,6 +27,23 @@ func days(d time.Duration) string {
 	return fmt.Sprintf("%d hours", int(d.Hours()))
 }
 
+// late: a scheduled copy that wasn't made in time. A second copy is late too
+// when it runs, but what it holds is old. A daily one may take backups that
+// are a day old already.
+func (m *Manager) late(x *source) bool {
+	if due(x.every) == "" {
+		return false
+	}
+	if m.now().Sub(x.at) > Late {
+		return true
+	}
+	most := Late
+	if x.every == "daily" && x.of != "" {
+		most += 24 * time.Hour
+	}
+	return (x.of == "" || x.keeps) && m.now().Sub(x.last.At) > most
+}
+
 func and(a []string) string {
 	if len(a) < 2 {
 		return strings.Join(a, "")
@@ -82,7 +99,7 @@ func (m *Manager) judge(e *entry, srcs []source, b config.Backups) {
 				why = "it hasn’t run since this was added"
 			default:
 				good++
-				copies[k] = append(copies[k], held{src: x, last: last, late: due(x.every) != "" && m.now().Sub(last.At) > Late})
+				copies[k] = append(copies[k], held{src: x, last: last, late: m.late(x)})
 			}
 		}
 		if whole == 0 && some == "" {
@@ -133,12 +150,16 @@ func (m *Manager) judge(e *entry, srcs []source, b config.Backups) {
 		if good > 0 {
 			at := last.At
 			c.Last = &at
-			c.Late = due(x.every) != "" && m.now().Sub(at) > Late
+			c.Late = m.late(x)
 			if c.Late {
 				c.Note = join(c.Note, "due "+due(x.every))
 			}
 			if !x.enabled {
 				c.Note = join(c.Note, "the plan is off")
+			}
+			c.Tested = x.tested
+			if x.testFailed {
+				c.Note = join(c.Note, "its last test restore failed")
 			}
 			if last.Partial {
 				c.Note = join(c.Note, "some files couldn’t be read")

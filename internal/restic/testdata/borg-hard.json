@@ -1,0 +1,1 @@
+{"type": "-", "mode": "hrw-r--r--", "user": "alex", "group": "users", "uid": 1000, "gid": 100, "path": "tank/docs/hard", "healthy": true, "source": "tank/docs/sub/b [1].txt", "linktarget": "tank/docs/sub/b [1].txt", "flags": 0, "size": 0, "mtime": "2026-12-29T18:26:57.056111"}

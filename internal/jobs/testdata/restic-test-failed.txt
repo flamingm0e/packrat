@@ -1,0 +1,5 @@
+Restoring 212 files of 51230, 1.0 GB
+tested 9f8e7d6c 212 1000000000 2
+didn't restore /tank/documents/house/survey.pdf
+didn't restore /tank/documents/taxes/return.pdf
+failed: 2 of 212 files couldn’t be restored from main

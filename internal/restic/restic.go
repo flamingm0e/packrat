@@ -1,4 +1,8 @@
-// Package restic runs restic backup plans (owner decisions 2026-12-05):
+// Package restic runs backup plans, with restic or (Phase 24 part 4) Borg:
+// what differs between the two is in program.go and borg.go. It began with
+// restic, whose name the package, the API's paths and backups.toml keep.
+//
+// restic backup plans (owner decisions 2026-12-05):
 // folders backed up to a repository in a folder, on S3-compatible storage,
 // on Backblaze B2, on an rclone remote (#115) or on a REST server (owner,
 // 2026-12-10), on a schedule, with retention by restic forget
@@ -9,6 +13,7 @@
 package restic
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/x509"
@@ -35,6 +40,7 @@ import (
 	"packrat/internal/platform"
 	"packrat/internal/snapshots"
 	"packrat/internal/stale"
+	"packrat/internal/syncs"
 	"packrat/internal/sys"
 	"packrat/internal/tz"
 )
@@ -82,9 +88,23 @@ type Manager struct {
 	// AppData lists the managed stacks and what a plan can take of them
 	// (package docker; nil: plans take folders only).
 	AppData func(ctx context.Context, plan string, sizes bool) ([]appdata.Stack, error)
+	// SSH reaches other machines with Packrat's sync key (package syncs), for
+	// Borg repositories there.
+	SSH interface {
+		SSHAccess(ctx context.Context, host string, port int, user, trustKey string) (*syncs.Access, error)
+		PublicKey() string
+	}
 	// Linked: the linked systems, for the settings backup (Phase 21).
 	Linked Linked
+	// LastJob returns the last finished job of a pool and task (Phase 24:
+	// second copies), and Tests a plan's last test restores, newest first.
+	LastJob func(pool, task string) *snapshots.Run
+	Tests   func(plan string) []TestRun
+	// SizeOf is a restored file's size (nil: lstat).
+	SizeOf func(path string) (int64, error)
 	mu     sync.Mutex
+	// chunkers: each repository's chunker number, by config.RepoKey
+	chunkers sync.Map
 
 	// plans: each plan's snapshots, by plan name
 	plans   stale.Cache[cached]
@@ -109,7 +129,7 @@ func (m *Manager) now() time.Time {
 
 // ---- Repositories and commands ----------------------------------------------
 
-// RepoArg is the repository as restic writes it.
+// RepoArg is the repository as its program writes it.
 func RepoArg(r config.Repo) string {
 	switch r.Kind {
 	case "s3":
@@ -130,6 +150,12 @@ func RepoArg(r config.Repo) string {
 		return "rest:" + r.URL
 	case "linked":
 		return "rclone:" + r.System + ":"
+	case "ssh":
+		s := "ssh://" + r.User + "@" + r.Host + ":" + strconv.Itoa(cmp.Or(r.Port, 22))
+		if !strings.HasPrefix(r.Path, "/") { // ./folder, ~/folder
+			s += "/"
+		}
+		return s + r.Path
 	}
 	return r.Path
 }
@@ -147,6 +173,8 @@ func Where(r config.Repo) string {
 		return "REST server · " + r.URL
 	case "linked":
 		return "Linked system · " + r.System
+	case "ssh":
+		return "SSH · " + r.User + "@" + r.Host + ":" + r.Path
 	}
 	return r.Path
 }
@@ -155,10 +183,13 @@ func Where(r config.Repo) string {
 // rclone itself, and this points it at Packrat's config (no secrets here).
 var rcloneEnv = "RCLONE_CONFIG=" + sys.RcloneConfig + "\n"
 
-// envFile is a plan's credentials file: its repository's.
-func envFile(p config.ResticPlan) string {
-	return repoEnv(config.ResticRepo{Name: p.Repository, Repo: p.Repo})
+// planRepo is a plan's repository.
+func planRepo(p config.ResticPlan) config.ResticRepo {
+	return config.ResticRepo{Name: p.Repository, Repo: p.Repo}
 }
+
+// envFile is a plan's credentials file: its repository's.
+func envFile(p config.ResticPlan) string { return of(p.Repo).env(planRepo(p)) }
 
 // restEnv is a REST server repository's env file: the login, if any, and the
 // server's own certificate, if it has one. Never empty: an empty secret
@@ -353,6 +384,9 @@ func (m *Manager) snapshots(ctx context.Context, p config.ResticPlan, fresh bool
 func (m *Manager) readSnapshots(ctx context.Context, p config.ResticPlan) cached {
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
+	if p.Repo.Program != "" {
+		return m.planPoints(ctx, p)
+	}
 	out, err := m.Host.RunEnv(ctx, envFile(p), "restic", append(common(p), "snapshots", "--json", "--tag", "packrat-"+p.Name)...)
 	c := cached{snaps: []Snapshot{}}
 	if err != nil {
@@ -380,6 +414,22 @@ func (m *Manager) readSnapshots(ctx context.Context, p config.ResticPlan) cached
 			c.snaps = append(c.snaps, s)
 		}
 		sort.Slice(c.snaps, func(i, j int) bool { return c.snaps[i].Time.After(c.snaps[j].Time) })
+	}
+	return c
+}
+
+// planPoints is readSnapshots for a program that lists the whole repository
+// at once.
+func (m *Manager) planPoints(ctx context.Context, p config.ResticPlan) cached {
+	c := cached{snaps: []Snapshot{}}
+	r := m.readRepoSnapshots(ctx, planRepo(p))
+	if r.err != nil {
+		c.err = r.err.Error()
+	}
+	for _, s := range r.snaps {
+		if s.Plan == p.Name {
+			c.snaps = append(c.snaps, Snapshot{ID: s.ID, Time: s.Time, Paths: s.Paths})
+		}
 	}
 	return c
 }
@@ -420,6 +470,12 @@ func (m *Manager) RepoWhere(repo string) string {
 func (m *Manager) Forget(name string) {
 	repo := m.PlanRepository(name)
 	m.plans.Forget(name)
+	m.repos.Forget(repo)
+}
+
+// ForgetRepo drops a repository's cached restore points, and those of the
+// plans that use it.
+func (m *Manager) ForgetRepo(repo string) {
 	m.repos.Forget(repo)
 }
 
@@ -474,12 +530,46 @@ var exitWords = map[int]string{
 
 // Overview is the restic part of the Backups page.
 type Overview struct {
-	Installed bool       `json:"installed"`
-	Version   string     `json:"version,omitempty"`
-	Plans     []PlanView `json:"plans"`
-	Repos     []RepoView `json:"repos"`
+	Installed bool `json:"installed"`
+	// Programs are the ones a plan can use, restic first (Phase 24).
+	Programs []Program  `json:"programs"`
+	Version  string     `json:"version,omitempty"`
+	Plans    []PlanView `json:"plans"`
+	Repos    []RepoView `json:"repos"`
+	// Copies copy a repository to a second one (Phase 24).
+	Copies []CopyView `json:"copies"`
 	// Note says what the move to repositories did, until dismissed.
 	Note string `json:"note,omitempty"`
+}
+
+// Program is a backup program, and whether it's installed.
+type Program struct {
+	Key       string `json:"key"` // as a repository has it: restic, borg
+	Title     string `json:"title"`
+	Installed bool   `json:"installed"`
+	Version   string `json:"version,omitempty"`
+	// Source is where Packrat installs it from.
+	Source string `json:"source"`
+}
+
+// programs asks which backup programs are installed. A version is the first
+// thing in a program's answer that starts with a digit.
+func (m *Manager) programs(ctx context.Context) []Program {
+	l := []Program{}
+	for _, p := range []program{resticProgram{}, borgProgram{}} {
+		x := Program{Key: p.name(), Title: p.title(), Source: cmp.Or(m.Platform.ToolSource(p.name()), m.Platform.DistroName())}
+		if out, err := m.Host.Run(ctx, p.name(), p.version()...); err == nil {
+			x.Installed = true
+			for _, f := range strings.Fields(string(out)) {
+				if f[0] >= '0' && f[0] <= '9' {
+					x.Version = f
+					break
+				}
+			}
+		}
+		l = append(l, x)
+	}
+	return l
 }
 
 // PlanView is a plan with its state.
@@ -498,6 +588,10 @@ type PlanView struct {
 	// Reading: the repository hasn't answered yet, so Snapshots are the
 	// ones from before (none the first time); ask again in a moment.
 	Reading bool `json:"reading,omitempty"`
+	// NextTest is the next test restore, and Tests the last ones, newest
+	// first (Phase 24).
+	NextTest *time.Time `json:"next_test,omitempty"`
+	Tests    []TestRun  `json:"tests"`
 }
 
 // Read builds the overview (fresh: read the repositories again). Allowed
@@ -507,12 +601,12 @@ func (m *Manager) Read(ctx context.Context, fresh bool) (*Overview, error) {
 	if err != nil {
 		return nil, err
 	}
-	ov := &Overview{Plans: []PlanView{}, Repos: []RepoView{}, Note: cfg.ResticNote}
-	if out, err := m.Host.Run(ctx, "restic", "version"); err == nil {
-		ov.Installed = true
-		if f := strings.Fields(string(out)); len(f) > 1 {
-			ov.Version = f[1]
-		}
+	ov := &Overview{Plans: []PlanView{}, Repos: []RepoView{}, Copies: m.copyViews(cfg), Note: cfg.ResticNote}
+	ov.Programs = m.programs(ctx)
+	ov.Installed, ov.Version = ov.Programs[0].Installed, ov.Programs[0].Version
+	installed := map[string]bool{}
+	for _, p := range ov.Programs {
+		installed[p.Key] = p.Installed
 	}
 	// every plan's repository is asked at once, and none is waited for
 	// past late: one that is down doesn't hold the page, or the others
@@ -528,15 +622,21 @@ func (m *Manager) Read(ctx context.Context, fresh bool) (*Overview, error) {
 		if p.Excludes == nil {
 			p.Excludes = []string{}
 		}
-		v := PlanView{ResticPlan: p, Revision: planRevision(p), Where: Where(p.Repo), Schedule: Describe(p), KeepText: keepText(p), Snapshots: []Snapshot{}}
+		v := PlanView{ResticPlan: p, Revision: planRevision(p), Where: Where(p.Repo), Schedule: Describe(p), KeepText: keepText(p), Snapshots: []Snapshot{}, Tests: []TestRun{}}
 		if t, ok := Next(p, m.now()); ok && p.Enabled {
 			v.Next = &t
 		}
 		if m.LastRun != nil {
 			v.Last = m.LastRun(p.Name)
 		}
+		if t, ok := nextTest(p, m.now()); ok {
+			v.NextTest = &t
+		}
+		if m.Tests != nil {
+			v.Tests = append(v.Tests, m.Tests(p.Name)...)
+		}
 		ov.Plans[i] = v
-		if ov.Installed {
+		if installed[Command(p.Repo)] {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -636,23 +736,27 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		p := q.ResticPlan
 		if q.Action == "create" {
 			if i >= 0 {
-				return nil, inputErr("there is already a restic plan called %s", q.Name)
+				return nil, inputErr("there is already a backup plan called %s", q.Name)
 			}
 			p.Created = m.now().UTC().Format(time.RFC3339)
 		} else {
 			if i < 0 {
-				return nil, inputErr("there is no restic plan %s", q.Name)
+				return nil, inputErr("there is no backup plan %s", q.Name)
 			}
 			p.Created = cfg.Restic[i].Created
 		}
 		if p.Repository == "" {
-			return nil, inputErr("choose the repository the plan backs up to (Backups › restic repositories, or pkr restic repo add)")
+			return nil, inputErr("choose the repository the plan backs up to (Backups › Repositories, or pkr restic repo add)")
 		}
 		repo, ok := cfg.Repo(p.Repository)
 		if !ok || repo.Repo.Kind == "linked" { // the settings backup's own
-			return nil, inputErr("there is no restic repository %s: add it first (pkr restic repo add %s --repo …)", p.Repository, p.Repository)
+			return nil, inputErr("there is no repository %s: add it first (pkr restic repo add %s --repo …)", p.Repository, p.Repository)
 		}
 		p.Repo = repo.Repo
+		prog := of(p.Repo)
+		if i >= 0 && cfg.Restic[i].Repo.Program != p.Repo.Program {
+			return nil, inputErr("%s backs up with %s, and %s is a %s repository: make a new plan for it", p.Name, Title(cfg.Restic[i].Repo), p.Repository, prog.title())
+		}
 		var job config.RcloneJob
 		if p.Every == "after" {
 			syncs, err := m.Store.Syncs()
@@ -678,17 +782,24 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		if err := m.reviewStacks(ctx, &p, was, pl); err != nil {
 			return nil, err
 		}
-		if _, err := m.Host.Run(ctx, "restic", "version"); err != nil {
-			pl.install = m.Platform.InstallSteps("restic")
+		if _, err := m.Host.Run(ctx, prog.name(), prog.version()...); err != nil {
+			pl.install = m.Platform.InstallSteps(prog.pkg())
 			for _, c := range pl.install {
 				pl.Commands = append(pl.Commands, strings.Join(c, " "))
 			}
-			pl.Notes = append(pl.Notes, "Installs restic (from EPEL on EL10).")
+			pl.Notes = append(pl.Notes, "Installs "+prog.title()+" (from EPEL on EL10).")
 		}
 		if i >= 0 {
 			cfg.Restic[i] = p
 		} else {
 			cfg.Restic = append(cfg.Restic, p)
+		}
+		// its second copies, also one that takes every plan and so this new
+		// one: their repository can't be in what it reads now (#429)
+		for _, c := range cfg.Copies {
+			if n, src := copyInside(cfg, c); n == p.Name {
+				return nil, inputErr("%s backs up %s, and its second copies (%s) go to the repository %s inside it: each backup would hold the copies of the ones before. Leave that folder out of the plan, or send the copies elsewhere first", p.Name, src, c.Name, c.To)
+			}
 		}
 		pl.plan = p
 		pl.Pkr = pkr(q.Action, p, pl.stackArgs)
@@ -698,13 +809,9 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 				others = append(others, o)
 			}
 		}
-		if p.Repo.AppendOnly {
-			pl.Notes = append(pl.Notes, fmt.Sprintf("%s: backs up %s to %s (%s), tagged packrat-%s. The server is append-only, so Packrat keeps every snapshot and never runs forget or prune: old snapshots are removed on the server, or from a machine allowed to delete.",
-				Describe(p), whatOf(p), p.Repository, Where(p.Repo), p.Name))
-		} else {
-			pl.Notes = append(pl.Notes, fmt.Sprintf("%s: backs up %s to %s (%s), tagged packrat-%s. Keeps %s; restic forget removes the rest, of this plan only.",
-				Describe(p), whatOf(p), p.Repository, Where(p.Repo), p.Name, snapshots.KeepText(p.Keep)))
-			pl.Notes = append(pl.Notes, "The repository is pruned once a day, after the last plan that uses it (it frees the space old snapshots held).")
+		pl.Notes = append(pl.Notes, planNotes(p)...)
+		if p.Test != "" {
+			pl.Notes = append(pl.Notes, "On the 1st of each month, restores up to 1 GB of the newest "+pointWord(p.Repo)+" to a scratch folder, checks every file and deletes the folder.")
 		}
 		if len(others) > 0 {
 			pl.Notes = append(pl.Notes, fmt.Sprintf("The repository %s is shared with the %s %s: plans on the same repository run one at a time.", p.Repository, map[bool]string{true: "plan", false: "plans"}[len(others) == 1], strings.Join(others, ", ")))
@@ -719,11 +826,20 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		}
 	case "delete":
 		if i < 0 {
-			return nil, inputErr("there is no restic plan %s", q.Name)
+			return nil, inputErr("there is no backup plan %s", q.Name)
 		}
+		was := cfg.Restic[i].Repo
 		repoName := cfg.Restic[i].Repository
 		cfg.Restic = slices.Delete(cfg.Restic, i, i+1)
-		pl.Pkr = "pkr restic delete " + q.Name
+		pl.Pkr = "pkr " + Command(was) + " delete " + q.Name
+		for k, c := range cfg.Copies {
+			// a copy of this plan alone has nothing left to copy
+			if rest := slices.DeleteFunc(slices.Clone(c.Plans), func(n string) bool { return n == q.Name }); len(rest) != len(c.Plans) {
+				if len(rest) == 0 {
+					pl.Warnings = append(pl.Warnings, "The copy "+c.Name+" copies only this plan: it has nothing to copy afterward. Stop it on "+cfg.Copies[k].To+" too.")
+				}
+			}
+		}
 		pl.Notes = append(pl.Notes, "The plan's snapshots stay in "+repoName+" until you remove them, and the repository stays set up for other plans.")
 	default:
 		return nil, inputErr("unknown action %q (create, set, delete)", q.Action)
@@ -738,6 +854,26 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 	h.Write(b)
 	pl.Revision = hex.EncodeToString(h.Sum(nil))[:16]
 	return pl, nil
+}
+
+// planNotes says when a plan runs, what its restore points are known by, and
+// what is removed.
+func planNotes(p config.ResticPlan) []string {
+	s := fmt.Sprintf("%s: backs up %s to %s (%s), ", Describe(p), whatOf(p), p.Repository, Where(p.Repo))
+	if p.Repo.Program == "borg" {
+		s += "in archives called packrat-" + p.Name + ".<this NAS>.<date>-<time>. "
+		if p.Repo.AppendOnly {
+			return []string{s + "The server is append-only, so Packrat keeps every archive and never runs prune or compact: old archives are removed on the server."}
+		}
+		return []string{s + "Keeps " + snapshots.KeepText(p.Keep) + "; borg prune removes the rest, of this plan only.",
+			"The space they took is freed once a day, after the last plan that uses the repository (borg compact)."}
+	}
+	s += "tagged packrat-" + p.Name + ". "
+	if p.Repo.AppendOnly {
+		return []string{s + "The server is append-only, so Packrat keeps every snapshot and never runs forget or prune: old snapshots are removed on the server, or from a machine allowed to delete."}
+	}
+	return []string{s + "Keeps " + snapshots.KeepText(p.Keep) + "; restic forget removes the rest, of this plan only.",
+		"The repository is pruned once a day, after the last plan that uses it (it frees the space old snapshots held)."}
 }
 
 // reviewSources records the filesystem of each folder the plan backs up,
@@ -965,7 +1101,13 @@ func (m *Manager) valid(ctx context.Context, p *config.ResticPlan, job config.Rc
 	default:
 		return inputErr("every: manual, hourly, daily or after (an rclone job)")
 	}
+	if p.Test != "" && p.Test != "monthly" {
+		return inputErr("test: monthly, or off")
+	}
 	for _, e := range p.Excludes {
+		if p.Repo.Program == "borg" && (strings.HasPrefix(e, "!") || strings.Trim(e, "/") == "") {
+			return inputErr("exclude patterns: a name, like *.tmp or node_modules, or a whole path (%q)", e)
+		}
 		if e == "" || len(e) > 200 || strings.ContainsAny(e, "\n\x00") {
 			return inputErr("exclude patterns: one line each, up to 200 characters")
 		}
@@ -991,10 +1133,33 @@ func validKeep(k config.Keep) error {
 
 // validRepo checks and tidies a repository's location.
 func (m *Manager) validRepo(r *config.Repo) error {
+	switch r.Program {
+	case "restic":
+		r.Program = ""
+	case "", "borg":
+	default:
+		return inputErr("backup program: restic or borg")
+	}
+	if r.Kind != "ssh" {
+		r.User, r.Host, r.Port = "", "", 0
+	}
 	if r.Kind != "rest" {
-		r.URL, r.CACert, r.AppendOnly = "", false, false
+		r.URL, r.CACert, r.AppendOnly = "", false, r.AppendOnly && r.Kind == "ssh"
+	}
+	if r.Program == "borg" && r.Kind != "local" && r.Kind != "ssh" {
+		return inputErr("Borg stores in a folder, or on another machine with Borg over SSH: it has no cloud storage of its own")
 	}
 	switch r.Kind {
+	case "ssh":
+		if r.Program != "borg" {
+			return inputErr("restic reaches another machine through a REST server or an rclone remote (SFTP), not SSH")
+		}
+		r.Endpoint, r.Bucket, r.Prefix, r.Remote = "", "", "", ""
+		r.Host, r.Path, r.Port = strings.TrimSpace(r.Host), strings.TrimSuffix(strings.TrimSpace(r.Path), "/"), cmp.Or(r.Port, 22)
+		if !sys.BorgRepo(RepoArg(*r)) {
+			return inputErr("the repository's address: ssh://user@host:22/srv/borg/nas, or /./nas or /~/nas for a folder in the user's home (letters, digits, . _ - /)")
+		}
+		return nil
 	case "local":
 		r.Path = path.Clean(r.Path)
 		r.Endpoint, r.Bucket, r.Prefix = "", "", ""
@@ -1068,7 +1233,7 @@ func (m *Manager) Following(job string) []string {
 }
 
 func pkr(action string, p config.ResticPlan, stacks string) string {
-	s := "pkr restic " + action + " " + p.Name
+	s := "pkr " + Command(p.Repo) + " " + action + " " + p.Name
 	if len(p.Sources) > 0 {
 		s += " --sources " + strings.Join(p.Sources, ",")
 	}
@@ -1086,6 +1251,11 @@ func pkr(action string, p config.ResticPlan, stacks string) string {
 	}
 	if !p.Repo.AppendOnly {
 		s += " --keep " + keepArg(p.Keep)
+	}
+	if p.Test != "" {
+		s += " --test " + p.Test
+	} else if action == "set" {
+		s += " --test off"
 	}
 	if !p.Enabled {
 		s += " --off"
@@ -1125,12 +1295,35 @@ func ParseRepo(s string) (config.Repo, error) {
 	case strings.HasPrefix(s, "rclone:"):
 		remote, p, _ := strings.Cut(strings.TrimPrefix(s, "rclone:"), ":")
 		return config.Repo{Kind: "rclone", Remote: remote, Path: p}, nil
+	case strings.HasPrefix(s, "ssh://"):
+		return parseSSH(s)
 	case strings.HasPrefix(s, "rest:"):
 		return config.Repo{Kind: "rest", URL: strings.TrimPrefix(s, "rest:")}, nil
 	case strings.HasPrefix(s, "/"):
 		return config.Repo{Kind: "local", Path: s}, nil
 	}
 	return config.Repo{}, fmt.Errorf("--repo: a folder (/tank/backups/restic), s3:https://host/bucket[/prefix], b2:bucket[:prefix], rclone:REMOTE:PATH or rest:https://HOST:PORT/PATH/")
+}
+
+// parseSSH reads ssh://user@host[:port]/path, as Borg writes it.
+func parseSSH(s string) (config.Repo, error) {
+	at, p, ok := strings.Cut(strings.TrimPrefix(s, "ssh://"), "/")
+	user, host, ok2 := strings.Cut(at, "@")
+	port := 22
+	if h, n, has := strings.Cut(host, ":"); has {
+		var err error
+		if host = h; true {
+			port, err = strconv.Atoi(n)
+		}
+		ok = ok && err == nil
+	}
+	if !ok || !ok2 || p == "" {
+		return config.Repo{}, fmt.Errorf("--repo: ssh://user@host:22/srv/borg/nas (or /./nas, in the user's home)")
+	}
+	if !strings.HasPrefix(p, "./") && !strings.HasPrefix(p, "~/") {
+		p = "/" + p
+	}
+	return config.Repo{Kind: "ssh", User: user, Host: host, Port: port, Path: p}, nil
 }
 
 // connectTimeout bounds opening or creating a repository.
@@ -1157,7 +1350,7 @@ func (m *Manager) Apply(ctx context.Context, q Request) (*Result, error) {
 	for _, c := range pl.install {
 		res.Log = append(res.Log, "$ "+strings.Join(c, " "))
 		if _, err := m.Host.Run(ctx, c[0], c[1:]...); err != nil {
-			return fail("installing restic: " + err.Error())
+			return fail("installing " + Title(pl.plan.Repo) + ": " + err.Error())
 		}
 	}
 	update := func(b *config.Backups) (bool, error) {
@@ -1204,7 +1397,7 @@ func (m *Manager) plan(name string) (config.ResticPlan, error) {
 			return p, nil
 		}
 	}
-	return config.ResticPlan{}, inputErr("there is no restic plan %s", name)
+	return config.ResticPlan{}, inputErr("there is no backup plan %s", name)
 }
 
 // Due lists each enabled, scheduled plan's latest slot in (from, to].
@@ -1237,11 +1430,13 @@ const (
 )
 
 // nextCheck is a repository's next weekly check: one that an enabled plan
-// uses and that allows deletes (a check on an append-only server would
-// leave its lock behind, blocking the backups).
+// uses, or an enabled copy goes to, and that allows deletes (a check on an append-only server would
+// leave its lock behind, blocking the backups; Borg's may remove their own).
 func nextCheck(cfg config.Backups, name string, t time.Time) (time.Time, bool) {
 	r, ok := cfg.Repo(name)
-	if !ok || r.Repo.AppendOnly || !slices.ContainsFunc(allPlans(cfg), func(p config.ResticPlan) bool { return p.Repository == name && p.Enabled }) {
+	used := slices.ContainsFunc(allPlans(cfg), func(p config.ResticPlan) bool { return p.Repository == name && p.Enabled }) ||
+		slices.ContainsFunc(cfg.Copies, func(c config.ResticCopy) bool { return c.To == name && c.Enabled })
+	if !ok || (r.Repo.AppendOnly && r.Repo.Program == "") || !used {
 		return time.Time{}, false
 	}
 	next := config.NextDaily(t, 5, 0)
@@ -1283,7 +1478,7 @@ func (m *Manager) repoFor(name string) (config.ResticRepo, error) {
 			}
 		}
 	}
-	return config.ResticRepo{}, inputErr("there is no restic repository or plan %s", name)
+	return config.ResticRepo{}, inputErr("there is no repository or backup plan %s", name)
 }
 
 // RepoName is the repository a check of name (a repository or a plan) is for.
@@ -1319,10 +1514,14 @@ func (m *Manager) PruneDue(name string) bool {
 	if err != nil {
 		return false
 	}
+	return m.pruneDue(cfg, p.Repository)
+}
+
+func (m *Manager) pruneDue(cfg config.Backups, repo string) bool {
 	now := m.now()
 	var since time.Duration = 1 << 62
 	if m.LastPruned != nil {
-		if t, ok := m.LastPruned(p.Repository); ok {
+		if t, ok := m.LastPruned(repo); ok {
 			since = now.Sub(t)
 		}
 	}
@@ -1334,7 +1533,7 @@ func (m *Manager) PruneDue(name string) bool {
 	}
 	midnight := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
 	for _, o := range allPlans(cfg) {
-		if o.Repository != p.Repository || !o.Enabled {
+		if o.Repository != repo || !o.Enabled {
 			continue
 		}
 		// a slot that's now is this run's own (or one queued with it)
@@ -1356,7 +1555,8 @@ func (m *Manager) Prepare(name string, check bool) (string, []string, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	title, cmds := "Backup · "+name, []string{"restic " + strings.Join(m.backupOf(p), " ")}
+	prog := of(p.Repo)
+	title, cmds := "Backup · "+name, []string{line(prog, m.backupOf(p))}
 	if len(p.Stacks) > 0 {
 		cmds = stackCommands(p, cmds[0])
 	}
@@ -1373,8 +1573,10 @@ func (m *Manager) Prepare(name string, check bool) (string, []string, error) {
 	}
 	// stale locks are removed before forget (Phase 14, Q31); a prune of the
 	// repository follows when it's due, decided after forget
-	r := config.ResticRepo{Name: p.Repository, Repo: p.Repo}
-	return title, append(cmds, "restic "+strings.Join(unlockCmd(r), " "), "restic "+strings.Join(m.forgetOf(p), " ")), nil
+	if c := prog.unlock(planRepo(p)); c != nil {
+		cmds = append(cmds, line(prog, c))
+	}
+	return title, append(cmds, line(prog, m.forgetOf(p))), nil
 }
 
 // PrepareRepo is a repository job's title and what it does (Phase 14):
@@ -1388,19 +1590,24 @@ func (m *Manager) PrepareRepo(name, task string) (string, []string, error) {
 	}
 	// a check removes stale locks first (Q31), unless the server refuses deletes
 	var first []string
-	if !r.Repo.AppendOnly {
-		first = []string{"restic " + strings.Join(unlockCmd(r), " ")}
+	prog := of(r.Repo)
+	unlock := prog.unlock(r)
+	if !r.Repo.AppendOnly && unlock != nil {
+		first = []string{line(prog, unlock)}
 	}
 	switch task {
 	case "check":
-		return "Check repository · " + r.Name, append(first, "restic "+strings.Join(checkCmd(r), " ")), nil
+		return "Check repository · " + r.Name, append(first, line(prog, prog.check(r))), nil
 	case "fullcheck":
-		return "Full check · " + r.Name, append(first, "restic "+strings.Join(checkFullCmd(r), " ")), nil
+		return "Full check · " + r.Name, append(first, line(prog, prog.checkAll(r))), nil
 	case "unlock":
+		if unlock == nil {
+			return "", nil, inputErr("%s removes the locks this NAS leaves behind by itself. One from another machine: see the guide, Backups › Borg", prog.title())
+		}
 		if r.Repo.AppendOnly {
 			return "", nil, inputErr("%s is on an append-only server, which refuses deletes: remove its locks on the server", r.Name)
 		}
-		return "Unlock · " + r.Name, []string{"restic " + strings.Join(unlockCmd(r), " ")}, nil
+		return "Unlock · " + r.Name, first, nil
 	}
 	return "", nil, inputErr("unknown repository task %q", task)
 }
@@ -1478,9 +1685,9 @@ func (m *Manager) Step(name, step string) ([]string, string, error) {
 					return nil, "", err
 				}
 			}
-			return append([]string{"restic"}, m.backupOf(p)...), envFile(p), nil
+			return append([]string{of(p.Repo).name()}, m.backupOf(p)...), envFile(p), nil
 		}
-		return append([]string{"restic"}, m.forgetOf(p)...), envFile(p), nil
+		return append([]string{of(p.Repo).name()}, m.forgetOf(p)...), envFile(p), nil
 	case "prune", "check", "fullcheck", "unlock":
 		cfg, err := m.Store.Backups()
 		if err != nil {
@@ -1488,10 +1695,14 @@ func (m *Manager) Step(name, step string) ([]string, string, error) {
 		}
 		r, ok := cfg.Repo(name)
 		if !ok {
-			return nil, "", inputErr("there is no restic repository %s", name)
+			return nil, "", inputErr("there is no repository %s", name)
 		}
-		cmd := map[string]func(config.ResticRepo) []string{"prune": pruneCmd, "check": checkCmd, "fullcheck": checkFullCmd, "unlock": unlockCmd}[step]
-		return append([]string{"restic"}, cmd(r)...), repoEnv(r), nil
+		prog := of(r.Repo)
+		cmd := map[string]func(config.ResticRepo) []string{"prune": prog.prune, "check": prog.check, "fullcheck": prog.checkAll, "unlock": prog.unlock}[step](r)
+		if cmd == nil {
+			return nil, "", nil // a step this program doesn't need
+		}
+		return append([]string{prog.name()}, cmd...), prog.env(r), nil
 	}
 	return nil, "", fmt.Errorf("unknown step %q", step)
 }

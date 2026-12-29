@@ -100,6 +100,10 @@ func (r *Runner) start(ctx context.Context, j *Job) error {
 		return r.repoStart(ctx, j)
 	case "restic-restore":
 		return r.restoreStart(ctx, j)
+	case "restic-copy":
+		return r.ownRunStep(ctx, j)
+	case "restic-test":
+		return r.testStart(ctx, j)
 	case "replication":
 		return r.replStep(ctx, j)
 	case "update":
@@ -187,7 +191,7 @@ func (r *Runner) poll(ctx context.Context, j *Job) error {
 		return r.copyPoll(ctx, j)
 	case "disk":
 		return r.diskPoll(ctx, j)
-	case "restic", "restic-check", "restic-unlock", "restic-restore":
+	case "restic", "restic-check", "restic-unlock", "restic-restore", "restic-copy", "restic-test":
 		return r.resticPoll(ctx, j)
 	case "replication":
 		return r.replPoll(ctx, j)
@@ -712,7 +716,7 @@ func (r *Runner) resume(ctx context.Context, j *Job) {
 			}
 			if err := step(ctx, j, j.Step); err != nil {
 				left := ""
-				if j.Kind == "restic-restore" {
+				if j.Kind == "restic-restore" || j.Kind == "restic-test" {
 					left = r.restoreClean(j) // nothing runs (#370)
 				}
 				j.finish(r.now(), Failed, "error", err.Error()+left)
@@ -799,7 +803,7 @@ func unitLines(out, unit string, snapraid bool) []string {
 }
 
 // logLines drops the progress tags kept for polling (snapraid's run:…,
-// a replication's "progress N").
+// a replication's "progress N" and "sofar 1.2 GiB").
 func logLines(lines []string) []string {
 	var out []string
 	for _, l := range lines {
@@ -811,7 +815,7 @@ func logLines(lines []string) []string {
 	return out
 }
 
-var reReplProgress = regexp.MustCompile(`^progress [0-9]+(\.[0-9]+)?$`)
+var reReplProgress = regexp.MustCompile(`^(progress [0-9]+(\.[0-9]+)?|sofar [0-9.]+ [KMGTP]?i?B)$`)
 
 func minutes(m int) string {
 	if m < 60 {

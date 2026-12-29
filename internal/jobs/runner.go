@@ -431,6 +431,8 @@ func (r *Runner) schedule(ctx context.Context, ts []target, inv *inventory.Inven
 	if r.Restic != nil {
 		scheduleErr = errors.Join(scheduleErr, schedulePlans("restic", r.Restic.Due, func(name string, _ time.Time) (*Job, error) { return r.newResticJob(name, false) }))
 		scheduleErr = errors.Join(scheduleErr, schedulePlans("restic-check", r.Restic.DueChecks, func(name string, _ time.Time) (*Job, error) { return r.newResticJob(name, true) }))
+		scheduleErr = errors.Join(scheduleErr, schedulePlans("resticcopy", r.Restic.DueCopies, func(name string, _ time.Time) (*Job, error) { return r.newCopyJob(name) }))
+		scheduleErr = errors.Join(scheduleErr, schedulePlans("restictest", r.Restic.DueTests, func(name string, _ time.Time) (*Job, error) { return r.newTestJob(name) }))
 	}
 	if r.Replication != nil {
 		scheduleErr = errors.Join(scheduleErr, schedulePlans("repl", r.Replication.Due, func(name string, _ time.Time) (*Job, error) { return r.newReplJob(name) }))
@@ -820,6 +822,15 @@ func (r *Runner) Prepare(ctx context.Context, q Request) (*Job, error) {
 		}
 		return r.newResticJob(q.Pool, q.Task == "restic-check")
 	}
+	if q.Task == "restic-copy" || q.Task == "restic-test" {
+		if r.Restic == nil {
+			return nil, inputErr("restic plans aren't available")
+		}
+		if q.Task == "restic-copy" {
+			return r.newCopyJob(q.Pool)
+		}
+		return r.newTestJob(q.Pool)
+	}
 	if q.Full {
 		return nil, inputErr("full is only for a restic check")
 	}
@@ -870,7 +881,8 @@ func (r *Runner) Prepare(ctx context.Context, q Request) (*Job, error) {
 // refused when that isn't what would run now (#381, #388). The value is
 // what the settings belong to.
 var reviewedTasks = map[string]string{"rsync": "sync job", "snapshot": "snapshot plan", "replication": "replication plan",
-	"restic": "restic plan", "restic-check": "restic repository", "restic-unlock": "restic repository"}
+	"restic": "backup plan", "restic-check": "repository", "restic-unlock": "repository",
+	"restic-copy": "copy", "restic-test": "backup plan"}
 
 // Submit queues a job to run as soon as its disks are free.
 func (r *Runner) Submit(ctx context.Context, q Request, user string) (*Job, error) {
@@ -977,7 +989,7 @@ func (r *Runner) Cancel(ctx context.Context, id int64, user string) (*Job, error
 	if j.Kind == "copy" && j.State == Running {
 		res += r.copyCanceled(j)
 	}
-	if j.Kind == "restic-restore" && j.Params["stage"] != "" {
+	if (j.Kind == "restic-restore" || j.Kind == "restic-test") && j.Params["stage"] != "" {
 		// its restic is stopped: what it downloaded goes too (#370)
 		if left := r.restoreClean(j); left != "" {
 			res += left

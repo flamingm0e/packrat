@@ -16,6 +16,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"packrat/internal/config"
 	"packrat/internal/steps"
@@ -89,48 +90,14 @@ func (m *Manager) planEdit(ctx context.Context, q Request, pl *Plan, rec config.
 	if err := json.Unmarshal(out, &cfg); err != nil {
 		return inputErr("reading docker compose config: %v", err)
 	}
-	where := m.locator(ctx, "")
-	st := &Stack{Name: q.Name}
-	placeConfig(&cfg, st, func(p string) (string, bool) {
-		if p == "/var/run/docker.sock" || p == "/run/docker.sock" {
-			return "Docker socket: root on this NAS", false
-		}
-		if where == nil {
-			return "", false
-		}
-		return where(p)
-	})
-	pl.Check = &Check{Mounts: st.Mounts, Devices: st.Devices, Services: []CheckService{}}
-	pl.Warnings = append(pl.Warnings, st.Warnings...)
+	pl.Check = m.placed(ctx, q.Name, &cfg, pl)
 	pl.Diff = steps.Diff(string(cur), compose)
 	// the version before, then the new file (then, maybe, up -d)
-	stamp := m.now().UTC().Format("20060102-150405")
-	bk := backupPrefix(q.Name, file) + stamp
-	// (shown without its time stamp: the revision must match at apply)
-	pl.sops = append(pl.sops, stackOp{file: bk, data: string(cur), shown: "~ " + backupPrefix(q.Name, file) + "<time>   (the version before)"})
-	if old, err := m.Host.Glob(backupPrefix(q.Name, file) + "*"); err == nil && len(old) >= keepVersions {
-		slices.Sort(old)
-		for _, o := range old[:len(old)-keepVersions+1] {
-			pl.sops = append(pl.sops, stackOp{cmd: []string{"rm", "-f", o}, shown: "rm -f " + o + "   (keeps the last 10)"})
-		}
+	if err := m.keepVersion(pl, q.Name, file, cur); err != nil {
+		return err
 	}
 	pl.sops = append(pl.sops, stackOp{file: file, before: cur, data: compose, shown: "~ " + file + "   (as reviewed)"})
-	if q.Redeploy {
-		s := Stack{Name: r.Name, Files: r.Files}
-		up := append([]string{"docker"}, s.args("up", "-d")...)
-		pl.sops = append(pl.sops, stackOp{cmd: up})
-		pl.Notes = append(pl.Notes, "docker compose up -d recreates only the containers whose settings changed. Data in volumes and bind mounts stays.")
-	} else {
-		pl.Notes = append(pl.Notes, "Saved only: the containers keep running as they are until the stack is redeployed or restarted with the new file.")
-	}
-	pl.Notes = append(pl.Notes, "The version before is kept as "+bk+" (the last 10 are kept).")
-	for _, o := range pl.sops {
-		if o.shown != "" {
-			pl.Commands = append(pl.Commands, o.shown)
-		} else {
-			pl.Commands = append(pl.Commands, strings.Join(o.cmd, " "))
-		}
-	}
+	m.upAfter(pl, r, q.Redeploy)
 	pl.Pkr = "pkr stack edit " + q.Name + " --file " + path.Base(file)
 	if q.Redeploy {
 		pl.Pkr += " --redeploy"
@@ -141,4 +108,71 @@ func (m *Manager) planEdit(ctx context.Context, q Request, pl *Plan, rec config.
 	h := sha256.Sum256([]byte(compose + "\x00" + string(cur) + "\x00" + string(out) + fmt.Sprint(q.Redeploy)))
 	pl.content = hex.EncodeToString(h[:])
 	return nil
+}
+
+// placed says where the storage of a checked configuration lives, with its
+// warnings on the plan.
+func (m *Manager) placed(ctx context.Context, name string, cfg *composeConfig, pl *Plan) *Check {
+	where := m.locator(ctx, "")
+	st := &Stack{Name: name}
+	placeConfig(cfg, st, func(p string) (string, bool) {
+		if p == "/var/run/docker.sock" || p == "/run/docker.sock" {
+			return "Docker socket: root on this NAS", false
+		}
+		if where == nil {
+			return "", false
+		}
+		return where(p)
+	})
+	pl.Warnings = append(pl.Warnings, st.Warnings...)
+	return &Check{Mounts: st.Mounts, Devices: st.Devices, Services: []CheckService{}}
+}
+
+// keepVersion copies the file an edit replaces to BackupDir and lets the
+// oldest copy go once there are keepVersions.
+// A version is never written over: one named after this second, or a later
+// one (the clock went back), puts this one a second after it (#437).
+func (m *Manager) keepVersion(pl *Plan, stack, file string, cur []byte) error {
+	const stamp = "20060102-150405"
+	prefix := backupPrefix(stack, file)
+	old, err := m.Host.Glob(prefix + "*")
+	if err != nil {
+		return fmt.Errorf("listing the kept versions of %s: %w", file, err)
+	}
+	slices.Sort(old)
+	at := m.now().UTC().Truncate(time.Second)
+	for _, o := range old {
+		if t, err := time.Parse(stamp, strings.TrimPrefix(o, prefix)); err == nil && !t.Before(at) {
+			at = t.Add(time.Second)
+		}
+	}
+	bk := prefix + at.Format(stamp)
+	// (shown without its time stamp: the revision must match at apply)
+	pl.sops = append(pl.sops, stackOp{file: bk, data: string(cur), shown: "~ " + prefix + "<time>   (the version before)"})
+	if len(old) >= keepVersions {
+		for _, o := range old[:len(old)-keepVersions+1] {
+			pl.sops = append(pl.sops, stackOp{cmd: []string{"rm", "-f", o}, shown: "rm -f " + o + "   (keeps the last 10)"})
+		}
+	}
+	pl.Notes = append(pl.Notes, "The version before is kept as "+bk+" (the last 10 are kept).")
+	return nil
+}
+
+// upAfter ends an edit: docker compose up -d when asked, and the plan's
+// commands as shown.
+func (m *Manager) upAfter(pl *Plan, r config.Stack, redeploy bool) {
+	if redeploy {
+		s := Stack{Name: r.Name, Files: r.Files}
+		pl.sops = append(pl.sops, stackOp{cmd: append([]string{"docker"}, s.args("up", "-d")...)})
+		pl.Notes = append(pl.Notes, "docker compose up -d recreates only the containers whose settings changed. Data in volumes and bind mounts stays.")
+	} else {
+		pl.Notes = append(pl.Notes, "Saved only: the containers keep running as they are until docker compose up -d runs (Save and redeploy, Start or Update stack). A restart isn't enough.")
+	}
+	for _, o := range pl.sops {
+		if o.shown != "" {
+			pl.Commands = append(pl.Commands, o.shown)
+		} else {
+			pl.Commands = append(pl.Commands, strings.Join(o.cmd, " "))
+		}
+	}
 }

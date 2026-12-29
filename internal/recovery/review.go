@@ -765,10 +765,13 @@ func (v *reviewer) jobs() error {
 		add("restic", p.Name, p.Enabled, slices.ContainsFunc(now.Restic, func(x config.ResticPlan) bool { return x.Name == p.Name }),
 			slices.Concat(p.Sources, []string{repoAt[p.Repository]}, jobAt[p.After])...)
 	}
+	for _, c := range old.Copies {
+		add("restic-copy", c.Name, c.Enabled, slices.ContainsFunc(now.Copies, func(x config.ResticCopy) bool { return x.Name == c.Name }), repoAt[c.From], repoAt[c.To])
+	}
 	for _, p := range old.Replication {
-		places := slices.Clone(p.Datasets)
+		places := slices.Clone(p.Sources())
 		if p.Target.Kind == "local" {
-			places = append(places, p.Target.Dataset)
+			places = append(places, p.Target.Place())
 		}
 		if p.Target.Kind == "linked" {
 			linkedTo[p.Name] = p.Target.System
@@ -892,6 +895,9 @@ func (v *reviewer) notify() error {
 	}
 	if v.b.has("copies.toml") {
 		g.Items = append(g.Items, Item{Kind: "copies", Name: "Copies from other systems", State: Cannot, Why: "allow each system again in System › Systems once it's linked: the copies on the pool are still there"})
+	}
+	if v.b.has("computers.toml") {
+		g.Items = append(g.Items, Item{Kind: "computers", Name: "Other computers' backups", State: Cannot, Why: "turn the restic server on again under Backups › Other computers, then add each computer under its old name: the backups on the pool are still there, and each gets a new login"})
 	}
 	if v.b.has("beszel.toml") {
 		g.Items = append(g.Items, Item{Kind: "beszel", Name: "Beszel agent", State: Cannot, Why: "connect it again under System › Beszel agent, with its token from Beszel"})

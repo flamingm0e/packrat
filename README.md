@@ -6,7 +6,7 @@ Packrat looks after every storage engine a homelab actually uses, side by side o
 
 - **ZFS** pools, **mdadm** software RAID, **SnapRAID + mergerfs** arrays of mixed-size disks, and **Btrfs** (RAID1-family profiles)
 - SMB, NFS, SFTP and rsync shares; users and groups
-- Scheduled maintenance, snapshots, restic backups, rsync and rclone sync jobs, notifications
+- Scheduled maintenance, snapshots, restic and Borg backups, rsync and rclone sync jobs, notifications
 - Docker / Compose apps, network settings with rollback, system updates
 
 It adopts and imports existing arrays without reformatting them. A fresh install starts in read-only mode, and operations such as pool creation and network changes show a plan before applying it. The web UI and the command-line tool, **`pkr`**, use the same API.

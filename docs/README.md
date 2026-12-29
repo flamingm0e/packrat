@@ -37,7 +37,7 @@ Packrat is free software under the GNU General Public License, version 3 or late
 | [Shares](shares.md) | SMB, NFS, WebDAV and rsync over SSH: create, who can access, adopt hand-written shares, stop managing |
 | [Remotes (rclone)](remotes.md) | Storage › Remotes: cloud storage and other machines through rclone; add, import rclone.conf, test, mount and share, remove |
 | [Files](files.md) | The file browser: shares and rclone remotes, uploads and downloads, the recycle bin, earlier versions, and restoring from ZFS or Btrfs snapshots |
-| [Backups](backups.md) | ZFS and Btrfs snapshot plans, ZFS replication to another pool or host, and restic plans (folder, S3, B2, rclone, REST server): schedules, retention, run now, checks, sync jobs listed with them, and other snapshot tools |
+| [Backups](backups.md) | ZFS and Btrfs snapshot plans, ZFS and Btrfs replication to another pool or host, and restic (folder, S3, B2, rclone, REST server) and Borg (folder, SSH) plans: schedules, retention, run now, checks, sync jobs listed with them, and other snapshot tools |
 | [Restore a NAS's settings](restore-settings.md) | After a dead system disk or on a new machine: users, shares, plans, keys and passwords from the settings backup, reviewed first |
 | [Sync jobs](sync.md) | rsync push and pull, versioned pulls (rsnapshot style), and rclone copy, sync and bisync |
 | [Docker](docker.md) | Compose stacks where they live, whatever made them: containers, logs, storage and SnapRAID warnings, start, stop, update |

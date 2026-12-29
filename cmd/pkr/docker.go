@@ -501,7 +501,7 @@ func cmdStackChange(c *client, out *printer, q docker.Request, f poolFlags, wait
 		return err
 	}
 	defer unmute()
-	title := map[string]string{"edit": "Edit the compose file of", "create": "New stack", "adopt": "Adopt stack", "unmanage": "Stop managing stack", "start": "Start", "stop": "Stop", "restart": "Restart", "redeploy": "Update stack", "rollback": "Go back to the previous images of", "move": "Move stack", "delete-old": "Delete the old folder of", "delete": "Delete stack"}[action]
+	title := map[string]string{"edit": "Edit the compose file of", "env": "Edit the .env of", "create": "New stack", "adopt": "Adopt stack", "unmanage": "Stop managing stack", "start": "Start", "stop": "Stop", "restart": "Restart", "redeploy": "Update stack", "rollback": "Go back to the previous images of", "move": "Move stack", "delete-old": "Delete the old folder of", "delete": "Delete stack"}[action]
 	fmt.Printf("%s %s\n", title, pl.Name)
 	if mv := pl.Move; mv != nil {
 		printMove(mv)
@@ -668,12 +668,66 @@ func (c *client) remoteHost() string {
 	return u.Hostname()
 }
 
+// cmdStackEnv: pkr stack env <name> [--values]: the names in a managed
+// stack's .env, or the file itself.
+func cmdStackEnv(c *client, out *printer, name string, values bool) error {
+	if name == "" {
+		return fmt.Errorf("usage: pkr stack env <name> [--values]")
+	}
+	e, raw, err := getStackEnv(c, name, values)
+	if err != nil {
+		return err
+	}
+	switch {
+	case out.json:
+		fmt.Println(string(raw))
+	case values:
+		if e.Text != nil {
+			fmt.Print(*e.Text)
+		}
+	case !e.Exists:
+		fmt.Printf("%s has no .env (%s).\n", name, e.File)
+	default:
+		fmt.Println(e.File)
+		for _, n := range e.Names {
+			fmt.Println("  " + n)
+		}
+		fmt.Printf("\nWith the values: pkr stack env %s --values\n", name)
+	}
+	return nil
+}
+
+func getStackEnv(c *client, name string, values bool) (*docker.EnvFile, []byte, error) {
+	q := url.Values{"stack": {name}}
+	if values {
+		q.Set("values", "1")
+	}
+	var e docker.EnvFile
+	raw, err := c.get("/api/v1/docker/env?"+q.Encode(), &e)
+	return &e, raw, err
+}
+
 // cmdStackEdit: pkr stack edit <name> --file FILE [--redeploy]: the stack's
 // first compose file becomes FILE's text, after a review; refused if the
-// file on the NAS changes between the look and the save.
-func cmdStackEdit(c *client, out *printer, name, file string, redeploy bool, f poolFlags) error {
-	if name == "" || file == "" {
-		return fmt.Errorf("usage: pkr stack edit <name> --file compose.yaml [--redeploy]")
+// file on the NAS changes between the look and the save. --env FILE: its
+// .env instead.
+func cmdStackEdit(c *client, out *printer, name, file, env string, redeploy bool, f poolFlags) error {
+	if name == "" || (file == "") == (env == "") {
+		return fmt.Errorf("usage: pkr stack edit <name> --file compose.yaml [--redeploy], or --env FILE for its .env (one of them at a time)")
+	}
+	if env != "" {
+		b, err := os.ReadFile(env)
+		if env == "-" {
+			b, err = io.ReadAll(os.Stdin)
+		}
+		if err != nil {
+			return err
+		}
+		e, _, err := getStackEnv(c, name, false)
+		if err != nil {
+			return err
+		}
+		return cmdStackChange(c, out, docker.Request{Action: "env", Name: name, Env: string(b), Base: e.Hash, Redeploy: redeploy}, f, false)
 	}
 	b, err := os.ReadFile(file)
 	if file == "-" {

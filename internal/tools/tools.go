@@ -33,6 +33,9 @@ type Tool struct {
 	Version   string `json:"version,omitempty"`
 	// Missing: a part it needs that isn't installed ("" = none).
 	Missing string `json:"missing,omitempty"`
+	// Optional: only for those who choose it (Borg, beside restic), so a
+	// system without it isn't missing anything.
+	Optional bool `json:"optional,omitempty"`
 	// Unavailable: why this system can't use it at all, so Packrat offers
 	// nothing to install ("" = it can): Btrfs on a kernel built without
 	// it (Rocky Linux, RHEL).
@@ -108,6 +111,7 @@ var catalog = []tool{
 	{"ledmon", "ledmon (ledctl)", "blinking a disk's bay light to find it", []string{"ledctl", "--version"}},
 	{"rsync", "rsync", "rsync jobs, rsync over SSH, and copying a disk's files when it's replaced", []string{"rsync", "--version"}},
 	{"restic", "restic", "Backups (restic repositories)", []string{"restic", "version"}},
+	{"borg", "Borg", "Backups (Borg repositories)", []string{"borg", "--version"}},
 	{"rclone", "rclone", "Storage › Remotes, rclone jobs and remotes in Files", []string{"rclone", "--version"}},
 	{"docker", "Docker", "the Docker page (Compose stacks)", []string{"docker", "--version"}},
 }
@@ -125,7 +129,7 @@ func (m *Manager) List(ctx context.Context) *View {
 	v := &View{Supported: m.Platform.ToolsSupported(), Tools: []Tool{}, SecureBoot: sys.SecureBootLockdown(m.Host)}
 	kernel := m.kernel()
 	for _, c := range catalog {
-		t := Tool{Key: c.key, Name: c.name, For: c.use, Command: c.probe[0], Source: m.Platform.ToolSource(c.key)}
+		t := Tool{Key: c.key, Name: c.name, For: c.use, Command: c.probe[0], Source: m.Platform.ToolSource(c.key), Optional: c.key == "borg"}
 		if t.Source == "" {
 			t.Source = m.Platform.DistroName()
 		}

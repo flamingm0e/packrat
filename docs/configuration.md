@@ -10,7 +10,7 @@ Packrat keeps its settings as plain files in `/etc/packrat`. `packratd` writes t
 | `pools.toml` | Pools Packrat manages, and the old schedules it turned off |
 | `shares.toml` | Shares Packrat manages, and what it keeps from the hand-written `smb.conf` and `/etc/exports` (see below) |
 | `stacks.toml` | Docker Compose stacks Packrat manages, adopted where they are (see below) |
-| `backups.toml` | Backup plans: ZFS snapshot plans, ZFS replication and restic plans (see below) |
+| `backups.toml` | Backup plans: snapshot plans, replication, restic and Borg plans (see below) |
 | `syncs.toml` | Sync jobs: rsync and rclone (see below) |
 | `maintenance.toml` | Scrub, check, sync and SMART test schedules for each pool and disk (see below) |
 | `notifications.toml` | Where alerts go, the rules and quiet hours (mode 0600; see below) |
@@ -22,6 +22,8 @@ Packrat keeps its settings as plain files in `/etc/packrat`. `packratd` writes t
 | `desktops/` | Each person's desktop: `default.toml` (the default desktop), `admins/<name>.toml` and `users/<name>.toml`; the file format is in [The desktop](desktop.md#saved-on-the-nas) |
 | `systems.toml` | Linked systems: the links this NAS holds and the systems that may open it, with their tokens (mode 0600; see below) |
 | `copies.toml` | Linked systems that store their ZFS copies here (mode 0600; see [Linked systems](systems.md#let-a-linked-system-store-its-copies-here)): pool, dataset, limit, what's always kept, the account and public key, the plans each one sends, whether it may read its copies back (`read_back`), and its link when last seen (`[sender.link]`: date, address, certificate), to compare when a system of the same name links again |
+| `computers.toml` | Other computers that back up here with restic (mode 0600; see [Other computers](backups.md#other-computers)): the server's pool, dataset, port, host and certificate, and each computer's name, space, days until it's overdue and a hash of its password |
+| `computers.htpasswd` | The restic server's logins, written from `computers.toml` |
 | `proxy.toml` | The reverse proxy: names for apps and how each gets its certificate (see below) |
 | `ddns.toml` | Dynamic DNS: the provider and the name kept pointing at the public address (see below) |
 | `beszel.toml` | The Beszel agent: the hub it reports to, and whether it shows containers (see below) |
@@ -30,11 +32,11 @@ Packrat keeps its settings as plain files in `/etc/packrat`. `packratd` writes t
 | `wireguard-connections.toml` | Connections to other sites (the NAS as a WireGuard client): name, interface, the other side, networks, state. Public data only: each private key is in `/etc/wireguard/wgN.conf`, root only |
 | `known_hosts` | SSH host keys trusted for sync jobs |
 | `known_hosts.d/` | A linked system's SSH host keys, from the link, one file for each system this NAS sends copies to |
-| `secrets/` | Everything secret, never in the files above (folder 0700, files 0600): rsync daemon passwords (`rsync-<job>`), restic repository passwords and keys (`restic-<repository>.password`, `.env`, `.cacert`), the rclone remotes (`rclone.conf`), the Dynamic DNS token (`ddns.token`), the reverse proxy's DNS token and Let's Encrypt account key (`proxy-dns.token`, `acme-account.key`), the Pangolin site's endpoint, ID and secret for Newt (`pangolin.env`) and Pangolin's API key (`pangolin-api.key`), the Beszel hub's key and the system's token for the agent (`beszel.env`), the release feed token (`release-feed.token`) |
+| `secrets/` | Everything secret, never in the files above (folder 0700, files 0600): rsync daemon passwords (`rsync-<job>`), restic repository passwords and keys (`restic-<repository>.password`, `.env`, `.cacert`), Borg repository passphrases and settings (`borg-<repository>.password`, `.env`), the rclone remotes (`rclone.conf`), the Dynamic DNS token (`ddns.token`), the reverse proxy's DNS token and Let's Encrypt account key (`proxy-dns.token`, `acme-account.key`), the Pangolin site's endpoint, ID and secret for Newt (`pangolin.env`) and Pangolin's API key (`pangolin-api.key`), the Beszel hub's key and the system's token for the agent (`beszel.env`), the release feed token (`release-feed.token`) |
 | `staging/smb.conf` | The next `smb.conf`, checked with `testparm` before it replaces the real one |
 | `tls/cert.pem`, `tls/key.pem` | The HTTPS certificate Packrat made on first start |
 | `keys/` | Encryption keys for datasets created with **Key file** encryption, one per dataset (folder 0700, files 0400; see [Datasets](datasets.md#create-a-dataset)); keep a copy elsewhere. Also `sync_ed25519`, the SSH key sync jobs and replication use, and `copies_<system>`, one for each linked system this NAS sends copies to |
-| `backup/` | Copies of files Packrat edited outside `/etc/packrat` (crontabs, and the hand-written `smb.conf` and `/etc/exports` it took over), taken before the edit; and a copy of all of `/etc` before every system update (`update-<date>-<time>.tar.gz`, root only) |
+| `backup/` | Copies of files Packrat edited outside `/etc/packrat` (crontabs, and the hand-written `smb.conf` and `/etc/exports` it took over), taken before the edit; the last 10 versions of each compose file and `.env` edited on the Docker page (`stack-<name>-<file>.<time>`; a `.env`'s are root only); and a copy of all of `/etc` before every system update (`update-<date>-<time>.tar.gz`, root only) |
 
 ## packrat.toml
 
@@ -339,7 +341,7 @@ Backup plans ([Backups](backups.md)). Each `[[snapshot]]` is a ZFS snapshot plan
     engine = "zfs"
 ```
 
-Each `[[replication]]` is a ZFS replication plan: the datasets it sends, to another pool here (`kind = "local"`) or another host over SSH (`kind = "ssh"`, with `host`, `port`, `user`), or to a linked system (`kind = "linked"`, with `system`), how often, and how many snapshots to keep:
+Each `[[replication]]` is a replication plan: the ZFS datasets it sends, to another pool here (`kind = "local"`) or another host over SSH (`kind = "ssh"`, with `host`, `port`, `user`), or to a linked system (`kind = "linked"`, with `system`), how often, and how many snapshots to keep:
 
 ```toml
 [[replication]]
@@ -359,6 +361,8 @@ Each `[[replication]]` is a ZFS replication plan: the datasets it sends, to anot
   [replication.keep]
     daily = 14
 ```
+
+A plan for Btrfs has `subvolumes = ["shelf/photos"]` (`<pool>/<path>`) instead, `datasets` is empty, and its target has `path`, the folder there, in place of `dataset`. Its `kind` is `local` or `ssh`, with `user = "root"`.
 
 Each `[[restic_repo]]` is a restic repository: its `name` and, in `[restic_repo.repo]`, where it is: `kind = "local"` with `path`; `s3` with `endpoint`, `bucket` and `prefix`; `b2` with `bucket` and `prefix`; `rclone` with `remote` and `path`; or `rest` with `url`, and optionally `cacert` and `append_only`. Its password and keys are in `/etc/packrat/secrets` (`restic-<repository>.password`, the S3 or B2 keys in `restic-<repository>.env`, a REST server's certificate in `restic-<repository>.cacert`), never here. Each `[[restic]]` is a restic plan, and its `repository` names the repository it backs up to; several plans can name the same one. A plan saved by a Packrat from before repositories has its own `[restic.repo]` instead: Packrat moves it to a `[[restic_repo]]` named after the plan when it starts, and `restic_note` says what it did until it's dismissed. `every` is `manual`, `hourly`, `daily` (with `time`) or `after`: with `after`, the plan runs each time that rclone job finishes OK and has no schedule of its own ([Back up a cloud drive or another remote](backups.md#back-up-a-cloud-drive-or-another-remote)).
 
@@ -384,6 +388,37 @@ Each `[[restic_repo]]` is a restic repository: its `name` and, in `[restic_repo.
     weekly = 4
     monthly = 24
     yearly = 0
+```
+
+A Borg repository has `program = "borg"` in `[restic_repo.repo]`, with `kind = "local"` and `path`, or `kind = "ssh"` with `user`, `host`, `port` and `path`; `append_only` works as for a REST server. Its plans are `[[restic]]` tables too, and the repository they name says which program they use.
+
+```toml
+[[restic_repo]]
+  name = "borg-host"
+  [restic_repo.repo]
+    program = "borg"
+    kind = "ssh"
+    user = "borg"
+    host = "vault-02.lan"
+    port = 22
+    path = "./nas"
+```
+
+`test = "monthly"` on a plan turns its [test restores](backups.md#test-restores) on; without it there are none.
+
+Each `[[restic_copy]]` copies a repository to a [second one](backups.md#a-second-copy): `from` and `to` name two repositories above, `every` is `after` (each backup to `from`), `hourly`, `daily` (at `time`) or `manual`, and `plans` limits it to some of the plans that back up to `from` (without it, all of them). `[restic_copy.keep]` is the copy's own rule. A copy whose repository isn't there any more is dropped at the next save.
+
+```toml
+[[restic_copy]]
+  name = "main-offsite"
+  from = "main"
+  to = "offsite"
+  every = "after"
+  enabled = true
+  [restic_copy.keep]
+    daily = 7
+    weekly = 8
+    monthly = 12
 ```
 
 Packrat also writes `[restic.source_fs]`: for each folder the plan backs up, the filesystem it was on when the plan was saved. A backup runs only while they are the same ([Runs, retention and checks](backups.md#runs-retention-and-checks)). Don't copy or edit it: after a change that is right, edit and save the plan instead.

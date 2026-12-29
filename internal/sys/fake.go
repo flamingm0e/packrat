@@ -339,6 +339,34 @@ func (f *Fake) StageSettings(_ context.Context, files map[string][]byte, samba b
 	return nil
 }
 
+// ResticTwo is RunEnv for a command on two repositories: the source is in
+// EnvFiles, as its secrets' name and where it is.
+func (f *Fake) ResticTwo(ctx context.Context, from ResticFrom, out io.Writer, args ...string) error {
+	f.mu.Lock()
+	if f.EnvFiles == nil {
+		f.EnvFiles = map[string]string{}
+	}
+	f.EnvFiles["restic "+strings.Join(args, " ")] = from.Name + " " + from.Repo
+	f.mu.Unlock()
+	b, err := f.RunInput(ctx, nil, "restic", args...)
+	out.Write(b) //nolint:errcheck
+	return err
+}
+
+// WriteTestInclude records the list like a written file.
+func (f *Fake) WriteTestInclude(stage string, data []byte) error {
+	if !IsRestoreStage(stage) {
+		return &ErrNotAllowed{Cmd: "write into " + stage}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Written == nil {
+		f.Written = map[string]string{}
+	}
+	f.Written[TestInclude(stage)] = string(data)
+	return nil
+}
+
 // StreamEnv is RunEnv streamed.
 func (f *Fake) StreamEnv(ctx context.Context, envFile string, stdout io.Writer, name string, args ...string) error {
 	out, err := f.RunEnv(ctx, envFile, name, args...)

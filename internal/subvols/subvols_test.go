@@ -3,6 +3,7 @@ package subvols
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -216,5 +217,59 @@ func TestDeleteUpdatesPlans(t *testing.T) {
 	m.Store.SaveSyncs(config.Syncs{Rsync: []config.RsyncJob{{Name: "cam", Local: "/mnt/fast/photos/cam"}}}) //nolint:errcheck
 	if pl, err := m.Plan(ctx, Request{Action: "delete", Pool: "fastPool", Path: ".snapshots/photos/initial"}); err != nil || strings.Contains(strings.Join(pl.Commands, "\n"), "syncs.toml") {
 		t.Errorf("snapshot delete = %v %v", pl, err)
+	}
+}
+
+// Btrfs replication plans follow a rename, and the snapshot their next run
+// starts from can't be deleted by itself (Phase 24).
+func TestReplicationPlans(t *testing.T) {
+	b := config.Backups{Replication: []config.ReplicationPlan{{Name: "cold", Subvolumes: []string{"fastPool/photos", "fastPool/vms"}, Target: config.ReplTarget{Kind: "local", Path: "/mnt/fast/photos/copies"}}}}
+	nb, _, bl, _ := follow(b, config.Syncs{}, "fastPool", "photos", "pictures", "/mnt/fast/photos", "/mnt/fast/pictures")
+	if p := nb.Replication[0]; p.Subvolumes[0] != "fastPool/pictures" || p.Subvolumes[1] != "fastPool/vms" || p.Target.Path != "/mnt/fast/pictures/copies" || len(bl) != 2 || b.Replication[0].Subvolumes[0] != "fastPool/photos" {
+		t.Errorf("%+v %v", p, bl)
+	}
+	if !isSnap("cold/photos/packrat-repl-cold-20261201-020000", "", true) || isSnap("cold/photos/packrat-repl-cold-20261201-020000", "", false) {
+		t.Error("a copy is a snapshot until it's made writable")
+	}
+}
+
+// Copies inside a deleted subvolume go with it, each once.
+func TestDeleteWithCopiesInside(t *testing.T) {
+	m, f := setup(t)
+	raw, err := os.ReadFile("testdata/list.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	photos := ""
+	for _, l := range strings.Split(string(raw), "\n") {
+		if mm := reSubList.FindStringSubmatch(l); mm != nil && mm[4] == "photos" {
+			photos = mm[3]
+		}
+	}
+	dir := t.TempDir()
+	const at = "photos/copies/packrat-repl-cold-20261201-020000"
+	list := string(raw) + "ID 900 gen 9 parent 5 top level 5 parent_uuid " + photos + " received_uuid - uuid 11111111-2222-3333-4444-555555555555 path " + at + "\n"
+	ro, _ := os.ReadFile("testdata/ro.txt")
+	for n, c := range map[string]string{"list.txt": list, "ro.txt": string(ro) + "ID 900 gen 9 top level 5 path " + at + "\n"} {
+		if err := os.WriteFile(dir+"/"+n, []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, v := range f.Commands {
+		if v != "list.txt" && v != "ro.txt" {
+			b, err := os.ReadFile("testdata/" + v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			os.WriteFile(dir+"/"+v, b, 0o600) //nolint:errcheck
+		}
+	}
+	f.Dir = dir
+	pl, err := m.Plan(context.Background(), Request{Action: "delete", Pool: "fastPool", Path: "photos", WithSnapshots: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(pl.Deletes, "\n") + "\n"; strings.Count(got, "fastPool/"+at+"\n") != 1 || strings.Index(got, at) > strings.Index(got, "fastPool/photos\n") {
+		t.Errorf("deletes:\n%s", got)
 	}
 }

@@ -38,6 +38,9 @@ func AllowedWrite(name string, args []string) error {
 	if journalWrite(name, args) {
 		return nil // keeping the system's log across restarts: see logs.go
 	}
+	if computersWrite(name, args) {
+		return nil // the restic server for other computers: see computers.go
+	}
 	if copiesWrite(name, args) {
 		return nil // copies between linked systems: see copies.go
 	}
@@ -231,6 +234,10 @@ func AllowedWrite(name string, args []string) error {
 		}
 		// restic plans: backup, forget --prune, check
 		if inner, ok := jobUnit(args); ok && inner[0] == "restic" && ResticJob(inner[1:]) {
+			return nil
+		}
+		// Borg plans: create, prune, compact, check, extract
+		if borgUnit(args) {
 			return nil
 		}
 		// a stack that is stopped for its backup, and started again
@@ -506,6 +513,10 @@ func AllowedWrite(name string, args []string) error {
 		if resticWrite(args) {
 			return nil
 		}
+	case "borg":
+		if borgWrite(args) {
+			return nil
+		}
 	}
 	return deny
 }
@@ -521,7 +532,7 @@ var (
 var (
 	jobUnitName = regexp.MustCompile(`^packrat-job-[0-9]{1,12}-[a-z]{1,12}\.service$`)
 	jobDesc     = regexp.MustCompile(`^--description=[A-Za-z0-9 ·:./_+-]{1,120}$`)
-	jobProps    = map[string]bool{"RemainAfterExit=yes": true, "KillSignal=SIGINT": true, "TimeoutStopSec=300": true, "Nice=10": true, "IOSchedulingClass=idle": true, "LogRateLimitIntervalSec=0": true, "UMask=0077": true}
+	jobProps    = map[string]bool{"RemainAfterExit=yes": true, "KillSignal=SIGINT": true, "KillSignal=SIGTERM": true, "TimeoutStopSec=300": true, "Nice=10": true, "IOSchedulingClass=idle": true, "LogRateLimitIntervalSec=0": true, "UMask=0077": true}
 	snapConfs   = map[string]bool{"/etc/snapraid.conf": true, "/etc/snapraid/snapraid.conf": true, "/usr/local/etc/snapraid.conf": true}
 	byID        = regexp.MustCompile(`^/dev/disk/by-id/[A-Za-z0-9_.:@+-]+$`)
 	dataset     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]{0,63}(/[A-Za-z0-9_.:-]{1,255})*$`)
@@ -572,7 +583,11 @@ func JobUnitArgs(unit, desc string, cmd []string) []string {
 	// LogRateLimitIntervalSec=0: journald must not drop lines from a long
 	// listing (it drops past 10,000 per 30 s by default), or the summary
 	// at the end of snapraid diff is lost (#63, #100).
-	for _, p := range []string{"RemainAfterExit=yes", "KillSignal=SIGINT", "TimeoutStopSec=300", "Nice=10", "IOSchedulingClass=idle", "LogRateLimitIntervalSec=0"} {
+	stop := "KillSignal=SIGINT"
+	if len(cmd) > 0 && cmd[0] == "borg" { // it leaves SIGINT for later while it waits for a lock
+		stop = "KillSignal=SIGTERM"
+	}
+	for _, p := range []string{"RemainAfterExit=yes", stop, "TimeoutStopSec=300", "Nice=10", "IOSchedulingClass=idle", "LogRateLimitIntervalSec=0"} {
 		a = append(a, "-p", p)
 	}
 	return append(append(a, "--quiet", "--"), cmd...)
@@ -627,7 +642,7 @@ func jobUnit(args []string) ([]string, bool) {
 	if args[2] == "-p" && args[3] == outProp(strings.TrimPrefix(args[0], "--unit=")) {
 		i = 4 // its own progress file, never another path
 	}
-	for i+1 < len(args) && args[i] == "-p" && (jobProps[args[i+1]] || ResticEnvFile(strings.TrimPrefix(args[i+1], "EnvironmentFile=")) || bindProp(args[i+1])) {
+	for i+1 < len(args) && args[i] == "-p" && (jobProps[args[i+1]] || ResticEnvFile(strings.TrimPrefix(args[i+1], "EnvironmentFile=")) || bindProp(args[i+1]) || stageProp(args[i+1])) {
 		i += 2
 	}
 	if i+2 > len(args) || args[i] != "--quiet" || args[i+1] != "--" || len(args) <= i+2 {
@@ -787,6 +802,9 @@ func AllowedFile(p string) error {
 	if netBirdFile(p) { // NetBird's package repository
 		return nil
 	}
+	if computersFile(p) { // the restic server for other computers: its unit, passwords and certificate
+		return nil
+	}
 	if copiesFile(p) { // copies between linked systems: sshd's rules and keys, host keys
 		return nil
 	}
@@ -875,7 +893,7 @@ func AccountID(s string) bool {
 }
 
 var (
-	sharePackages = map[string]bool{"samba": true, "nfs-utils": true, "nfs-kernel-server": true, "acl": true, "rsync": true, "rsync-rrsync": true, "restic": true, "ledmon": true, "epel-release": true, "avahi": true, "avahi-daemon": true, "exfatprogs": true} // packages Packrat may install (EPEL: for restic)
+	sharePackages = map[string]bool{"samba": true, "nfs-utils": true, "nfs-kernel-server": true, "acl": true, "rsync": true, "rsync-rrsync": true, "restic": true, "borgbackup": true, "ledmon": true, "epel-release": true, "avahi": true, "avahi-daemon": true, "exfatprogs": true} // packages Packrat may install (EPEL: for restic)
 	sshServices   = map[string]bool{"sshd": true, "ssh": true}
 	hostName      = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 	timeZone      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$`)
@@ -1001,6 +1019,9 @@ func Allowed(name string, args []string) error {
 	}
 	if replRead(name, args) {
 		return nil // a replication target on another host: see replication.go
+	}
+	if computersRead(name, args) {
+		return nil // the restic server for other computers: see computers.go
 	}
 	if copiesRead(name, args) {
 		return nil // copies on a linked system: see copies.go
@@ -1216,6 +1237,11 @@ func Allowed(name string, args []string) error {
 		return deny
 	case "restic":
 		if resticRead(args) {
+			return nil
+		}
+		return deny
+	case "borg":
+		if borgRead(args) {
 			return nil
 		}
 		return deny

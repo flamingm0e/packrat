@@ -8,7 +8,9 @@
 	// server there's nothing to keep. A plan can run after an rclone job
 	// instead of on a schedule (owner, 2026-12-12, #215): a remote is backed
 	// up from the folder it copies to. Stacks can be picked too (Phase 18 part
-	// 3; design canvas/nas-recovery/AppsPlan).
+	// 3; design canvas/nas-recovery/AppsPlan). A new plan picks its backup
+	// program first (Phase 24; design canvas/more-backups/Main, program and
+	// borg): the repositories offered are that program's.
 	import { api } from '#lib/api.js';
 	import { bytes } from '#lib/format.js';
 	import { about, note, pick, picked as takes, sources, total } from '#lib/appdata.js';
@@ -18,7 +20,7 @@
 	// picking: '' (closed) or 'source'
 	let picking = $state(''), typed = $state('');
 
-	let { plan = null, editing = undefined, preset = null, readOnly = true, onclose, onsaved, onstale, onrepo, onpassword, when = (t) => t ?? '—', status = () => ['', 'idle'], rclone = [], repos = [] } = $props();
+	let { plan = null, editing = undefined, preset = null, readOnly = true, onclose, onsaved, onstale, onrepo, onpassword, when = (t) => t ?? '—', status = () => ['', 'idle'], rclone = [], repos = [], copies = [], programs = [] } = $props();
 
 	let form = $state(null), preview = $state(null), planned = null, planErr = $state(''), planning = $state(false), busy = $state(false), result = $state(null);
 	let confirmDelete = $state(false), runMsg = $state(''), copied = $state(false), confirmRun = $state(false), added = $state('');
@@ -56,9 +58,10 @@
 		result = null;
 		if (p === undefined) { form = null; return; }
 		picking = ''; typed = ''; added = ''; addingRepo = false;
+		opened = '';
 		form = p
-			? { action: 'set', name: p.name, sources: [...p.sources], stacks: (p.stacks ?? []).map((s) => ({ name: s.name, folders: s.folders ?? [], left_out: s.left_out ?? [], stop: !!s.stop })), repository: p.repository, every: p.every, time: p.time || '03:30', after: p.after || '', enabled: p.enabled, keep: Object.values(p.keep).some((n) => n > 0) ? { ...p.keep } : { ...DEFAULT_KEEP }, excludes: (p.excludes ?? []).join('\n') }
-			: { action: 'create', name: '', sources: preset?.sources ?? [], stacks: preset?.stacks ?? [], repository: repos.length === 1 ? repos[0].name : '', every: 'daily', time: '03:30', after: '', enabled: true, keep: { ...DEFAULT_KEEP }, excludes: '' };
+			? { action: 'set', program: p.repo.program || 'restic', name: p.name, sources: [...p.sources], stacks: (p.stacks ?? []).map((s) => ({ name: s.name, folders: s.folders ?? [], left_out: s.left_out ?? [], stop: !!s.stop })), repository: p.repository, every: p.every, time: p.time || '03:30', after: p.after || '', enabled: p.enabled, keep: Object.values(p.keep).some((n) => n > 0) ? { ...p.keep } : { ...DEFAULT_KEEP }, excludes: (p.excludes ?? []).join('\n'), test: p.test === 'monthly' }
+			: { action: 'create', program: 'restic', name: '', sources: preset?.sources ?? [], stacks: preset?.stacks ?? [], repository: onlyRepo('restic'), every: 'daily', time: '03:30', after: '', enabled: true, keep: { ...DEFAULT_KEEP }, excludes: '', test: true };
 	});
 	// the stacks a plan can back up: listed at once, their sizes a few seconds
 	// later
@@ -87,6 +90,30 @@
 	}
 	// in the plan, and not managed here any more
 	const lost = $derived(stacks && form ? form.stacks.filter((c) => !stacks.some((s) => s.name === c.name)) : []);
+	const programOf = (r) => r.repo.program || 'restic';
+	function onlyRepo(prog) { const l = repos.filter((r) => programOf(r) === prog); return l.length === 1 ? l[0].name : ''; }
+	const ABOUT = { restic: 'Folders, S3, B2, REST servers and every rclone remote. The best start if you have no backups yet.', borg: 'Folders, and machines with Borg over SSH. No cloud storage of its own.' };
+	function pickProgram(k) {
+		if (k === form.program) return;
+		form.program = k; form.repository = onlyRepo(k); addingRepo = false; opened = '';
+	}
+	const borg = $derived((form ? form.program : plan?.repo.program) === 'borg');
+	const points = $derived(borg ? ['archive', 'archives'] : ['snapshot', 'snapshots']);
+	// opened: what a repository that was there already holds
+	let opened = $state('');
+	async function setUp(name, r) {
+		addingRepo = false; opened = '';
+		onrepo?.(name);
+		form.repository = name;
+		if (r.password) onpassword?.(r.password);
+		if (r.repository !== 'existing' || !borg) return;
+		try {
+			const { snapshots } = await api.resticSnapshots(name);
+			if (!snapshots.length) return;
+			const hosts = [...new Set(snapshots.map((s) => s.host))];
+			opened = `Opened: ${snapshots.length} ${snapshots.length === 1 ? 'archive' : 'archives'} from ${hosts.length > 3 ? `${hosts.length} machines` : hosts.join(' and ')}. They show under Restore points, and Keep never removes them. It removes only what this plan makes.`;
+		} catch { /* the plan's page says why it can't be read */ }
+	}
 	// addingRepo: the new-repository form is open under Where it goes
 	let addingRepo = $state(false);
 
@@ -97,7 +124,7 @@
 		return {
 			action: form.action, name: form.name.trim(), sources: form.sources, stacks: $state.snapshot(form.stacks), repository: form.repository,
 			every: form.every, time: form.every === 'daily' ? form.time : '', after: form.every === 'after' ? form.after : '', enabled: form.enabled, keep,
-			excludes: form.excludes.split('\n').map((s) => s.trim()).filter(Boolean)
+			excludes: form.excludes.split('\n').map((s) => s.trim()).filter(Boolean), test: form.test ? 'monthly' : ''
 		};
 	}
 	let timer, seq = 0;
@@ -127,7 +154,7 @@
 	// onstale reads them again
 	async function run(task) {
 		runMsg = '';
-		const of = task === 'restic' ? plan : repos.find((r) => r.name === plan.repository);
+		const of = task !== 'restic-check' ? plan : repos.find((r) => r.name === plan.repository);
 		try { const j = await api.runJob({ task, pool: of?.name ?? plan.repository, revision: of?.revision }); runMsg = `Started job ${j.id}. Follow it on the Jobs page.`; }
 		catch (e) { runMsg = e.message; onstale?.(); }
 	}
@@ -139,14 +166,27 @@
 	const picked = $derived(repos.find((r) => r.name === form?.repository));
 	const noKeep = $derived(!!picked?.repo.append_only);
 	const afterJob = $derived(plan?.every === 'after' ? rclone.find((j) => j.name === plan.after) : null);
-	const kindName = (r) => ({ local: 'Folder', s3: 'S3', b2: 'Backblaze B2', rclone: 'rclone remote', rest: 'REST server' })[r.repo.kind];
+	// test restores (Phase 24): the last one that ran to its end counts
+	const lastTest = $derived(plan?.tests?.find((t) => t.state !== 'canceled' && t.state !== 'skipped'));
+	const testFailed = $derived(lastTest?.state === 'failed' && !!lastTest.failed_count);
+	const second = $derived(plan ? copies.find((c) => c.from === plan.repository && c.copied.includes(plan.name) && c.last?.state === 'done') : null);
+	const kindName = (r) => ({ local: 'Folder', s3: 'S3', b2: 'Backblaze B2', rclone: 'rclone remote', rest: 'REST server', ssh: 'SSH' })[r.repo.kind];
 </script>
 
 {#if form}
 	<section class="card stack" aria-labelledby="rf-h">
-		<h2 id="rf-h">{form.action === 'create' ? 'New restic plan' : `Edit ${form.name}`}</h2>
+		<h2 id="rf-h">{form.action === 'create' ? 'New backup plan' : `Edit ${form.name}`}</h2>
 		{#if form.action === 'create'}
 			<label class="fld">Name<input class="mono" bind:value={form.name} placeholder="e.g. offsite" spellcheck="false" autocomplete="off" /></label>
+			<div class="fld">Backup program
+				<div class="progs" role="radiogroup" aria-label="Backup program">
+					{#each programs as p (p.key)}
+						<label class:on={form.program === p.key}><input type="radio" name="rf-prog" checked={form.program === p.key} onchange={() => pickProgram(p.key)} />
+							<span><strong>{p.title}</strong><span class="hint">{ABOUT[p.key]}</span><span class="hint got">{p.installed ? `Installed · ${p.version}` : `Not installed · from ${p.source}`}</span></span></label>
+					{/each}
+				</div>
+				<span class="hint">The program can’t be changed later: another one can’t read this one’s repository. A new plan can use another.</span>
+			</div>
 		{/if}
 		<div class="fld">Folders to back up
 			<div class="chips">
@@ -198,25 +238,26 @@
 			</div>
 		{/if}
 		<div class="fld">Where it goes
-			<span class="hint">Pick a repository you have set up, or add one. Plans can share a repository: restic stores what they have in common once.</span>
+			<span class="hint">Pick a repository you have set up, or add one. Plans can share a repository: {borg ? 'Borg' : 'restic'} stores what they have in common once.</span>
 			<div class="repos" role="radiogroup" aria-label="Repository">
-				{#each repos as r (r.name)}
-					<button role="radio" aria-checked={form.repository === r.name} class:on={form.repository === r.name} onclick={() => { form.repository = r.name; addingRepo = false; }}>
+				{#each repos.filter((r) => programOf(r) === form.program) as r (r.name)}
+					<button role="radio" aria-checked={form.repository === r.name} class:on={form.repository === r.name} onclick={() => { form.repository = r.name; addingRepo = false; opened = ''; }}>
 						<span class="dot" aria-hidden="true"></span>
 						<span class="what"><span><span class="mono" style="font-weight: 600">{r.name}</span> <span class="small muted">{kindName(r)}</span></span>
 							<span class="mono small" style="color: var(--t2); overflow-wrap: anywhere">{r.where.split(' · ').slice(1).join(' · ') || r.where}</span>
 							<span class="small muted">{r.plans.length ? 'Used by ' + r.plans.join(', ') : 'No plan yet'}</span></span>
 					</button>
 				{/each}
-				<button role="radio" aria-checked={addingRepo} class:on={addingRepo} onclick={() => { addingRepo = true; form.repository = ''; }}>
+				<button role="radio" aria-checked={addingRepo} class:on={addingRepo} onclick={() => { addingRepo = true; form.repository = ''; opened = ''; }}>
 					<span class="dot" aria-hidden="true"></span>
-					<span class="what"><strong>Add a repository…</strong><span class="small muted">A folder, S3, B2, an rclone remote or a REST server: set up once, later plans can pick it</span></span>
+					<span class="what"><strong>Add a repository…</strong><span class="small muted">{borg ? 'A folder, or another machine over SSH' : 'A folder, S3, B2, an rclone remote or a REST server'}: set up once, later plans can pick it</span></span>
 				</button>
 			</div>
 		</div>
 		{#if addingRepo}
-			<ResticRepo editing={null} embedded {readOnly} onclose={() => (addingRepo = false)} onsaved={(name, r) => { addingRepo = false; onrepo?.(name); form.repository = name; if (r.password) onpassword?.(r.password); }} />
+			{#key form.program}<ResticRepo editing={null} program={form.program} embedded {readOnly} onclose={() => (addingRepo = false)} onsaved={setUp} />{/key}
 		{/if}
+		{#if opened}<p class="note ok">{opened}</p>{/if}
 		<div class="fields">
 			<div class="fld">When
 				<div class="seg" role="group" aria-label="When">
@@ -240,13 +281,15 @@
 			{/if}
 		{/if}
 		{#if noKeep}
-			<div class="fld">Keep<span class="hint">Every snapshot: an append-only server refuses deletes, so Packrat never runs forget or prune there: old snapshots are removed on the server, or from a machine allowed to delete.</span></div>
+			<div class="fld">Keep<span class="hint">Every {points[0]}: {borg ? 'the server is append-only' : 'an append-only server refuses deletes'}, so Packrat never runs {borg ? 'prune or compact' : 'forget or prune'} there: old snapshots are removed on the server, or from a machine allowed to delete.</span></div>
 		{:else}
 			<div class="fld">Keep
 				<div class="keeps">{#each KEEPS as [k, l] (k)}<label class="fld small">{l}<input inputmode="numeric" bind:value={form.keep[k]} /></label>{/each}</div>
+				{#if borg}<span class="hint">After a run, Packrat also frees the space (borg compact).</span>{/if}
 			</div>
 		{/if}
 		<label class="fld">Leave out (one pattern per line, optional)<textarea class="mono" rows="2" bind:value={form.excludes} placeholder="*.tmp&#10;**/cache"></textarea></label>
+		<label class="check"><input type="checkbox" bind:checked={form.test} /><span>Test a restore every month<br /><span class="small muted">Restores up to 1 GB to a scratch folder and checks it.</span></span></label>
 		<label class="check"><input type="checkbox" bind:checked={form.enabled} /> Plan on</label>
 		{#if planErr}<p class="note err">{planErr}</p>{/if}
 		{#if preview}
@@ -265,13 +308,13 @@
 {:else if plan}
 	<section class="card detail" aria-labelledby="rd-h">
 		<div class="row" style="align-items: flex-start">
-			<div style="min-width: 0"><div class="small muted">restic</div><h2 id="rd-h" class="mono big-name">{plan.name}</h2></div>
+			<div style="min-width: 0"><div class="small muted">{borg ? 'Borg' : 'restic'}</div><h2 id="rd-h" class="mono big-name">{plan.name}</h2></div>
 			{#if status(plan)[0]}<span class="pill {status(plan)[1]} spacer">{status(plan)[0]}</span>{/if}
 		</div>
 		{#if skipped(plan)}
 			<div class="note warn skip" role="status">
 				<strong>{plan.last.result.replace(/ \(.*\)$/, '')}</strong>
-				<span>{plan.snapshots.length ? `The newest snapshot (${when(plan.snapshots[0].time)}) holds the last complete copy. ` : ''}Fix the job, then run it again: this plan follows once it finishes. Packrat sends no second alert; the job's failure already sent one.</span>
+				<span>{plan.snapshots.length ? `The newest ${points[0]} (${when(plan.snapshots[0].time)}) holds the last complete copy. ` : ''}Fix the job, then run it again: this plan follows once it finishes. Packrat sends no second alert; the job's failure already sent one.</span>
 				{#if confirmRun}
 					<span>Back up <span class="mono">{sources(plan)}</span> as it is now? Files {plan.after} didn't finish copying may be missing or old.</span>
 					<span class="row" style="gap: 8px"><button class="btn" onclick={() => (confirmRun = false)}>Cancel</button><button class="btn" disabled={readOnly} onclick={() => { confirmRun = false; run('restic'); }}>Back up now</button></span>
@@ -280,30 +323,59 @@
 				{/if}
 			</div>
 		{/if}
+		{#if testFailed}
+			<div class="note err" role="status"><strong>Test restore failed.</strong> The last one ({when(lastTest.finished)}) couldn't read {lastTest.failed_count} of {lastTest.files} files from <span class="mono">{plan.repository}</span>. The backups themselves went through, so only a restore showed it.{#if second}{' '}The copy on <span class="mono">{second.to}</span> may still have these files: try restoring them from there.{/if}</div>
+		{/if}
 		<dl class="facts big">
 			{#if plan.sources.length}<dt>Source</dt><dd class="mono">{plan.sources.join(', ')}</dd>{/if}
 			{#each plan.stacks ?? [] as s (s.name)}<dt>Stack</dt><dd><a class="mono" href="/docker?stack={encodeURIComponent(s.name)}">{s.name}</a> · <span class="mono">{(s.folders ?? []).join(', ')}</span>{#if s.left_out?.length} · without <span class="mono">{s.left_out.join(', ')}</span>{/if}{s.stop ? ' · stopped during its backup' : ''}</dd>{/each}
 			<dt>Repository</dt><dd><a class="mono" href="/backups?repo={encodeURIComponent(plan.repository)}">{plan.repository}</a> · <span class="mono">{plan.where}</span>{(repos.find((r) => r.name === plan.repository)?.plans.length ?? 0) > 1 ? ' · shared with ' + repos.find((r) => r.name === plan.repository).plans.filter((x) => x !== plan.name).join(', ') : ''}</dd>
 			<dt>Schedule</dt><dd>{#if plan.every === 'after'}After <a class="mono" href="/sync?rclone={encodeURIComponent(plan.after)}">{plan.after}</a>{#if afterJob}{' '}(rclone {afterJob.mode} from <span class="mono">{afterJob.from}</span>, {afterJob.schedule.split(' · ')[0].toLowerCase()}){/if}{plan.enabled ? '' : ' · off'}{:else}{plan.schedule}{plan.enabled ? '' : ' · off'}{plan.next ? ` · next ${when(plan.next)}` : ''}{/if}</dd>
 			<dt>Keep</dt><dd>{plan.keep_text}</dd>
-			<dt>Encryption</dt><dd>restic (AES-256) · the repository's password, in <span class="mono">/etc/packrat/secrets</span></dd>
+			<dt>Test restore</dt><dd>{plan.test === 'monthly' ? `Monthly, up to 1 GB${plan.next_test ? ` · next ${when(plan.next_test)}` : ''}` : 'Off'}</dd>
+			<dt>Encryption</dt><dd>{borg ? 'Borg (AES-256, BLAKE2b)' : 'restic (AES-256)'} · the repository's password, in <span class="mono">/etc/packrat/secrets</span></dd>
 			{#if plan.excludes.length}<dt>Leaves out</dt><dd class="mono">{plan.excludes.join(', ')}</dd>{/if}
 			<dt>Last run</dt><dd>{plan.last ? `${when(plan.last.finished)} · ${plan.last.result || plan.last.state}` : 'Not run yet'}</dd>
 		</dl>
 		{#if plan.repo_error}<p class="note err">The repository can't be read: {plan.repo_error}</p>
 		{:else if plan.reading}<p class="note info" role="status">The repository hasn't answered yet{plan.snapshots.length ? ': these restore points are the ones read before' : ''}. Packrat keeps trying for a minute and a half; this page shows the answer when it comes.</p>{/if}
 		<div>
-			<h3>Restore points {#if plan.snapshots.length || !(plan.reading || plan.repo_error)}<span class="small muted">· {plan.snapshots.length}{plan.snapshots.length === 10 ? '+' : ''} {plan.snapshots.length === 1 ? 'snapshot' : 'snapshots'}</span>{/if}</h3>
+			<h3>Restore points {#if plan.snapshots.length || !(plan.reading || plan.repo_error)}<span class="small muted">· {plan.snapshots.length}{plan.snapshots.length === 10 ? '+' : ''} {points[plan.snapshots.length === 1 ? 0 : 1]}</span>{/if}</h3>
 			{#each plan.snapshots as s (s.id)}
 				<div class="point"><span>{when(s.time)}</span><span class="mono small muted">{s.id}</span><span class="small muted spacer">{s.added_bytes ? `+${bytes(s.added_bytes)}` : ''}</span></div>
 			{:else}
-				<p class="small muted">{plan.reading ? 'Reading the repository…' : plan.repo_error ? 'Not known: the repository can\'t be read.' : 'No snapshots yet.'}</p>
+				<p class="small muted">{plan.reading ? 'Reading the repository…' : plan.repo_error ? 'Not known: the repository can\'t be read.' : `No ${points[1]} yet.`}</p>
 			{/each}
 			<p class="small muted" style="margin: 8px 0 0">To restore, open the repository <a class="mono" href="/backups?repo={encodeURIComponent(plan.repository)}">{plan.repository}</a>.</p>
 		</div>
+		<div>
+			<h3>Test restores</h3>
+			<p class="small muted" style="margin: 0 0 8px">Restores a different part of the newest {points[0]} to a scratch folder, checks every file against the {points[0]}, then deletes the folder. Nothing of yours is touched.</p>
+			{#if plan.tests?.length}
+				<div class="scroll"><table class="tbl">
+					<thead><tr><th>When</th><th>What</th><th>Result</th></tr></thead>
+					<tbody>{#each plan.tests as t (t.id)}
+						<tr><td>{when(t.finished)}</td><td class="muted">{t.files ? `${t.files} ${t.files === 1 ? 'file' : 'files'}, ${bytes(t.bytes)}` : t.result || '—'}</td>
+							<td><span class="pill {t.state === 'failed' ? 'err' : t.state === 'done' && t.files ? (t.outcome === 'warn' ? 'warn' : 'ok') : 'idle'}">{t.state === 'failed' ? 'Failed' : t.state === 'canceled' ? 'Canceled' : t.state === 'skipped' ? 'Skipped' : t.files ? 'Restored' : 'Nothing to test'}</span></td></tr>
+					{/each}</tbody>
+				</table></div>
+			{/if}
+			{#if testFailed && lastTest.failed?.length}
+				<h3 style="margin-top: 12px">Files that didn't restore</h3>
+				<ul class="lost mono small">{#each lastTest.failed.slice(0, 20) as f (f)}<li>{f}</li>{/each}</ul>
+				{#if lastTest.failed_count > 20}<p class="small muted" style="margin: 0">and {lastTest.failed_count - 20} more: the job's log has the list.</p>{/if}
+			{/if}
+			<div class="row" style="gap: 8px; margin-top: 10px; flex-wrap: wrap">
+				{#if testFailed}
+					<a class="btn" href="/backups?repo={encodeURIComponent(plan.repository)}&check=full">Check all of {plan.repository}…</a>
+					{#if second}<a class="btn" href="/backups?repo={encodeURIComponent(second.to)}">Restore from {second.to}…</a>{/if}
+				{/if}
+				<button class="btn" disabled={readOnly} onclick={() => run('restic-test')}>{testFailed ? 'Test again' : 'Test a restore now'}</button>
+			</div>
+		</div>
 		{#if runMsg}<p class="note info" role="status">{runMsg}</p>{/if}
 		{#if confirmDelete}
-			<p class="note warn">Delete the plan <strong>{plan.name}</strong>? It stops backing up. Its snapshots stay in <span class="mono">{plan.repository}</span>, and the repository stays set up.</p>
+			<p class="note warn">Delete the plan <strong>{plan.name}</strong>? It stops backing up. Its {points[1]} stay in <span class="mono">{plan.repository}</span>, and the repository stays set up.</p>
 			<div class="row" style="gap: 8px">
 				<button class="btn big" onclick={() => (confirmDelete = false)}>Keep the plan</button>
 				<button class="primary big2 danger-btn" disabled={readOnly || !preview || busy} onclick={apply}>{busy ? 'Working…' : `Delete ${plan.name}`}</button>
@@ -373,11 +445,25 @@
 	.danger-btn { background: var(--es); color: var(--er); border: 1px solid var(--er); }
 	.big { min-height: 44px; flex: 1; }
 	.big2 { flex: 2; min-height: 44px; }
+	.progs { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+	.progs label { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--bd); cursor: pointer; }
+	.progs label.on { border-color: var(--ac); }
+	.progs input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 1px 0 0; accent-color: var(--ac); }
+	.progs span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+	.progs strong { font-size: 14px; font-weight: 600; }
+	.progs .hint { line-height: 1.5; }
+	.progs .got { margin-top: 3px; color: var(--t2); }
 	.repos { display: flex; flex-direction: column; gap: 8px; }
 	.repos button { display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 12px 14px; border-radius: 10px; text-align: left; font: inherit; font-weight: 400; color: var(--tx); cursor: pointer; background: var(--sf); border: 1px solid var(--bd); }
 	.repos button.on { background: var(--as); border-color: var(--ac); }
 	.repos .dot { flex: none; margin-top: 3px; width: 14px; height: 14px; border-radius: 50%; box-sizing: border-box; border: 2px solid var(--pa); }
 	.repos button.on .dot { border: 4px solid var(--ac); }
 	.repos .what { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+	.scroll { overflow-x: auto; }
+	.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+	.tbl th { text-align: left; font-weight: 500; color: var(--mu); padding: 6px 8px; }
+	.tbl td { padding: 8px; border-top: 1px solid var(--bd); }
+	.lost { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+	a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 	@media (max-width: 760px) { .fld.small input { width: 72px; } }
 </style>

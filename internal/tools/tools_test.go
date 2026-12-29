@@ -416,3 +416,14 @@ func TestDockerNeedsEveryKernelsModules(t *testing.T) {
 		}
 	}
 }
+
+// Borg is only for those who choose it: a system without it isn't missing
+// a tool.
+func TestBorgOptional(t *testing.T) {
+	m := &Manager{Host: &sys.Fake{}}
+	for _, x := range m.List(context.Background()).Tools {
+		if x.Optional != (x.Key == "borg") {
+			t.Errorf("%s: optional %v", x.Key, x.Optional)
+		}
+	}
+}

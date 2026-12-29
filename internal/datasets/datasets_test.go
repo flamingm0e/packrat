@@ -291,6 +291,24 @@ func TestDestroyBlockedByShareOnUnmountedDataset(t *testing.T) {
 
 // Destroying a dataset takes it out of the backup plans and sync jobs
 // that use it (owner, 2026-12-07), and only once the destroy worked.
+// Datasets that hold other computers' backups aren't destroyed or renamed
+// here (Phase 24).
+func TestComputersBlockDestroy(t *testing.T) {
+	m, _ := setup()
+	m.Store = &config.Store{Dir: t.TempDir()}
+	if err := m.Store.UpdateComputers(func(c *config.Computers) error {
+		*c = config.Computers{On: true, Pool: "NASPool", Dataset: "NASPool/photos", Port: 8210, List: []config.Computer{{Name: "robin-laptop", Space: "500G"}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []Request{{Action: "destroy", Name: "NASPool/photos"}, {Action: "rename", Name: "NASPool/photos", NewName: "NASPool/pics"}} {
+		if pl, err := m.Plan(context.Background(), q); err != nil || !strings.Contains(pl.Blocked, "robin-laptop") {
+			t.Errorf("%s: %+v %v", q.Action, pl, err)
+		}
+	}
+}
+
 func TestDestroyUpdatesPlans(t *testing.T) {
 	m, f := setup()
 	ctx := context.Background()

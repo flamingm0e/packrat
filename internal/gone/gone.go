@@ -76,11 +76,11 @@ func (g Gone) Apply(b config.Backups, y config.Syncs) (config.Backups, config.Sy
 		case len(lost) == 0 && !repoGone:
 			nb.Restic = append(nb.Restic, p)
 		case repoGone:
-			bl = append(bl, "- restic plan "+p.Name+" (its repository "+p.Repo.Path+" is deleted)")
+			bl = append(bl, "- "+p.Repo.Tool()+" plan "+p.Name+" (its repository "+p.Repo.Path+" is deleted)")
 		case len(src) == 0 && len(p.Stacks) == 0:
-			bl = append(bl, "- restic plan "+p.Name+" (its repository and snapshots stay)")
+			bl = append(bl, "- "+p.Repo.Tool()+" plan "+p.Name+" (its repository and snapshots stay)")
 		default:
-			bl = append(bl, "~ restic plan "+p.Name+": - "+strings.Join(lost, ", - "))
+			bl = append(bl, "~ "+p.Repo.Tool()+" plan "+p.Name+": - "+strings.Join(lost, ", - "))
 			p.Sources = src
 			nb.Restic = append(nb.Restic, p)
 		}
@@ -93,24 +93,37 @@ func (g Gone) Apply(b config.Backups, y config.Syncs) (config.Backups, config.Sy
 			if b.SettingsUses(r.Name) {
 				more = "; this NAS's settings are no longer backed up there"
 			}
-			bl = append(bl, "- restic repository "+r.Name+" (its folder "+r.Repo.Path+" is deleted"+more+")")
+			bl = append(bl, "- "+r.Repo.Tool()+" repository "+r.Name+" (its folder "+r.Repo.Path+" is deleted"+more+")")
 			continue
 		}
 		nb.Repos = append(nb.Repos, r)
 	}
+	// a second copy needs both its repositories (Phase 24)
+	nb.Copies = nil
+	for _, c := range b.Copies {
+		_, from := nb.Repo(c.From)
+		_, to := nb.Repo(c.To)
+		if from && to {
+			nb.Copies = append(nb.Copies, c)
+			continue
+		}
+		bl = append(bl, "- restic copy "+c.Name+" ("+c.From+" to "+c.To+")")
+	}
 	for _, p := range b.Replication {
 		ds, lost := keepOf(p.Datasets, g.dataset)
-		copiesGone := p.Target.Kind == "local" && g.dataset(p.Target.Dataset)
+		sv, lostSV := keepOf(p.Subvolumes, g.subvolume)
+		lost = append(lost, lostSV...)
+		copiesGone := p.Target.Kind == "local" && (g.dataset(p.Target.Dataset) || g.path(p.Target.Path))
 		switch {
 		case len(lost) == 0 && !copiesGone:
 			nb.Replication = append(nb.Replication, p)
 		case copiesGone:
-			bl = append(bl, "- replication plan "+p.Name+" (its copies in "+p.Target.Dataset+" are deleted)")
-		case len(ds) == 0:
+			bl = append(bl, "- replication plan "+p.Name+" (its copies in "+p.Target.Place()+" are deleted)")
+		case len(ds)+len(sv) == 0:
 			bl = append(bl, "- replication plan "+p.Name+" (its copies on the target stay)")
 		default:
 			bl = append(bl, "~ replication plan "+p.Name+": - "+strings.Join(lost, ", - "))
-			p.Datasets = ds
+			p.Datasets, p.Subvolumes = ds, sv
 			nb.Replication = append(nb.Replication, p)
 		}
 	}
@@ -137,7 +150,7 @@ func (g Gone) Apply(b config.Backups, y config.Syncs) (config.Backups, config.Sy
 	}
 	for i, p := range nb.Restic {
 		if p.Every == "after" && removed(p.After) {
-			bl = append(bl, "~ restic plan "+p.Name+": runs after rclone job "+p.After+", which is removed: now Manual")
+			bl = append(bl, "~ "+p.Repo.Tool()+" plan "+p.Name+": runs after rclone job "+p.After+", which is removed: now Manual")
 			nb.Restic[i].Every, nb.Restic[i].After = "manual", ""
 		}
 	}
@@ -201,11 +214,11 @@ func (mv Move) Apply(b config.Backups, y config.Syncs) (config.Backups, config.S
 	}
 	b.Restic = slices.Clone(b.Restic)
 	for i, p := range b.Restic {
-		p.Sources = each("restic plan "+p.Name, p.Sources, mv.path)
+		p.Sources = each(p.Repo.Tool()+" plan "+p.Name, p.Sources, mv.path)
 		p.Stacks = slices.Clone(p.Stacks)
 		for k, s := range p.Stacks {
-			s.Folders = each("restic plan "+p.Name+", stack "+s.Name, s.Folders, mv.path)
-			s.LeftOut = each("restic plan "+p.Name+", stack "+s.Name, s.LeftOut, mv.path)
+			s.Folders = each(p.Repo.Tool()+" plan "+p.Name+", stack "+s.Name, s.Folders, mv.path)
+			s.LeftOut = each(p.Repo.Tool()+" plan "+p.Name+", stack "+s.Name, s.LeftOut, mv.path)
 			p.Stacks[k] = s
 		}
 		b.Restic[i] = p
@@ -215,7 +228,7 @@ func (mv Move) Apply(b config.Backups, y config.Syncs) (config.Backups, config.S
 	for i, r := range b.Repos {
 		if r.Repo.Kind == "local" {
 			if n, ok := mv.path(r.Repo.Path); ok {
-				bl = append(bl, "restic repository "+r.Name+": "+r.Repo.Path+" → "+n)
+				bl = append(bl, r.Repo.Tool()+" repository "+r.Name+": "+r.Repo.Path+" → "+n)
 				r.Repo.Path = n
 			}
 		}

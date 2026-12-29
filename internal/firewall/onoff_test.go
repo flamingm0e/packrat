@@ -13,7 +13,7 @@ import (
 )
 
 func smbWant() map[string]string {
-	return Want(config.Shares{Shares: []config.Share{{Name: "a", SMB: config.SMBShare{On: true}}}}, nil)
+	return Want(config.Shares{Shares: []config.Share{{Name: "a", SMB: config.SMBShare{On: true}}}}, nil, config.Computers{})
 }
 
 // richFake: firewalld running in public, with rich rules listed (none).

@@ -4,12 +4,14 @@
 	// backup-02"): datasets sent with zfs send/receive to a dataset on
 	// another pool here, or on another host over SSH with Packrat's key
 	// (its host key trusted once its fingerprint is checked, as for sync
-	// jobs). Plan → review → apply.
+	// jobs). Plan → review → apply. Btrfs subvolumes go the same way, with
+	// btrfs send/receive to a folder (Phase 24; design: more-backups,
+	// Btrfs.dc.html).
 	import { api } from '#lib/api.js';
 	import { bytes, size } from '#lib/format.js';
 	import BringBack from './BringBack.svelte';
 
-	let { plan = null, editing = undefined, readOnly = true, datasets = [], key = '', held = null, pools = [], onclose, onsaved, onstale, when = (t) => t ?? '—', status = () => ['', 'idle'] } = $props();
+	let { plan = null, editing = undefined, readOnly = true, datasets = [], subvolumes = [], key = '', held = null, pools = [], onclose, onsaved, onstale, when = (t) => t ?? '—', status = () => ['', 'idle'] } = $props();
 
 	let form = $state(null), preview = $state(null), planned = null, planErr = $state(''), planning = $state(false), busy = $state(false), result = $state(null);
 	let confirmDelete = $state(false), runMsg = $state(''), copied = $state(false);
@@ -22,9 +24,9 @@
 		result = null;
 		if (p === undefined) { form = null; return; }
 		form = p
-			? { action: 'set', name: p.name, datasets: [...p.datasets], recursive: p.recursive, kind: p.target.kind, system: p.target.system || '', host: p.target.host || '', port: p.target.port || '', user: p.target.user || 'root',
+			? { action: 'set', name: p.name, fs: p.subvolumes?.length ? 'btrfs' : 'zfs', datasets: [...p.datasets], subvolumes: [...(p.subvolumes ?? [])], path: p.target.path || '', recursive: p.recursive, kind: p.target.kind, system: p.target.system || '', host: p.target.host || '', port: p.target.port || '', user: p.target.user || 'root',
 				dataset: p.target.dataset, every: p.every, time: p.time || '02:00', enabled: p.enabled, keep: { ...p.keep }, trust: '' }
-			: { action: 'create', name: '', datasets: [], recursive: false, kind: 'local', system: '', host: '', port: '', user: 'root', dataset: '', every: 'daily', time: '02:00', enabled: true,
+			: { action: 'create', name: '', fs: !datasets.length && subvolumes.length ? 'btrfs' : 'zfs', datasets: [], subvolumes: [], path: '', recursive: false, kind: 'local', system: '', host: '', port: '', user: 'root', dataset: '', every: 'daily', time: '02:00', enabled: true,
 				keep: { frequent: 0, hourly: 0, daily: 30, weekly: 0, monthly: 12, yearly: 0 }, trust: '' };
 	});
 
@@ -41,19 +43,50 @@
 		}, (e) => (sysErr = e.message));
 	});
 	const picked = $derived(form?.kind === 'linked' ? systems?.find((s) => s.name === form.system) : null);
-	const there = $derived(form?.kind === 'linked' ? (picked?.dataset ?? '') : (form?.dataset.trim() ?? ''));
+	const btrfs = $derived(form?.fs === 'btrfs');
+	const chosen = $derived(btrfs ? form.subvolumes : (form?.datasets ?? []));
+	function setFs(fs) { form.fs = fs; if (fs === 'btrfs' && form.kind === 'linked') form.kind = 'local'; }
+	// the subvolumes' sizes: measured in the background, so asked again
+	// until they're all there
+	let sizes = $state({}), measuring = $state(false);
+	$effect(() => {
+		if (!btrfs) return;
+		let t, stop = false;
+		const ask = async () => {
+			try { const s = await api.replicationSizes(); sizes = s.bytes; measuring = s.measuring; } catch { measuring = false; }
+			if (measuring && !stop) t = setTimeout(ask, 2000);
+		};
+		ask();
+		return () => { stop = true; clearTimeout(t); };
+	});
+	const inside = (s) => subvolumes.filter((x) => x.startsWith(s + '/'));
+	function about(s) {
+		const out = [sizes[s] != null ? bytes(sizes[s]) : measuring ? 'measuring its size…' : 'size not known'], n = inside(s);
+		if (n.length) out.push(`has ${n.length} subvolume${n.length > 1 ? 's' : ''} inside it, ${n.join(', ')}, that ${n.length > 1 ? 'aren’t part of it. Pick those too if you need them.' : 'isn’t part of it. Pick that one too if you need it.'}`);
+		return out.join(' · ');
+	}
+	const there = $derived(btrfs ? form.path.trim().replace(/\/+$/, '') : form?.kind === 'linked' ? (picked?.dataset ?? '') : (form?.dataset.trim() ?? ''));
 	const arrive = (d) => `${there || '…'}/${base(d)}`;
 	const room = (s) => `Pool ${s.pool} · ${bytes(s.free_bytes)} free${s.limit ? ` of the ${s.limit.replace(/([KMGTP])$/, ' $1iB')} it allows this NAS` : ''}`;
 	// where a copy can go here: the pools and their datasets
 	const targets = $derived([...new Set(datasets.flatMap((d) => [d.split('/')[0], d]))].sort());
+	function toggleSv(s) { form.subvolumes = form.subvolumes.includes(s) ? form.subvolumes.filter((x) => x !== s) : [...form.subvolumes, s]; }
 	function toggleDs(d) { form.datasets = form.datasets.includes(d) ? form.datasets.filter((x) => x !== d) : [...form.datasets, d]; }
 
 	function request() {
 		if (confirmDelete && plan) return { action: 'delete', name: plan.name };
-		if (!form || !form.name || !form.datasets.length) return null;
-		if (form.kind === 'linked' ? !form.system : !form.dataset.trim()) return null;
+		if (!form || !form.name || !chosen.length) return null;
+		if (form.kind === 'linked' ? !form.system : !(btrfs ? form.path : form.dataset).trim()) return null;
 		if (form.kind === 'ssh' && (!form.host.trim() || !form.user.trim())) return null;
 		const keep = Object.fromEntries(Object.entries(form.keep).map(([a, b]) => [a, Math.max(0, parseInt(b) || 0)]));
+		if (btrfs) {
+			const at = { path: form.path.trim(), dataset: '' };
+			return {
+				action: form.action, name: form.name.trim(), datasets: [], subvolumes: form.subvolumes, recursive: false,
+				target: form.kind === 'ssh' ? { kind: 'ssh', host: form.host.trim(), user: 'root', port: parseInt(form.port) || 0, ...at } : { kind: 'local', ...at },
+				every: form.every, time: form.every === 'daily' ? form.time : '', enabled: form.enabled, keep, trust_key: form.trust
+			};
+		}
 		return {
 			action: form.action, name: form.name.trim(), datasets: form.datasets, recursive: form.recursive,
 			target: form.kind === 'ssh' ? { kind: 'ssh', host: form.host.trim(), user: form.user.trim(), port: parseInt(form.port) || 0, dataset: form.dataset.trim() } : form.kind === 'linked' ? { kind: 'linked', system: form.system, dataset: '' } : { kind: 'local', dataset: form.dataset.trim() },
@@ -102,8 +135,26 @@
 		<h2 id="pf-h">{form.action === 'create' ? 'New replication plan' : `Edit ${form.name}`}</h2>
 		{#if form.action === 'create'}
 			<label class="fld">Name<input class="mono" bind:value={form.name} placeholder="e.g. backup-02" spellcheck="false" autocomplete="off" />
-				<span class="hint">Snapshots are named @packrat-repl-{form.name || 'name'}-&lt;date&gt;-&lt;time&gt;</span></label>
+				<span class="hint">Snapshots are named {btrfs ? '' : '@'}packrat-repl-{form.name || 'name'}-&lt;date&gt;-&lt;time&gt;</span></label>
 		{/if}
+		{#if form.action === 'create' && (subvolumes.length || btrfs)}
+			<div class="fld">What to replicate
+				<div class="seg" role="group" aria-label="What to replicate">
+					<button aria-pressed={!btrfs} onclick={() => setFs('zfs')}>ZFS datasets</button>
+					<button aria-pressed={btrfs} onclick={() => setFs('btrfs')}>Btrfs subvolumes</button>
+				</div>
+			</div>
+		{/if}
+		{#if btrfs}
+			<div class="svlist" role="group" aria-label="Btrfs subvolumes">
+				{#each [...new Set([...subvolumes, ...form.subvolumes])] as s (s)}
+					<label class="sysrow" class:on={form.subvolumes.includes(s)}><input type="checkbox" checked={form.subvolumes.includes(s)} onchange={() => toggleSv(s)} />
+						<span class="sd"><span class="mono">{s}</span><span class="small muted">{subvolumes.includes(s) ? about(s) : 'not here any more'}</span></span></label>
+				{:else}
+					<span class="small muted">No Btrfs subvolumes here.</span>
+				{/each}
+			</div>
+		{:else}
 		<div class="fld">Datasets to replicate
 			<div class="dslist">
 				{#each datasets as d (d)}
@@ -114,10 +165,11 @@
 			</div>
 			<label class="check"><input type="checkbox" bind:checked={form.recursive} /> With every dataset inside them</label>
 		</div>
+		{/if}
 		<div class="fld">Send the copies to
 			<div class="seg" role="group" aria-label="Target">
 				<button aria-pressed={form.kind === 'local'} onclick={() => (form.kind = 'local')}>Another pool here</button>
-				<button aria-pressed={form.kind === 'linked'} onclick={() => { sysErr = ''; form.kind = 'linked'; }}>A linked system</button>
+				{#if !btrfs}<button aria-pressed={form.kind === 'linked'} onclick={() => { sysErr = ''; form.kind = 'linked'; }}>A linked system</button>{/if}
 				<button aria-pressed={form.kind === 'ssh'} onclick={() => (form.kind = 'ssh')}>Another host (SSH)</button>
 			</div>
 		</div>
@@ -136,6 +188,15 @@
 					{/each}
 				</div>
 			{/if}
+		{:else if btrfs}
+			<div class="fields">
+				{#if form.kind === 'ssh'}
+					<label class="fld grow">Host<input class="mono" bind:value={form.host} placeholder="backup-02.lan" spellcheck="false" autocomplete="off" /></label>
+					<label class="fld">Port<input class="mono tiny" inputmode="numeric" bind:value={form.port} placeholder="22" /></label>
+				{/if}
+				<label class="fld grow">Folder on its Btrfs filesystem<input class="mono" bind:value={form.path} placeholder="/mnt/cold/vault01" spellcheck="false" autocomplete="off" /></label>
+			</div>
+			<p class="small muted" style="margin: 0">The folder must exist, so that nothing is written when its disk isn't mounted. {#if form.kind === 'ssh'}Packrat signs in as <span class="mono">root</span>, which Btrfs needs, with its own SSH key{key ? '' : ' (made when the plan is saved)'}.{:else}Best on another pool: a copy on the same pool doesn't survive losing the pool.{/if}</p>
 		{:else if form.kind === 'ssh'}
 			<div class="fields">
 				<label class="fld">User<input class="mono short" bind:value={form.user} spellcheck="false" autocomplete="off" /></label>
@@ -149,8 +210,8 @@
 				<datalist id="repl-targets">{#each targets as t (t)}<option value={t}></option>{/each}</datalist>
 				<span class="hint">It must exist. Best on another pool: a copy on the same pool doesn't survive losing the pool.</span></label>
 		{/if}
-		{#if form.datasets.length && there}
-			<p class="small muted" style="margin: 0">Arrives as {#each form.datasets as d, i (d)}{i ? ', ' : ''}<span class="mono">{arrive(d)}</span>{/each}, read-only.{picked ? ` ${picked.name} chose the pool.` : ''}</p>
+		{#if chosen.length && there}
+			<p class="small muted" style="margin: 0">Arrives as {#each chosen as d, i (d)}{i ? ', ' : ''}<span class="mono">{arrive(d)}</span>{/each}, read-only.{picked ? ` ${picked.name} chose the pool.` : ''}</p>
 		{/if}
 		<div class="fields">
 			<div class="fld">When
@@ -160,11 +221,20 @@
 			</div>
 			{#if form.every === 'daily'}<label class="fld">At<input class="mono" type="time" bind:value={form.time} /></label>{/if}
 		</div>
-		<div class="fld">Keep on {picked ? picked.name : 'the target'}
+		<div class="fld">Keep on {picked ? picked.name : btrfs && form.kind === 'ssh' && form.host.trim() ? form.host.trim() : 'the target'}
 			<div class="keeps">{#each KEEPS as [k, l] (k)}<label class="fld small">{l}<input inputmode="numeric" bind:value={form.keep[k]} /></label>{/each}</div>
 			{#if picked}<span class="hint">{picked.name} removes the older ones itself{picked.always_keep ? `, and always keeps at least ${picked.always_keep}` : ''}. This NAS can't delete copies there. Here only the newest snapshot stays: the next run starts from it.</span>
 			{:else}<span class="hint">How many of the plan's snapshots the copy keeps. Here only the newest stays: the next run starts from it.</span>{/if}
 		</div>
+		{#if btrfs}
+			<div>
+				<h3>How it differs from ZFS</h3>
+				<dl class="facts">
+					<dt>Interrupted</dt><dd>A send that breaks off starts again from the beginning. The part that arrived is removed first</dd>
+					<dt>Encryption</dt><dd>Btrfs has none of its own{form.kind === 'ssh' ? `: whoever runs ${form.host.trim() || 'that host'} can read the copies` : ''}</dd>
+				</dl>
+			</div>
+		{/if}
 		<label class="check"><input type="checkbox" bind:checked={form.enabled} /> Plan on</label>
 		{#if planErr}<p class="note err">{planErr}</p>{/if}
 		{#if preview}
@@ -177,7 +247,7 @@
 					{/each}
 				</fieldset>
 			{/if}
-			{#each preview.notes ?? [] as w, i (i)}<p class="note info">{w}</p>{/each}
+			{#each (preview.notes ?? []).filter((n) => !(btrfs && n.startsWith('Unlike ZFS'))) as w, i (i)}<p class="note info">{w}</p>{/each}
 			{#if preview.commands.length}<pre class="mono code" class:stale={planning}>{preview.commands.join('\n')}</pre>{/if}
 			<div class="mono small muted">Same thing from a terminal: <span style="color: var(--tx)">{preview.pkr}</span></div>
 		{/if}
@@ -193,15 +263,15 @@
 {:else if plan}
 	<section class="card detail" aria-labelledby="pd-h">
 		<div class="row" style="align-items: flex-start">
-			<div style="min-width: 0"><div class="small muted">ZFS send / receive{plan.target.kind === 'linked' ? ' · to a linked system' : ''}</div><h2 id="pd-h" class="mono big-name">{plan.name}</h2></div>
+			<div style="min-width: 0"><div class="small muted">{plan.subvolumes?.length ? 'Btrfs' : 'ZFS'} send / receive{plan.target.kind === 'linked' ? ' · to a linked system' : ''}</div><h2 id="pd-h" class="mono big-name">{plan.name}</h2></div>
 			{#if status(plan)[0]}<span class="pill {status(plan)[1]} spacer">{status(plan)[0]}</span>{/if}
 		</div>
 		<dl class="facts big">
-			<dt>Source</dt><dd class="mono">{plan.datasets.join(', ')}{plan.recursive ? ' (and everything inside)' : ''}</dd>
+			<dt>Source</dt><dd class="mono">{(plan.subvolumes?.length ? plan.subvolumes : plan.datasets).join(', ')}{plan.recursive ? ' (and everything inside)' : ''}</dd>
 			<dt>Destination</dt><dd class="mono">{plan.where}</dd>
 			<dt>Schedule</dt><dd>{plan.schedule}{plan.enabled ? '' : ' · off'}{plan.next ? ` · next ${when(plan.next)}` : ''}</dd>
 			<dt>Keep there</dt><dd>{plan.keep_text}</dd>
-			<dt>Encryption</dt><dd>Raw send · keys stay here</dd>
+			<dt>Encryption</dt><dd>{plan.subvolumes?.length ? 'None: Btrfs has none of its own' : 'Raw send · keys stay here'}</dd>
 			<dt>Last run</dt><dd>{plan.last ? `${when(plan.last.finished)} · ${plan.last.result || plan.last.state}` : 'Not run yet'}</dd>
 		</dl>
 		{#if plan.target_error}<p class="note err">The target can't be read: {plan.target_error}</p>
@@ -220,7 +290,7 @@
 				{#if points.length > 5 && !showAll}<button class="btn sm" style="margin-top: 6px" onclick={() => (showAll = true)}>Show all {points.length}</button>{/if}
 			{:else}
 				{#each plan.points as s (s.name)}
-					<div class="point"><span>{when(s.created)}</span><span class="mono small muted">{s.name}</span><span class="small muted spacer">{bytes(s.used_bytes)}</span></div>
+					<div class="point"><span>{when(s.created)}</span><span class="mono small muted">{s.name}</span>{#if !plan.subvolumes?.length}<span class="small muted spacer">{bytes(s.used_bytes)}</span>{/if}</div>
 				{:else}
 					<p class="small muted">{plan.reading ? 'Reading the target…' : plan.target_error ? 'Not known: the target can\'t be read.' : 'No copies yet: the first run sends everything.'}</p>
 				{/each}
@@ -259,7 +329,7 @@
 	.fld.small input { width: 84px; }
 	.hint { font-size: 12px; font-weight: 400; color: var(--mu); }
 	.dslist { display: grid; gap: 4px 16px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); max-height: 220px; overflow-y: auto; padding: 8px 10px; border: 1px solid var(--bd); border-radius: 8px; }
-	.syslist { display: flex; flex-direction: column; gap: 8px; }
+	.syslist, .svlist { display: flex; flex-direction: column; gap: 8px; }
 	.sysrow { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--bd); font-size: 14px; cursor: pointer; }
 	.sysrow.on { border-color: var(--ac); }
 	.sysrow.off { background: var(--bg); cursor: default; }

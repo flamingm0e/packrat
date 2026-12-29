@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"slices"
 	"sort"
@@ -15,6 +16,7 @@ import (
 
 	"packrat/internal/config"
 	"packrat/internal/snapshots"
+	"packrat/internal/syncs"
 	"packrat/internal/sys"
 )
 
@@ -40,7 +42,16 @@ type RepoRequest struct {
 	CACertPEM string `json:"cacert_pem,omitempty"`
 	// NoLogin: rest, connect without a login, dropping a saved one (owner,
 	// 2026-12-11, #170). Not with KeyID and Key.
-	NoLogin  bool   `json:"no_login,omitempty"`
+	NoLogin bool `json:"no_login,omitempty"`
+	// Match: when the repository is created, make it to match this one, so
+	// what snapshots copied from there share is stored once (Phase 24).
+	Match string `json:"match,omitempty"`
+	// Existing: only open a repository that's there, never make one, so a
+	// mistyped address isn't taken for a new repository (Borg).
+	Existing bool `json:"existing,omitempty"`
+	// TrustKey: ssh, the fingerprint of the machine's host key the user
+	// checked.
+	TrustKey string `json:"trust_key,omitempty"`
 	Revision string `json:"revision,omitempty"`
 }
 
@@ -53,14 +64,21 @@ type RepoPlan struct {
 	Notes    []string `json:"notes,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
 	Revision string   `json:"revision"`
-	cfg      config.Backups
-	repo     config.ResticRepo
-	install  [][]string
-	secrets  map[string]string // path → content
-	connect  bool              // open the repository, or create it
-	syncs    *config.Syncs
-	read     []config.ResticRepo // the repositories as reviewed: saved only over these
-	plans    []config.ResticPlan // the plans as reviewed (one may start using a repository meanwhile)
+	// HostKeys: ssh, the keys a machine Packrat doesn't know shows; one has to
+	// be confirmed (trust_key) before saving. PublicKey is Packrat's, for that
+	// machine's authorized_keys ("" until it's made).
+	HostKeys  []syncs.HostKey `json:"host_keys,omitempty"`
+	PublicKey string          `json:"public_key,omitempty"`
+	access    *syncs.Access
+	cfg       config.Backups
+	repo      config.ResticRepo
+	install   [][]string
+	secrets   map[string]string // path → content
+	connect   bool              // open the repository, or create it
+	match     *config.ResticRepo
+	syncs     *config.Syncs
+	read      []config.ResticRepo // the repositories as reviewed: saved only over these
+	plans     []config.ResticPlan // the plans as reviewed (one may start using a repository meanwhile)
 	// aside: a deleted repository's kept password (path → where it's kept
 	// instead) when a new one of that name brings its own (#98).
 	aside map[string]string
@@ -149,12 +167,12 @@ func (m *Manager) PlanRepo(ctx context.Context, q RepoRequest) (*RepoPlan, error
 		r := q.ResticRepo
 		if q.Action == "create" {
 			if i >= 0 {
-				return nil, inputErr("there is already a restic repository called %s", q.Name)
+				return nil, inputErr("there is already a repository called %s", q.Name)
 			}
 			r.Created = m.now().UTC().Format(time.RFC3339)
 		} else {
 			if i < 0 {
-				return nil, inputErr("there is no restic repository %s", q.Name)
+				return nil, inputErr("there is no repository %s", q.Name)
 			}
 			r.Created = cfg.Repos[i].Created
 		}
@@ -167,6 +185,10 @@ func (m *Manager) PlanRepo(ctx context.Context, q RepoRequest) (*RepoPlan, error
 		if err := m.validRepo(&r.Repo); err != nil {
 			return nil, err
 		}
+		if i >= 0 && cfg.Repos[i].Repo.Program != r.Repo.Program {
+			return nil, inputErr("%s is a %s repository: another program can't read it. Add a new repository instead", r.Name, Title(cfg.Repos[i].Repo))
+		}
+		prog := of(r.Repo)
 		// the plans that use it back up folders it mustn't be inside
 		for _, p := range cfg.Restic {
 			if p.Repository != r.Name || r.Repo.Kind != "local" {
@@ -196,17 +218,28 @@ func (m *Manager) PlanRepo(ctx context.Context, q RepoRequest) (*RepoPlan, error
 			}
 		}
 		repoChanged := i < 0 || RepoArg(cfg.Repos[i].Repo) != RepoArg(r.Repo) || cfg.Repos[i].Repo.CACert != r.Repo.CACert
-		if _, err := m.Host.Run(ctx, "restic", "version"); err != nil {
-			pl.install = m.Platform.InstallSteps("restic")
+		if _, err := m.Host.Run(ctx, prog.name(), prog.version()...); err != nil {
+			pl.install = m.Platform.InstallSteps(prog.pkg())
 			for _, c := range pl.install {
 				pl.Commands = append(pl.Commands, strings.Join(c, " "))
 			}
-			pl.Notes = append(pl.Notes, "Installs restic (from EPEL on EL10).")
+			pl.Notes = append(pl.Notes, "Installs "+prog.title()+" (from EPEL on EL10).")
 		}
-		if err := m.planPassword(pl, r, i < 0, q.Password); err != nil {
+		if err := m.planPassword(pl, r, i < 0, q.Password, q.Existing); err != nil {
 			return nil, err
 		}
+		if r.Repo.Program == "borg" {
+			f := sys.BorgEnvPath(r.Name)
+			if old, err := m.Host.ReadFile(f); err != nil || string(old) != sys.BorgEnv(r.Name) {
+				pl.secrets[f] = sys.BorgEnv(r.Name)
+				pl.Commands = append(pl.Commands, "write Borg's settings to "+f)
+			}
+		}
 		switch r.Repo.Kind {
+		case "ssh":
+			if err := m.planSSH(ctx, pl, r.Repo, q.TrustKey); err != nil {
+				return nil, err
+			}
 		case "rclone":
 			if old, err := m.Host.ReadFile(sys.ResticEnvPath(r.Name)); err != nil || string(old) != rcloneEnv {
 				pl.secrets[sys.ResticEnvPath(r.Name)] = rcloneEnv
@@ -237,9 +270,33 @@ func (m *Manager) PlanRepo(ctx context.Context, q RepoRequest) (*RepoPlan, error
 			}
 		}
 		// new keys are tried too: a typo must not replace the working ones (#101)
+		if q.Match != "" && r.Repo.Program != "" {
+			return nil, inputErr("only a restic repository is made to match another one")
+		}
+		if q.Match != "" {
+			o, ok := cfg.Repo(q.Match)
+			if !ok || o.Repo.Kind == "linked" || o.Repo.Program != "" || q.Match == r.Name {
+				return nil, inputErr("there is no restic repository %s to match", q.Match)
+			}
+			if q.Action != "create" {
+				return nil, inputErr("a repository can only be made to match another one when it's added")
+			}
+			pl.match = &o
+			if sys.NeedsRclone(RepoArg(o.Repo), RepoArg(r.Repo)) {
+				if _, err := m.Host.Run(ctx, "rclone", "version"); err != nil {
+					steps := m.Platform.InstallSteps("rclone")
+					pl.install = append(pl.install, steps...)
+					for _, c := range steps {
+						pl.Commands = append(pl.Commands, strings.Join(c, " "))
+					}
+					pl.Notes = append(pl.Notes, "Installs rclone: restic takes the keys of one account at a time, so it reads "+q.Match+" through it.")
+				}
+			}
+			pl.Notes = append(pl.Notes, "A new repository is made to match "+q.Match+", so what two snapshots share is stored once there too. One that exists already stays as it is.")
+		}
 		if repoChanged || q.Password != "" || q.KeyID != "" || q.CACertPEM != "" || q.NoLogin {
 			pl.connect = true
-			pl.Commands = append(pl.Commands, "restic -r "+RepoArg(r.Repo)+" cat config   (the repository exists: use it; it doesn't: restic init)")
+			pl.Commands = append(pl.Commands, connectLine(r, pl.match, q.Existing))
 		}
 		if i >= 0 {
 			cfg.Repos[i] = r
@@ -248,37 +305,51 @@ func (m *Manager) PlanRepo(ctx context.Context, q RepoRequest) (*RepoPlan, error
 		}
 		pl.repo = r
 		pl.Pkr = repoPkr(q.Action, r)
+		if q.Match != "" {
+			pl.Pkr += " --match " + q.Match
+		}
+		if q.Existing {
+			pl.Pkr += " --existing"
+			if q.Password != "" {
+				pl.Pkr += " --password"
+			}
+		}
 		users := usedBy(cfg, r.Name)
 		switch {
 		case q.Action == "create":
-			pl.Notes = append(pl.Notes, "Sets up "+r.Name+" at "+Where(r.Repo)+". Plans pick it under Where it goes, and share it: restic stores what they have in common once.")
+			pl.Notes = append(pl.Notes, "Sets up "+r.Name+" at "+Where(r.Repo)+". Plans pick it under Where it goes, and share it: "+prog.title()+" stores what they have in common once.")
 		case repoChanged && len(users) > 0:
 			pl.Notes = append(pl.Notes, "The plans "+strings.Join(users, ", ")+" back up to the new place from their next run.")
 		}
 		if i >= 0 && cfg.SettingsUses(r.Name) && (repoChanged || q.Password != "" || q.KeyID != "" || q.NoLogin) {
 			pl.Notes = append(pl.Notes, "This NAS's settings are backed up here too: a recovery sheet saved before this change no longer opens the backup. Save a new one afterwards.")
 		}
-		if r.Repo.AppendOnly {
+		if r.Repo.AppendOnly && r.Repo.Program == "borg" {
+			pl.Notes = append(pl.Notes, "The server is append-only: the plans that use it keep every archive, and Packrat never runs prune or compact there. Someone with a stolen key could still mark archives as deleted, which has to be undone on that machine, before anything else writes there without that limit.")
+		} else if r.Repo.AppendOnly {
 			pl.Notes = append(pl.Notes, "The server is append-only: the plans that use it keep every snapshot, and Packrat never runs forget or prune there.")
 		}
 		if r.Repo.Kind == "rest" && strings.HasPrefix(r.Repo.URL, "http://") {
 			pl.Warnings = append(pl.Warnings, "Plain http:// isn't protected on the network: restic encrypts the backups themselves, but a login can be read on the way. Use https:// unless the server is on a network you trust.")
 		}
 		if r.Repo.Kind == "local" {
-			pl.Warnings = append(pl.Warnings, "A repository on this NAS protects against deleted files and mistakes, not against losing the NAS. Keep a copy elsewhere too (S3 or B2, or a sync job).")
+			pl.Warnings = append(pl.Warnings, "A repository on this NAS protects against deleted files and mistakes, not against losing the NAS. Keep a copy elsewhere too ("+map[bool]string{true: "another machine", false: "S3 or B2"}[r.Repo.Program == "borg"]+", or a sync job).")
 		}
 	case "delete":
 		if i < 0 {
-			return nil, inputErr("there is no restic repository %s", q.Name)
+			return nil, inputErr("there is no repository %s", q.Name)
 		}
 		if users := usedBy(cfg, q.Name); len(users) > 0 {
 			return nil, inputErr("%s is used by the plans %s: delete them or move them to another repository first", q.Name, strings.Join(users, ", "))
 		}
+		if l := copiesOf(cfg, q.Name); len(l) > 0 {
+			return nil, inputErr("%s is used by the copy %s: stop that first (pkr restic copy delete)", q.Name, strings.Join(l, ", "))
+		}
 		if cfg.SettingsUses(q.Name) {
 			return nil, inputErr("this NAS's settings are backed up to %s: pick another repository for them, or turn that off, first (Backups › Settings)", q.Name)
 		}
+		pl.Pkr = "pkr " + Command(cfg.Repos[i].Repo) + " repo remove " + q.Name
 		cfg.Repos = slices.Delete(cfg.Repos, i, i+1)
-		pl.Pkr = "pkr restic repo remove " + q.Name
 		pl.Notes = append(pl.Notes, "Packrat stops using "+q.Name+". The repository and its snapshots stay where they are, and so do its password and keys in "+sys.SecretsDir+": keep the password if you may need to restore.")
 	default:
 		return nil, inputErr("unknown action %q (create, set, delete)", q.Action)
@@ -297,14 +368,101 @@ func (m *Manager) PlanRepo(ctx context.Context, q RepoRequest) (*RepoPlan, error
 	return pl, nil
 }
 
+// connectLine is how a repository is opened, or made.
+func connectLine(r config.ResticRepo, match *config.ResticRepo, existing bool) string {
+	prog := of(r.Repo)
+	open := prog.name() + " -r " + RepoArg(r.Repo) + " cat config"
+	if r.Repo.Program != "" {
+		open = line(prog, prog.open(r))
+	}
+	if existing {
+		return open + "   (it has to be there: nothing is made)"
+	}
+	init := prog.name() + " init"
+	if match != nil {
+		init += " --copy-chunker-params --from-repo " + RepoArg(match.Repo)
+	}
+	return open + "   (the repository exists: use it; it doesn't: " + init + ")"
+}
+
+// planSSH gets the way to another machine ready: Packrat's key, and that
+// machine's host key, which the user confirms once.
+func (m *Manager) planSSH(ctx context.Context, pl *RepoPlan, r config.Repo, trust string) error {
+	if m.SSH == nil {
+		return inputErr("SSH to other machines isn't available")
+	}
+	a, err := m.SSH.SSHAccess(ctx, r.Host, r.Port, r.User, trust)
+	if err != nil {
+		return inputErr("%s", strings.TrimPrefix(err.Error(), ErrInput.Error()+": "))
+	}
+	pl.access, pl.HostKeys, pl.PublicKey = a, a.HostKeys, m.SSH.PublicKey()
+	for _, c := range a.Cmds {
+		pl.Commands = append(pl.Commands, strings.Join(c, " "))
+	}
+	if a.KnownHost != "" {
+		pl.Commands = append(pl.Commands, "add the host key to "+sys.SyncKnownHosts)
+	}
+	pl.Notes, pl.Warnings = append(pl.Notes, a.Notes...), append(pl.Warnings, a.Warnings...)
+	return nil
+}
+
+// makeAccess makes the key and saves the host key a review has. Both stay
+// when the repository can't be opened yet: that machine may still have to be
+// given the key.
+func (m *Manager) makeAccess(ctx context.Context, pl *RepoPlan, r config.Repo, log *[]string) error {
+	a := pl.access
+	if !a.Trusted {
+		return fmt.Errorf("Packrat doesn't know %s yet: confirm its host key first (nothing was changed)", r.Host)
+	}
+	for _, c := range a.Cmds {
+		*log = append(*log, "$ "+strings.Join(c, " "))
+		if _, err := m.Host.Run(ctx, c[0], c[1:]...); err != nil {
+			return fmt.Errorf("making Packrat's SSH key: %w (nothing was saved)", err)
+		}
+	}
+	if a.KnownHost != "" {
+		old, err := m.Host.ReadFile(sys.SyncKnownHosts)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("reading %s: %w (nothing was saved)", sys.SyncKnownHosts, err)
+		}
+		if err := m.Host.WriteFile(sys.SyncKnownHosts, append(old, []byte(a.KnownHost+"\n")...)); err != nil {
+			return fmt.Errorf("writing %s: %w (nothing was saved)", sys.SyncKnownHosts, err)
+		}
+		*log = append(*log, "~ "+sys.SyncKnownHosts)
+	}
+	return nil
+}
+
+// initCmd creates a repository, matching another one's way of cutting files
+// if it's a second copy of that (Phase 24).
+func initCmd(r config.ResticRepo, match *config.ResticRepo) []string {
+	c := append(repoCommon(r), "init")
+	if match != nil {
+		c = append(c, "--copy-chunker-params", "--from-password-file", sys.ResticPasswordFile(match.Name))
+	}
+	return c
+}
+
+func (m *Manager) initRepo(ctx context.Context, r config.ResticRepo, match *config.ResticRepo) error {
+	if match == nil {
+		_, err := m.Host.RunEnv(ctx, repoEnv(r), "restic", initCmd(r, nil)...)
+		return err
+	}
+	two, ok := m.Host.(CopyRunner)
+	if !ok {
+		return errors.New("this host can't open two repositories at once")
+	}
+	return two.ResticTwo(ctx, sys.ResticFrom{Name: match.Name, Repo: RepoArg(match.Repo)}, io.Discard, initCmd(r, match)...)
+}
+
 // planPassword adds the repository password to a plan: a given one, the
 // one a deleted repository of this name left (never written over, #40),
 // or a new one made at apply (shown once).
-func (m *Manager) planPassword(pl *RepoPlan, r config.ResticRepo, isNew bool, password string) error {
-	f := sys.ResticPasswordFile(r.Name)
+func (m *Manager) planPassword(pl *RepoPlan, r config.ResticRepo, isNew bool, password string, existing bool) error {
+	f := of(r.Repo).password(r.Name)
 	switch {
 	case password != "":
-		if strings.ContainsAny(password, "\n\x00") || len(password) < 8 {
+		if strings.ContainsAny(password, "\n\x00") || (len(password) < 8 && !existing) { // an existing one has the password it has
 			return inputErr("the repository password needs at least 8 characters on one line")
 		}
 		if isNew {
@@ -335,6 +493,9 @@ func (m *Manager) planPassword(pl *RepoPlan, r config.ResticRepo, isNew bool, pa
 			// never make a new password over one that can't be read (#322)
 			return fmt.Errorf("reading the repository password in %s, which an earlier repository or plan called %s may have left: %w (nothing was changed)", f, r.Name, err)
 		}
+		if err != nil && existing {
+			return inputErr("give the password of the repository that's there")
+		}
 		if err == nil {
 			// a deleted repository of this name left its password: never
 			// replace the only copy (#40)
@@ -349,7 +510,7 @@ func (m *Manager) planPassword(pl *RepoPlan, r config.ResticRepo, isNew bool, pa
 
 func repoPkr(action string, r config.ResticRepo) string {
 	verb := map[string]string{"create": "add", "set": "set"}[action]
-	s := "pkr restic repo " + verb + " " + r.Name + " --repo " + RepoArg(r.Repo)
+	s := "pkr " + Command(r.Repo) + " repo " + verb + " " + r.Name + " --repo " + RepoArg(r.Repo)
 	if r.Repo.Kind == "s3" || r.Repo.Kind == "b2" {
 		s += " --keys"
 	}
@@ -380,6 +541,11 @@ func (m *Manager) ApplyRepo(ctx context.Context, q RepoRequest) (*RepoResult, er
 	}
 	res := &RepoResult{Plan: *pl, OK: true, Log: []string{}}
 	fail := func(msg string) (*RepoResult, error) { res.OK, res.Error = false, msg; return res, nil }
+	if pl.access != nil {
+		if err := m.makeAccess(ctx, pl, pl.repo.Repo, &res.Log); err != nil {
+			return fail(err.Error())
+		}
+	}
 	paths := make([]string, 0, len(pl.secrets))
 	for p := range pl.secrets {
 		paths = append(paths, p)
@@ -402,7 +568,7 @@ func (m *Manager) ApplyRepo(ctx context.Context, q RepoRequest) (*RepoResult, er
 	for _, c := range pl.install {
 		res.Log = append(res.Log, "$ "+strings.Join(c, " "))
 		if _, err := m.Host.Run(ctx, c[0], c[1:]...); err != nil {
-			return fail("installing restic: " + err.Error())
+			return fail("installing " + Title(pl.repo.Repo) + ": " + err.Error())
 		}
 	}
 	// Any later failure puts them back too, so the plans keep working with
@@ -457,36 +623,56 @@ func (m *Manager) ApplyRepo(ctx context.Context, q RepoRequest) (*RepoResult, er
 		// a wrong address must fail here, not hang the change.
 		cctx, cancel := context.WithTimeout(ctx, connectTimeout)
 		defer cancel()
+		prog := of(r.Repo)
 		late := func(err error) string {
 			var ee *sys.ExitError
-			if errors.As(err, &ee) && serverWords(ee.Stderr) != "" {
-				return serverWords(ee.Stderr)
+			if errors.As(err, &ee) && prog.said(ee.Stderr) != "" {
+				return prog.said(ee.Stderr)
 			}
 			if cctx.Err() != nil {
 				return fmt.Sprintf("the repository didn't answer within %s: check the address, bucket and keys", connectTimeout)
 			}
-			return explain(err)
+			return prog.words(err)
 		}
-		c := append(repoCommon(r), "cat", "config")
-		res.Log = append(res.Log, "$ restic "+strings.Join(c, " "))
-		_, err := m.Host.RunEnv(cctx, repoEnv(r), "restic", c...)
-		var ee *sys.ExitError
+		c := prog.open(r)
+		res.Log = append(res.Log, "$ "+line(prog, c))
+		_, err := m.Host.RunEnv(cctx, prog.env(r), prog.name(), c...)
+		there := err == nil || !prog.absent(err) || cctx.Err() != nil
 		switch {
 		case err == nil:
 			res.Repository = "existing"
 			res.Log = append(res.Log, "The repository exists: Packrat uses it.")
-		case errors.As(err, &ee) && ee.Code == 10 && cctx.Err() == nil:
-			c = append(repoCommon(r), "init")
-			res.Log = append(res.Log, "$ restic "+strings.Join(c, " "))
-			if _, err := m.Host.RunEnv(cctx, repoEnv(r), "restic", c...); err != nil {
+		case !there && !q.Existing:
+			if r.Repo.Program == "" {
+				c = initCmd(r, pl.match)
+				res.Log = append(res.Log, "$ restic "+strings.Join(c, " "))
+				err = m.initRepo(cctx, r, pl.match)
+			} else {
+				c = prog.create(r)
+				res.Log = append(res.Log, "$ "+line(prog, c))
+				_, err = m.Host.RunEnv(cctx, prog.env(r), prog.name(), c...)
+			}
+			if err != nil {
 				return fail("creating the repository: " + late(err) + restore())
 			}
 			res.Repository = "created"
-		default:
-			if r := restore(); r != "" {
-				return fail("opening the repository: " + late(err) + " (nothing was saved" + r + ")")
+			if res.Password == "" && q.Password == "" {
+				// one kept from an earlier try, which may never have been shown
+				// (that try couldn't reach the server): it opens a new repository
+				// now, so it's shown
+				if b, err := m.Host.ReadFile(prog.password(r.Name)); err == nil {
+					res.Password = strings.TrimSpace(string(b))
+				}
 			}
-			return fail("opening the repository: " + late(err) + " (nothing was saved; the password and keys were written to " + sys.SecretsDir + ")")
+		default:
+			why := late(err)
+			if pl.access != nil && m.SSH.PublicKey() != "" && strings.Contains(why, "refused Packrat's SSH key") {
+				why += " Packrat's key is: " + m.SSH.PublicKey()
+			}
+			if r := restore(); r != "" {
+				return fail("opening the repository: " + why + " (nothing was saved" + r + ")")
+			}
+			return fail("opening the repository: " + why + " (nothing was saved; the password and keys were written to " + sys.SecretsDir + ")")
 		}
 	}
 	update := func(b *config.Backups) (bool, error) {
@@ -510,7 +696,7 @@ func (m *Manager) ApplyRepo(ctx context.Context, q RepoRequest) (*RepoResult, er
 	if err != nil {
 		msg := "saving backups.toml: " + err.Error() + " (nothing was saved" + restore()
 		if res.Repository == "created" {
-			msg += "; the repository restic just created at " + Where(pl.repo.Repo) + " isn't used"
+			msg += "; the repository " + Title(pl.repo.Repo) + " just created at " + Where(pl.repo.Repo) + " isn't used"
 		}
 		return fail(msg + ")")
 	}

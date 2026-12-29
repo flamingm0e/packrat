@@ -38,6 +38,11 @@ type Copy struct {
 	Reads   []string
 	Dest    string
 	Partial bool
+	// Newest: a second copy's plans, and when the newest backup it holds of
+	// each was made (nil: runs that didn't note it). Lacks are the ones of
+	// those that some files couldn't be read for.
+	Newest map[string]time.Time
+	Lacks  []string
 }
 
 const (
@@ -51,14 +56,23 @@ AND NOT (COALESCE(json_extract(data,'$.params.first'),'')='1' AND COALESCE(json_
 
 // LastCopy is a plan's or job's last run that made its copy.
 func (s *Store) LastCopy(pool, task string) (Copy, bool) {
-	js, err := s.query(lastCopySQL, pool, task)
-	if err != nil || len(js) == 0 || js[0].Finished == nil {
+	j := s.lastCopyJob(pool, task)
+	if j == nil {
 		return Copy{}, false
 	}
-	j := js[0]
 	c := Copy{At: j.Finished.In(tz.Local()), Dest: j.Params["dest"], Partial: j.Params["copied"] == "partial"}
+	json.Unmarshal([]byte(j.Params["newest"]), &c.Newest) //nolint:errcheck // not noted
+	json.Unmarshal([]byte(j.Params["lacks"]), &c.Lacks)   //nolint:errcheck
 	c.Known = json.Unmarshal([]byte(j.Params["reads"]), &c.Reads) == nil && c.Dest != ""
 	return c, true
+}
+
+func (s *Store) lastCopyJob(pool, task string) *Job {
+	js, err := s.query(lastCopySQL, pool, task)
+	if err != nil || len(js) == 0 || js[0].Finished == nil {
+		return nil
+	}
+	return js[0]
 }
 
 // Failing counts the runs that failed since then, with the last one's reason.

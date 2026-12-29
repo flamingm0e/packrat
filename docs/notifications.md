@@ -67,6 +67,9 @@ Turning a channel off keeps its settings; it simply gets nothing until you turn 
 | Out of memory | Warning | The kernel ended a program to free memory; names the program, and the container or service it was in ([From the system's log](#from-the-systems-log)) |
 | A service failed | Warning | A systemd service failed, or failed three times in an hour ([From the system's log](#from-the-systems-log)) |
 | A linked system's copies here are overdue | Warning | A linked system that [stores its copies here](backups.md#copies-from-other-systems) hasn't sent a scheduled one, or its settings backup, for over 48 hours |
+| Another computer's backup here is overdue | Warning | A [computer that backs up here](backups.md#other-computers) hasn't sent a backup for the days you gave it |
+| Another computer's space for backups is almost full | Warning | It uses over 90% of what it may |
+| Other computers can't back up here | Warning | The restic server doesn't run, or its dataset or one computer's isn't mounted where it should be |
 
 A pool Packrat manages that isn't imported or assembled (exported, or missing after a restart) raises **Pool … is offline** once it has been so for 3 minutes, and an open degraded alert stays open until the pool is back and healthy. A pool briefly unseen while Packrat or the system starts, or while the storage tools are being updated, is no alert. When a pool type can't be read at all (`zpool` failing for a moment, for example), its pools are left as they are: none is reported offline, and an open alert isn't resolved by it. A degraded pool Packrat doesn't manage (or no longer manages) that is destroyed, renamed or exported has nothing left to watch, so its alert resolves. A disk alert stays open when the disk drops off while a running pool is degraded or a managed pool is offline, and resolves once they are whole again. The pool-full alert opens at 90% and stays open until usage drops below 87%, so a pool hovering around 90% doesn't send a message every minute. A SMART attribute that was below its threshold only in the past means **watch**, not failing.
 
@@ -123,12 +126,37 @@ When this NAS loses power or its internet connection, its own alerts can't get o
 
 1. Get an address from a service that waits for calls. If you run it yourself, put it on another machine: on this NAS it would go silent too.
    - [Healthchecks](https://healthchecks.io), theirs or your own: add a check with a **period** of 5 minutes and a **grace time** of 15 minutes or more, and copy its ping URL.
-   - [Uptime Kuma](https://uptime.kuma.pet): add a monitor of the type **Push** with a heartbeat interval of 300 seconds and some retries, and copy its push URL.
+   - [Uptime Kuma](https://uptime.kuma.pet): add a **Push** monitor, as [below](#uptime-kuma).
    - Anything else that takes a plain web request (GET).
 2. Set up there how it reaches you. Packrat's channels play no part in it.
 3. In Packrat, open **Notifications › Heartbeat**, paste the address, and press **Send one now** to see what the service answers. Then **Turn on**.
 
 The time the service waits decides how soon you hear of it, and how many false alarms you get. A restart of the NAS takes a few minutes, so let it wait at least 15.
+
+### Uptime Kuma
+
+Run it outside your network, for example on a rented server: then it also notices when your home loses power or its internet connection. In Uptime Kuma, choose **Add New Monitor** and set:
+
+| Field | Value |
+|---|---|
+| Monitor Type | **Push** |
+| Friendly Name | the NAS, for example `vault-01` |
+| Heartbeat Interval | **360** seconds |
+| Retries | **2** |
+| Heartbeat Retry Interval | **300** seconds |
+
+With these, it reports the NAS as down about 16 minutes after the last call. Packrat calls every 300 seconds; an interval of 300 would leave no room for a call that comes a few seconds late, and the monitor would turn to "pending" now and then.
+
+Turn on a notification for the monitor, save it, and copy the whole **Push URL**, with `?status=up&msg=OK&ping=` at its end. Before you paste it in Packrat:
+
+- It has to start with the address Uptime Kuma has from outside, with `https://` if it has that. Packrat doesn't follow a redirect from `http://`.
+- If a sign-in page or an address filter stands in front of Uptime Kuma, let `/api/push/` through.
+
+**Send one now** in Packrat should turn the monitor green. To see the alarm work, stop Packrat with `sudo systemctl stop packratd`, wait about 17 minutes, and start it again with `sudo systemctl start packratd`. While it's stopped, it sends no alerts and starts no scheduled jobs.
+
+Give each NAS a monitor of its own.
+
+### What it proves and what it sends
 
 **What it proves:** the NAS has power and gets out to the internet, Packrat runs, and its alert check still works. A call is made only after an alert check that finished well, so when that check hangs or fails, the calls stop too. It says nothing about pools or disks: those problems go out through your channels.
 

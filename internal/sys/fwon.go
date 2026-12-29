@@ -38,7 +38,7 @@ func FirewalldInstallCmd(debian bool) []string {
 	return []string{"dnf", "install", "-y", "firewalld"}
 }
 
-var reRich = regexp.MustCompile(`^rule family="(ipv4|ipv6)" source address="([0-9A-Fa-f:./]+)" service name="([a-z-]+)" accept$`)
+var reRich = regexp.MustCompile(`^rule family="(ipv4|ipv6)" source address="([0-9A-Fa-f:./]+)" (?:service name="([a-z-]+)"|port port="([0-9]+)" protocol="tcp") accept$`)
 
 // RichRule is Packrat's rich rule allowing a service from one network.
 func RichRule(network, service string) string {
@@ -46,14 +46,41 @@ func RichRule(network, service string) string {
 	if p, err := netip.ParsePrefix(network); err == nil && p.Addr().Is6() {
 		fam = "ipv6"
 	}
-	return `rule family="` + fam + `" source address="` + network + `" service name="` + service + `" accept`
+	what := `service name="` + service + `"`
+	if n, ok := FirewallPort(service); ok {
+		what = `port port="` + n + `" protocol="tcp"`
+	}
+	return `rule family="` + fam + `" source address="` + network + `" ` + what + ` accept`
+}
+
+// PortService names a TCP port where the firewall's code has a service's
+// name: "tcp-8210" (the restic server for other computers). It's always
+// opened per network, never for everyone.
+func PortService(port int) string { return "tcp-" + strconv.Itoa(port) }
+
+// FirewallPort is PortService's port (ok false: a service's name).
+func FirewallPort(service string) (port string, ok bool) {
+	p, ok := strings.CutPrefix(service, "tcp-")
+	if !ok {
+		return "", false
+	}
+	n, err := strconv.Atoi(p)
+	return p, err == nil && ComputersPort(n) && strconv.Itoa(n) == p
 }
 
 // ParseRichRule reads one of Packrat's rich rules back: its network and
 // service (ok false: another kind of rule).
 func ParseRichRule(r string) (network, service string, ok bool) {
 	m := reRich.FindStringSubmatch(strings.TrimSpace(r))
-	if m == nil || !FirewallNetwork(m[2]) || !FirewallService(m[3]) {
+	if m == nil || !FirewallNetwork(m[2]) {
+		return "", "", false
+	}
+	if m[4] != "" {
+		m[3] = "tcp-" + m[4]
+		if _, ok := FirewallPort(m[3]); !ok {
+			return "", "", false
+		}
+	} else if !FirewallService(m[3]) {
 		return "", "", false
 	}
 	p, _ := netip.ParsePrefix(m[2])

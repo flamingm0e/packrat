@@ -57,6 +57,9 @@ var Events = []EventInfo{
 	{"pangolin_down", "The Pangolin tunnel is down for 10 minutes", "warning", ""},
 	{"system_unreachable", "A linked system isn't answering", "warning", ""},
 	{"copies_overdue", "A linked system's copies here are overdue", "warning", ""},
+	{"computer_overdue", "Another computer's backup here is overdue", "warning", ""},
+	{"computer_full", "Another computer's space for backups is almost full", "warning", "Over 90% of what it may use"},
+	{"computers_down", "Other computers can't back up here", "warning", "The restic server doesn't run, or its dataset or one computer's isn't mounted"},
 	{BeatFailed, "The heartbeat gets no answer", "warning", "No call has got through for 30 minutes"},
 	// from the system's log (Phase 23): internal/logalerts
 	{"log_disk", "Disk errors in the kernel's log", "warning", "Reads or writes that failed, or a link that keeps resetting"},

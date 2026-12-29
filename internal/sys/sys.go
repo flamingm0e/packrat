@@ -128,6 +128,17 @@ func readEnvFile(p string) ([]string, error) {
 	if p == "" {
 		return nil, nil
 	}
+	if name, ok := borgEnvName(p); ok {
+		// what it has to say is known: a file with anything else isn't used
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		if string(b) != BorgEnv(name) {
+			return nil, fmt.Errorf("%s was changed by hand: edit the repository and save it to write it again", p)
+		}
+		return borgVars(name), nil
+	}
 	if !ResticEnvFile(p) {
 		return nil, &ErrNotAllowed{Cmd: "read credentials from " + p}
 	}
@@ -207,6 +218,19 @@ func (h Host) StreamEnv(ctx context.Context, envFile string, stdout io.Writer, n
 	return h.stream(ctx, env, nil, stdout, name, args)
 }
 
+// StreamIn is StreamEnv in a restore's staging folder: borg extract writes
+// where it runs, so nothing else runs it.
+func (h Host) StreamIn(ctx context.Context, stage, envFile string, stdout io.Writer, name string, args ...string) error {
+	if rest, read, ok := borgCommon(args); !IsRestoreStage(stage) || h.ReadOnly == nil || h.ReadOnly() || name != "borg" || !ok || read || !borgExtract(rest) {
+		return &ErrNotAllowed{Cmd: name + " in " + stage}
+	}
+	env, err := readEnvFile(envFile)
+	if err != nil {
+		return err
+	}
+	return streamDir(ctx, stage, env, nil, stdout, name, args)
+}
+
 func (h Host) stream(ctx context.Context, extraEnv []string, stdin io.Reader, stdout io.Writer, name string, args []string) error {
 	if err := Allowed(name, args); err != nil {
 		readOnly := h.ReadOnly == nil || h.ReadOnly()
@@ -214,13 +238,17 @@ func (h Host) stream(ctx context.Context, extraEnv []string, stdin io.Reader, st
 			return err
 		}
 	}
+	return streamDir(ctx, "", extraEnv, stdin, stdout, name, args)
+}
+
+func streamDir(ctx context.Context, dir string, extraEnv []string, stdin io.Reader, stdout io.Writer, name string, args []string) error {
 	path, err := exec.LookPath(name)
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, ErrNotInstalled)
 	}
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.Dir = stdin, stdout, &stderr, dir
 	cmd.Env = append([]string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}, extraEnv...)
 	err = cmd.Run()
 	var ee *exec.ExitError
@@ -294,8 +322,8 @@ func (h Host) writeFile(p string, data []byte, before *[]byte, createOnly bool) 
 			return keyExists(p)
 		}
 	}
-	if p == StackCheckEnv || p == MOKHashFile {
-		perm = 0o600 // a stack's .env while it's checked: root only
+	if p == StackCheckEnv || p == MOKHashFile || stackEnvBackup(p) {
+		perm = 0o600 // a stack's .env while it's checked, or a kept version of it: root only
 	}
 	if strings.HasPrefix(p, SecretsDir+"/") || (StackFile(p) && filepath.Base(p) == ".env") {
 		perm = 0o600 // passwords and credentials (a stack's .env too): root only
@@ -318,6 +346,16 @@ func (h Host) writeFile(p string, data []byte, before *[]byte, createOnly bool) 
 		g, err := user.LookupGroup("caddy")
 		if err != nil {
 			return fmt.Errorf("Caddy's group: %w", err)
+		}
+		if gid, err = strconv.Atoi(g.Gid); err != nil {
+			return err
+		}
+	}
+	if p == ComputersPasswords {
+		perm = 0o640 // the logins of the restic server: root and its own user only
+		g, err := user.LookupGroup(ComputersUser)
+		if err != nil {
+			return fmt.Errorf("the restic server's group: %w", err)
 		}
 		if gid, err = strconv.Atoi(g.Gid); err != nil {
 			return err

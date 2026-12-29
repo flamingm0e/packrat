@@ -51,6 +51,21 @@ func (s *Server) dockerTemplate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"compose": c})
 }
 
+// stackEnv is a managed stack's .env: its variables' names, and its text
+// only with values=1.
+func (s *Server) stackEnv(w http.ResponseWriter, r *http.Request) {
+	values := r.URL.Query().Get("values") == "1"
+	e, err := s.Docker.Env(r.URL.Query().Get("stack"), values)
+	if err != nil {
+		writeDockerError(w, err)
+		return
+	}
+	if values {
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	writeJSON(w, http.StatusOK, e)
+}
+
 // startDocker starts the engine and enables it at boot (#124).
 func (s *Server) startDocker(w http.ResponseWriter, r *http.Request) {
 	if err := s.Docker.StartEngine(r.Context()); err != nil {

@@ -429,7 +429,7 @@ func (m *Manager) planUnmountDisk(ctx context.Context, o Options, inv *inventory
 			uses = uses || in(s, dir) || in(dir, s)
 		}
 		if uses && (p.Enabled || busy("restic-"+p.Name)) {
-			return nil, inputErr("the restic plan %s uses this disk: turn it off and wait for any running backup before unmounting", p.Name)
+			return nil, inputErr("the %s plan %s uses this disk: turn it off and wait for any running backup before unmounting", p.Repo.Tool(), p.Name)
 		}
 	}
 	for _, r := range bk.Repos {
@@ -437,7 +437,14 @@ func (m *Manager) planUnmountDisk(ctx context.Context, o Options, inv *inventory
 			return nil, inputErr("this NAS's settings are backed up to %s, on this disk: pick another repository for them, or turn that off, before unmounting (Backups › Settings)", r.Name)
 		}
 		if r.Repo.Kind == "local" && in(r.Repo.Path, dir) && busy("restic-repo-"+r.Name) {
-			return nil, inputErr("a job is using the restic repository %s on this disk: wait until it's done", r.Name)
+			return nil, inputErr("a job is using the %s repository %s on this disk: wait until it's done", r.Repo.Tool(), r.Name)
+		}
+	}
+	for _, c := range bk.Copies {
+		for _, n := range []string{c.From, c.To} {
+			if r, ok := bk.Repo(n); ok && r.Repo.Kind == "local" && in(r.Repo.Path, dir) && (c.Enabled || busy("restic-copy."+c.Name)) {
+				return nil, inputErr("the restic copy %s uses this disk: turn it off and wait for any running copy before unmounting", c.Name)
+			}
 		}
 	}
 	pl := &Plan{Action: "unmount-disk", Pool: d.Name, Name: dir, Engine: "filesystem", RunsCommands: true, stamp: m.now().UTC().Format("20060102-150405")}

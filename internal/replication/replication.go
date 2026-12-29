@@ -54,6 +54,8 @@ type Manager struct {
 	SSH   SSH
 	// Linked reaches the linked systems (nil: none).
 	Linked Linked
+	// Subvols finds Btrfs subvolumes (nil: ZFS only).
+	Subvols Subvols
 	// Speed is a plan's last run's, in bytes a second (0: not known).
 	Speed func(name string) int64
 	Now   func() time.Time
@@ -64,6 +66,11 @@ type Manager struct {
 	// cache: each plan's restore points, by plan name
 	cache stale.Cache[cached]
 	infos stale.Cache[linkedInfo] // by linked system
+
+	sizeMu    sync.Mutex // the subvolumes' sizes (Sizes)
+	sizes     map[string]int64
+	sized     time.Time
+	measuring bool
 }
 
 type cached struct {
@@ -88,10 +95,10 @@ func Port(t config.ReplTarget) int {
 	return t.Port
 }
 
-// TargetOf is where a source dataset arrives: the target's dataset and
-// the source's last name part.
+// TargetOf is where a source arrives: the target's dataset (or folder, for
+// a Btrfs subvolume) and the source's last name part.
 func TargetOf(p config.ReplicationPlan, ds string) string {
-	return p.Target.Dataset + "/" + path.Base(ds)
+	return p.Target.Place() + "/" + path.Base(ds)
 }
 
 // Zfs is a zfs command on the plan's target: here, or over SSH.
@@ -115,33 +122,42 @@ func Where(t config.ReplTarget) string {
 		if Port(t) != 22 {
 			h += ":" + strconv.Itoa(Port(t))
 		}
-		return t.User + "@" + h + ":" + t.Dataset
+		return t.User + "@" + h + ":" + t.Place()
 	}
 	if t.Kind == "linked" {
 		return t.System + " (linked) · " + t.Dataset
 	}
-	return t.Dataset + " (this NAS)"
+	return t.Place() + " (this NAS)"
 }
 
 // TargetArg is the target as pkr --to takes it.
 func TargetArg(t config.ReplTarget) string {
 	if t.Kind == "ssh" {
-		return t.User + "@" + t.Host + ":" + t.Dataset
+		return t.User + "@" + t.Host + ":" + t.Place()
 	}
-	return t.Dataset
+	return t.Place()
 }
 
-// ParseTarget reads pkr's --to: a dataset here, or user@host:dataset.
+// ParseTarget reads pkr's --to: a dataset here, or user@host:dataset. What
+// starts with / is a folder, for Btrfs subvolumes.
 func ParseTarget(s string, port int) (config.ReplTarget, error) {
+	t, err := parseTarget(s, port)
+	if strings.HasPrefix(t.Dataset, "/") {
+		t.Path, t.Dataset = t.Dataset, ""
+	}
+	return t, err
+}
+
+func parseTarget(s string, port int) (config.ReplTarget, error) {
 	if uh, ds, ok := strings.Cut(s, ":"); ok {
 		u, h, ok := strings.Cut(uh, "@")
 		if !ok {
-			return config.ReplTarget{}, fmt.Errorf("--to: user@host:pool/dataset, or pool/dataset here")
+			return config.ReplTarget{}, fmt.Errorf("--to: user@host:pool/dataset, or pool/dataset here (for Btrfs subvolumes, a folder: user@host:/mnt/cold/nas)")
 		}
 		return config.ReplTarget{Kind: "ssh", User: u, Host: h, Port: port, Dataset: ds}, nil
 	}
 	if strings.Contains(s, "@") {
-		return config.ReplTarget{}, fmt.Errorf("--to: user@host:pool/dataset, or pool/dataset here")
+		return config.ReplTarget{}, fmt.Errorf("--to: user@host:pool/dataset, or pool/dataset here (for Btrfs subvolumes, a folder: user@host:/mnt/cold/nas)")
 	}
 	return config.ReplTarget{Kind: "local", Dataset: s}, nil
 }
@@ -169,6 +185,13 @@ func Describe(p config.ReplicationPlan) string {
 }
 
 // runCommands is what a run does, for the review and the job.
+func (m *Manager) runCommands(ctx context.Context, p config.ReplicationPlan) []string {
+	if p.Btrfs() {
+		return btrfsCommands(p, mounts(ctx, m.Subvols, p))
+	}
+	return runCommands(p)
+}
+
 func runCommands(p config.ReplicationPlan) []string {
 	r := ""
 	if p.Recursive {
@@ -217,6 +240,8 @@ type Overview struct {
 	Plans []PlanView `json:"plans"`
 	// Datasets: the ZFS datasets here, to pick from.
 	Datasets []string `json:"datasets"`
+	// Subvolumes: the Btrfs subvolumes here, as <pool>/<path>, to pick from.
+	Subvolumes []string `json:"subvolumes"`
 	// Key: Packrat's SSH public key (to add on a target host), once made.
 	Key string `json:"key,omitempty"`
 }
@@ -248,13 +273,16 @@ func (m *Manager) Read(ctx context.Context, fresh bool) (*Overview, error) {
 	if err != nil {
 		return nil, err
 	}
-	ov := &Overview{Plans: []PlanView{}, Datasets: []string{}}
+	ov := &Overview{Plans: []PlanView{}, Datasets: []string{}, Subvolumes: []string{}}
+	if m.Subvols != nil {
+		ov.Subvolumes = m.Subvols.All(ctx)
+	}
 	if m.SSH != nil {
 		ov.Key = m.SSH.PublicKey()
 	}
 	replicas := map[string]bool{}
 	for _, p := range cfg.Replication {
-		if p.Target.Kind == "local" {
+		if p.Target.Kind == "local" && !p.Btrfs() {
 			replicas[p.Target.Dataset] = true
 		}
 	}
@@ -284,6 +312,9 @@ func (m *Manager) Read(ctx context.Context, fresh bool) (*Overview, error) {
 	ov.Plans = make([]PlanView, len(cfg.Replication))
 	var wg sync.WaitGroup
 	for i, p := range cfg.Replication {
+		if p.Datasets == nil {
+			p.Datasets = []string{}
+		}
 		v := PlanView{ReplicationPlan: p, Revision: revision(p), Where: Where(p.Target), Schedule: Describe(p), KeepText: snapshots.KeepText(p.Keep), Points: []Point{}}
 		if t, ok := Next(p, m.now()); ok && p.Enabled {
 			v.Next = &t
@@ -333,6 +364,9 @@ var (
 
 // readPoints asks the target for a plan's restore points.
 func (m *Manager) readPoints(ctx context.Context, p config.ReplicationPlan) cached {
+	if p.Btrfs() {
+		return m.btrfsPoints(ctx, p)
+	}
 	c := cached{points: []Point{}}
 	if len(p.Datasets) > 0 {
 		if p.Target.Kind == "linked" {
@@ -543,7 +577,7 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 	switch q.Action {
 	case "create", "set":
 		p := q.ReplicationPlan
-		p.Datasets = slices.Clone(p.Datasets)
+		p.Datasets, p.Subvolumes = slices.Clone(p.Datasets), slices.Clone(p.Subvolumes)
 		if q.Action == "create" {
 			if i >= 0 {
 				return nil, inputErr("there is already a replication plan called %s", q.Name)
@@ -590,10 +624,10 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 			}
 			pl.Notes = append(pl.Notes, a.Notes...)
 			pl.Warnings = append(pl.Warnings, a.Warnings...)
-			if p.Target.User != "root" {
+			if p.Target.User != "root" && !p.Btrfs() {
 				pl.Notes = append(pl.Notes, "On "+p.Target.Host+", "+p.Target.User+" runs zfs receive and zfs destroy (only this plan's snapshots), so it needs those rights there, for example: zfs allow -u "+p.Target.User+" create,mount,receive,destroy,readonly,mountpoint "+p.Target.Dataset)
 			}
-			if a.Trusted && len(a.Cmds) == 0 {
+			if a.Trusted && a.KnownHost == "" && len(a.Cmds) == 0 {
 				checks = m.checkTargets(ctx, p)
 			}
 		default:
@@ -608,8 +642,13 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		if pl.linked != nil {
 			shown.Target = pl.target
 		}
-		pl.Commands = append(pl.Commands, runCommands(shown)...)
+		pl.Commands = append(pl.Commands, m.runCommands(ctx, shown)...)
 		pl.Pkr = pkr(q.Action, p)
+		if p.Btrfs() {
+			n, w := m.btrfsNotes(ctx, p)
+			pl.Notes, pl.Warnings = append(pl.Notes, n...), append(pl.Warnings, w...)
+			break
+		}
 		var arrive []string
 		for _, d := range p.Datasets {
 			arrive = append(arrive, TargetOf(p, d))
@@ -650,6 +689,10 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		p := cfg.Replication[i]
 		cfg.Replication = slices.Delete(cfg.Replication, i, i+1)
 		pl.Pkr = "pkr replication delete " + q.Name
+		if p.Btrfs() {
+			pl.Notes = append(pl.Notes, "Packrat stops replicating. The copies on "+Where(p.Target)+" stay, and so does the newest packrat-repl-"+q.Name+"-… snapshot of each subvolume here, in its pool's .snapshots folder: delete them yourself when you no longer need them.")
+			break
+		}
 		pl.Notes = append(pl.Notes, "Packrat stops replicating. The copies on "+Where(p.Target)+" stay, and so does the newest @packrat-repl-"+q.Name+"-… snapshot of each dataset here: destroy them yourself when you no longer need them.")
 	default:
 		return nil, inputErr("unknown action %q (create, set, delete)", q.Action)
@@ -671,6 +714,12 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 // already where a source would arrive must be this plan's copy. What it
 // finds are warnings (a host may be down now and up at run time).
 func (m *Manager) checkTargets(ctx context.Context, p config.ReplicationPlan) []string {
+	if p.Btrfs() {
+		if err := btrfsFolder(ctx, m.Host, p.Target); err != nil {
+			return []string{"Runs fail as it is now: " + strings.TrimRight(err.Error(), ".") + "."}
+		}
+		return nil
+	}
 	c := Zfs(p.Target, "list", "-H", "-o", "name", p.Target.Dataset)
 	if _, err := m.Host.Run(ctx, c[0], c[1:]...); err != nil {
 		err = explain(p.Target, err)
@@ -693,6 +742,12 @@ func (m *Manager) checkTargets(ctx context.Context, p config.ReplicationPlan) []
 func (m *Manager) valid(ctx context.Context, p *config.ReplicationPlan, all []config.ReplicationPlan, self int) error {
 	if !sys.SyncName(p.Name) {
 		return inputErr("%q can't be a plan name: lowercase letters, digits and -, up to 31", p.Name)
+	}
+	if p.Btrfs() || p.Target.Path != "" {
+		if err := m.validBtrfs(ctx, p); err != nil {
+			return err
+		}
+		return m.validRest(p, all, self)
 	}
 	if len(p.Datasets) == 0 {
 		return inputErr("choose at least one dataset to replicate")
@@ -770,8 +825,8 @@ func (m *Manager) validRest(p *config.ReplicationPlan, all []config.ReplicationP
 		if b, clash := linkedClash(*p, o); clash {
 			return inputErr("the plan %s already sends a dataset called %s to %s", o.Name, b, t.System)
 		}
-		for _, d := range p.Datasets {
-			for _, od := range o.Datasets {
+		for _, d := range p.Sources() {
+			for _, od := range o.Sources() {
 				if t.Kind != "linked" && o.Target.Kind == t.Kind && o.Target.Host == t.Host && TargetOf(o, od) == TargetOf(*p, d) {
 					return inputErr("the plan %s already replicates to %s", o.Name, TargetOf(*p, d))
 				}
@@ -802,6 +857,9 @@ func (m *Manager) validRest(p *config.ReplicationPlan, all []config.ReplicationP
 
 func pkr(action string, p config.ReplicationPlan) string {
 	s := "pkr replication " + action + " " + p.Name + " --datasets " + strings.Join(p.Datasets, ",")
+	if p.Btrfs() {
+		s = "pkr replication " + action + " " + p.Name + " --subvolumes " + strings.Join(p.Subvolumes, ",")
+	}
 	if p.Recursive {
 		s += " --recursive"
 	}
@@ -961,7 +1019,7 @@ func (m *Manager) Prepare(name string) (string, []string, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	return "Replicate · " + name, runCommands(p), nil
+	return "Replicate · " + name, m.runCommands(context.Background(), p), nil
 }
 
 // Revision identifies what a plan's runs are made of (not its schedule):
@@ -977,11 +1035,12 @@ func (m *Manager) Revision(name string) string {
 
 func revision(p config.ReplicationPlan) string {
 	b, _ := json.Marshal(struct {
-		Datasets  []string
-		Recursive bool
-		Target    config.ReplTarget
-		Keep      config.Keep
-	}{p.Datasets, p.Recursive, p.Target, p.Keep})
+		Datasets   []string
+		Recursive  bool
+		Target     config.ReplTarget
+		Keep       config.Keep
+		Subvolumes []string `json:",omitempty"` // left out for ZFS: older jobs keep their revision
+	}{p.Datasets, p.Recursive, p.Target, p.Keep, p.Subvolumes})
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:8])
 }
@@ -994,7 +1053,7 @@ func (m *Manager) Reserves(name string) []string {
 		return nil
 	}
 	var out []string
-	for _, d := range p.Datasets {
+	for _, d := range p.Sources() {
 		t := TargetOf(p, d)
 		if p.Target.Kind == "ssh" {
 			t = p.Target.Host + ":" + t

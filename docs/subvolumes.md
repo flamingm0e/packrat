@@ -59,7 +59,7 @@ What Packrat will run:
       snapshot plan btr: fastPool/photos → fastPool/album
 ```
 
-**Delete…** deletes the subvolume and the subvolumes inside it, for good, after you type `<pool>/<path>`. Its snapshots stay unless you tick **delete them too** (`--with-snapshots`). A Packrat share on it blocks the delete: **Stop sharing…** in the plan first. A snapshot can be deleted from a terminal (`pkr subvolume delete <pool>/.snapshots/…`).
+**Delete…** deletes the subvolume and the subvolumes inside it, for good, after you type `<pool>/<path>`. Its snapshots stay unless you tick **delete them too** (`--with-snapshots`). A Packrat share on it blocks the delete: **Stop sharing…** in the plan first. A snapshot can be deleted from a terminal (`pkr subvolume delete <pool>/.snapshots/…`), except one a [replication plan](backups.md#replicate-btrfs-subvolumes) made here: the plan's next run starts from it, and the plan removes its own.
 
 The backup plans and sync jobs that use it are updated once it's gone (not when you delete only a snapshot), and the plan shows how (under `~ /etc/packrat/backups.toml` and `~ /etc/packrat/syncs.toml`):
 

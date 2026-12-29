@@ -802,7 +802,11 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		pl.Files = append(pl.Files, FileChange{Path: f.Path, Diff: f.Diff})
 	}
 	pl.Notes = append(pl.Notes, sp.Notes...)
-	if pl.fw, err = firewall.MakePlan(ctx, m.Host, m.Platform, m.Store, firewall.Want(pl.cfg, st.accounts)); err != nil {
+	pcs, err := m.Store.Computers()
+	if err != nil {
+		return nil, err
+	}
+	if pl.fw, err = firewall.MakePlan(ctx, m.Host, m.Platform, m.Store, firewall.Want(pl.cfg, st.accounts, pcs)); err != nil {
 		return nil, err
 	}
 	pl.extra = append(pl.extra, pl.fw.Steps...)

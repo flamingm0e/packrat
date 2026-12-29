@@ -98,7 +98,7 @@ type UpdateRequest struct {
 // checks, syncs, rebuilds, backups, sync jobs and SMART tests.
 func longJob(j *Job) bool {
 	switch j.Kind {
-	case "scrub", "trim", "check", "sync", "disk", "restic", "restic-check", "restic-unlock", "restic-restore", "replication", "rsync", "smart":
+	case "scrub", "trim", "check", "sync", "disk", "restic", "restic-check", "restic-unlock", "restic-restore", "restic-copy", "restic-test", "replication", "rsync", "smart":
 		return true
 	}
 	return false

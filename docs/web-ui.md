@@ -99,7 +99,7 @@ A disk in no pool has a **Not in a pool** card (**Format or mount…** on Storag
 
 ## Backups, sync jobs and Docker
 
-**Backups** lists the snapshot, replication and restic plans with their schedule, retention, last run and restore points, the sync jobs (which open on **Sync jobs**), and the snapshot schedules and snapshots of other tools. See [Backups](backups.md).
+**Backups** lists the snapshot, replication, restic and Borg plans with their schedule, retention, last run and restore points, the sync jobs (which open on **Sync jobs**), and the snapshot schedules and snapshots of other tools. See [Backups](backups.md).
 
 **Sync jobs** lists the rsync and rclone jobs with both sides, schedule and last run, tests connections, and shows Packrat's SSH key for them. See [Sync jobs](sync.md).
 

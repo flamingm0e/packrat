@@ -296,5 +296,5 @@ func (m *Manager) AppsStep(name string, paths []string) ([]string, string, error
 		return nil, "", fmt.Errorf("nothing to back up")
 	}
 	p.Sources, p.Stacks = paths, nil
-	return append([]string{"restic"}, m.backupOf(p)...), envFile(p), nil
+	return append([]string{of(p.Repo).name()}, m.backupOf(p)...), envFile(p), nil
 }

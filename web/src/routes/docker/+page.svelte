@@ -11,6 +11,7 @@
 	import { bytes } from '#lib/format.js';
 	import DockerResources from '#lib/DockerResources.svelte';
 	import ComposeEditor from '#lib/ComposeEditor.svelte';
+	import EnvEditor from '#lib/EnvEditor.svelte';
 	import TerminalCard from '#lib/TerminalCard.svelte';
 	import Modal from '#lib/Modal.svelte';
 	import StackUpdates from '#lib/StackUpdates.svelte';
@@ -416,6 +417,7 @@
 			{#if term && cur.containers.some((x) => x.name === term.name)}<TerminalCard container={term} onclose={() => (term = null)} />{/if}
 			<div class="two">
 				<ComposeEditor stack={cur} {readOnly} {ago} onsaved={load} />
+				{#if cur.managed}<EnvEditor stack={cur} {readOnly} onsaved={load} />{/if}
 				{#if cur.managed && ov.updates}
 					<section class="card" aria-labelledby="upd-h">
 						<h2 id="upd-h">Updates</h2>

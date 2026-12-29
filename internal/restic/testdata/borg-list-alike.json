@@ -1,0 +1,84 @@
+{
+    "archives": [
+        {
+            "archive": "laptop-2026-01-02",
+            "barchive": "laptop-2026-01-02",
+            "command_line": [
+                "borg",
+                "create",
+                "--exclude",
+                "/home/alex/.cache",
+                "/srv/old::laptop-2026-01-02",
+                "/home/alex"
+            ],
+            "hostname": "old-nas",
+            "id": "b7673c1511111111111111111111111111111111111111111111111111111111",
+            "name": "laptop-2026-01-02",
+            "start": "2026-01-02T10:00:00.000000",
+            "time": "2026-01-02T10:00:00.000000"
+        },
+        {
+            "archive": "piped",
+            "barchive": "piped",
+            "command_line": [
+                "borg",
+                "create",
+                "--stdin-name",
+                "dump.sql",
+                "/srv/old::piped",
+                "-"
+            ],
+            "hostname": "old-nas",
+            "id": "2222222222222222222222222222222222222222222222222222222222222222",
+            "name": "piped",
+            "start": "2026-01-03T10:00:00.000000",
+            "time": "2026-01-03T10:00:00.000000"
+        },
+        {
+            "archive": "packrat-docs.vault-01.20261229-182657",
+            "barchive": "packrat-docs.vault-01.20261229-182657",
+            "command_line": [
+                "/usr/bin/borg",
+                "--log-json",
+                "create",
+                "--json",
+                "--compression=auto,zstd",
+                "--exclude=sh:tank/docs/tmp",
+                "/tank/borg::packrat-docs.vault-01.{now:%Y%m%d-%H%M%S}",
+                "/tank/docs",
+                "/tank/photos"
+            ],
+            "hostname": "vault-01.local",
+            "id": "b7673c15ce9eeac9500d3c11783644bb9bb3164d9c1db7d6eba10fe6539ff3e1",
+            "name": "packrat-docs.vault-01.20261229-182657",
+            "start": "2026-12-29T18:26:57.000000",
+            "time": "2026-12-29T18:26:57.000000"
+        },
+        {
+            "archive": "packrat-docs.vault-01.20261229-190000.checkpoint",
+            "barchive": "packrat-docs.vault-01.20261229-190000.checkpoint",
+            "command_line": [
+                "/usr/bin/borg",
+                "--log-json",
+                "create",
+                "--json",
+                "--compression=auto,zstd",
+                "/tank/borg::x",
+                "/tank/docs"
+            ],
+            "hostname": "vault-01.local",
+            "id": "3333333333333333333333333333333333333333333333333333333333333333",
+            "name": "packrat-docs.vault-01.20261229-190000.checkpoint",
+            "start": "2026-12-29T19:00:00.000000",
+            "time": "2026-12-29T19:00:00.000000"
+        }
+    ],
+    "encryption": {
+        "mode": "repokey-blake2"
+    },
+    "repository": {
+        "id": "7979797979797979797979797979797979797979797979797979797979797979",
+        "last_modified": "2026-12-29T18:26:57.000000",
+        "location": "/tank/borg"
+    }
+}

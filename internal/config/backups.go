@@ -21,6 +21,8 @@ type Backups struct {
 	// Repos are the restic repositories, set up once and picked by plans
 	// (owner, 2026-12-16, Phase 13).
 	Repos []ResticRepo `toml:"restic_repo"`
+	// Copies copy a repository's snapshots to a second one (Phase 24).
+	Copies []ResticCopy `toml:"restic_copy,omitempty"`
 	// ResticNote says what the move to repositories did (plans that
 	// shared a repository were joined), until it's dismissed.
 	ResticNote  string            `toml:"restic_note,omitempty"`
@@ -155,12 +157,44 @@ func (b Backups) Repo(name string) (ResticRepo, bool) {
 	return ResticRepo{}, false
 }
 
+// ResticCopy copies plans' snapshots from the repository they back up to
+// (From) to a second one (To) with restic copy, without reading the source
+// folders again (Phase 24 part 1). The second repository has its own
+// password, and its own Keep for what was copied.
+type ResticCopy struct {
+	Name string `toml:"name" json:"name"`
+	From string `toml:"from" json:"from"`
+	To   string `toml:"to" json:"to"`
+	// Plans are the ones copied; none: every plan that backs up to From.
+	Plans   []string `toml:"plans,omitempty" json:"plans"`
+	Every   string   `toml:"every" json:"every"` // after (each backup to From), hourly, daily (at Time), manual
+	Time    string   `toml:"time,omitempty" json:"time,omitempty"`
+	Enabled bool     `toml:"enabled" json:"enabled"`
+	Keep    Keep     `toml:"keep" json:"keep"`
+	Created string   `toml:"created,omitempty" json:"created,omitempty"`
+}
+
+// CopiedPlans are the plans a copy takes: those it names, or all, that
+// back up to its source.
+func (b Backups) CopiedPlans(c ResticCopy) []string {
+	out := []string{}
+	for _, p := range b.Restic {
+		if p.Repository == c.From && (len(c.Plans) == 0 || slices.Contains(c.Plans, p.Name)) {
+			out = append(out, p.Name)
+		}
+	}
+	return out
+}
+
 // ReplicationPlan sends ZFS datasets with zfs send/receive to a dataset on
 // another pool here or on another host over SSH (owner, 2026-12-07). Each
 // dataset arrives as Target.Dataset/<its last name part>.
 type ReplicationPlan struct {
 	Name     string   `toml:"name" json:"name"`
 	Datasets []string `toml:"datasets" json:"datasets"`
+	// Subvolumes: instead of Datasets, Btrfs subvolumes as <pool>/<path>,
+	// sent with btrfs send to the folder Target.Path (Phase 24).
+	Subvolumes []string `toml:"subvolumes,omitempty" json:"subvolumes,omitempty"`
 	// Recursive: with every dataset inside them (zfs send -R).
 	Recursive bool       `toml:"recursive" json:"recursive"`
 	Target    ReplTarget `toml:"target" json:"target"`
@@ -172,6 +206,25 @@ type ReplicationPlan struct {
 	Created string `toml:"created,omitempty" json:"created,omitempty"`
 }
 
+// Btrfs: the plan sends Btrfs subvolumes, not ZFS datasets.
+func (p ReplicationPlan) Btrfs() bool { return len(p.Subvolumes) > 0 }
+
+// Sources are the plan's datasets or subvolumes.
+func (p ReplicationPlan) Sources() []string {
+	if p.Btrfs() {
+		return p.Subvolumes
+	}
+	return p.Datasets
+}
+
+// Place is the dataset or folder there.
+func (t ReplTarget) Place() string {
+	if t.Path != "" {
+		return t.Path
+	}
+	return t.Dataset
+}
+
 // ReplTarget is where a replication plan sends its datasets.
 type ReplTarget struct {
 	Kind    string `toml:"kind" json:"kind"`                     // local, ssh, linked
@@ -179,6 +232,7 @@ type ReplTarget struct {
 	Port    int    `toml:"port,omitempty" json:"port,omitempty"` // ssh; 0 is 22
 	User    string `toml:"user,omitempty" json:"user,omitempty"` // ssh
 	Dataset string `toml:"dataset" json:"dataset"`               // the parent dataset there
+	Path    string `toml:"path,omitempty" json:"path,omitempty"` // Btrfs: the folder there, instead of Dataset
 	// System: linked, the linked system's name (Phase 20). Its address,
 	// account and SSH port come from the link when they're needed.
 	System string `toml:"system,omitempty" json:"system,omitempty"`
@@ -215,6 +269,9 @@ type ResticPlan struct {
 	// (Frequent is --keep-last).
 	Keep    Keep   `toml:"keep" json:"keep"`
 	Created string `toml:"created,omitempty" json:"created,omitempty"`
+	// Test: how often a part of the newest snapshot is restored to a
+	// scratch folder and checked: "monthly", or "" (off; Phase 24).
+	Test string `toml:"test,omitempty" json:"test,omitempty"`
 }
 
 // PlanStack is a stack a restic plan backs up. Folders and LeftOut are its
@@ -245,7 +302,10 @@ func (p ResticPlan) Reads() []string {
 
 // Repo is where a restic plan stores its backups.
 type Repo struct {
-	Kind     string `toml:"kind" json:"kind"`                             // local, s3, b2, rclone, rest; linked: a linked system's, for the settings backup only
+	// Program: borg; none is restic (Phase 24 part 4). A repository's is for
+	// good: another program can't read it.
+	Program  string `toml:"program,omitempty" json:"program,omitempty"`
+	Kind     string `toml:"kind" json:"kind"`                             // borg: local, ssh; restic: local, s3, b2, rclone, rest; linked: a linked system's, for the settings backup only
 	Path     string `toml:"path,omitempty" json:"path,omitempty"`         // local; rclone: the path on the remote
 	Remote   string `toml:"remote,omitempty" json:"remote,omitempty"`     // rclone: the remote (#115)
 	Endpoint string `toml:"endpoint,omitempty" json:"endpoint,omitempty"` // s3: https://host[:port]
@@ -257,7 +317,12 @@ type Repo struct {
 	// CACert: rest, the server's certificate is checked against its own
 	// (restic-<plan>.cacert in /etc/packrat/secrets), for a self-signed one.
 	CACert bool `toml:"cacert,omitempty" json:"cacert,omitempty"`
-	// AppendOnly: rest, the server refuses deletes (rest-server
+	// User, Host and Port: ssh, another machine with Borg on it. Path is
+	// the folder there, or ./folder or ~/folder from the user's home.
+	User string `toml:"user,omitempty" json:"user,omitempty"`
+	Host string `toml:"host,omitempty" json:"host,omitempty"`
+	Port int    `toml:"port,omitempty" json:"port,omitempty"`
+	// AppendOnly: rest and ssh, the server refuses deletes (rest-server
 	// --append-only), so runs skip forget --prune and keep everything.
 	AppendOnly bool `toml:"append_only,omitempty" json:"append_only,omitempty"`
 	// System: linked, and how its SSH is reached. Never saved here.
@@ -344,11 +409,23 @@ func (s *Store) MigrateRestic() (bool, error) {
 	return true, s.writeBackups(c)
 }
 
+// Tool is the repository's backup program, for people.
+func (r Repo) Tool() string {
+	if r.Program == "borg" {
+		return "Borg"
+	}
+	return "restic"
+}
+
 // RepoKey identifies where a repository is: two plans with the same key
 // write to the same repository.
 func RepoKey(r Repo) string {
 	trim := func(s string) string { return strings.Trim(s, "/") }
-	return strings.Join([]string{r.Kind, path.Clean("/" + r.Path), r.Remote, strings.TrimSuffix(r.Endpoint, "/"), r.Bucket, trim(r.Prefix), strings.TrimSuffix(r.URL, "/")}, "|")
+	p := path.Clean("/" + r.Path)
+	if r.Kind == "ssh" { // ./nas is in the user's home, not /nas
+		p = r.Path
+	}
+	return strings.Join([]string{r.Kind, p, r.Remote, strings.TrimSuffix(r.Endpoint, "/"), r.Bucket, trim(r.Prefix), strings.TrimSuffix(r.URL, "/"), r.User, r.Host, fmt.Sprint(r.Port)}, "|")
 }
 
 // migrateRestic moves each plan that holds its own repository (saved
@@ -429,6 +506,12 @@ func (s *Store) writeBackups(c Backups) error {
 			c.Restic[i].SourceFS = fs
 		}
 	}
+	// a copy whose repository went has nothing to copy, or nowhere to
+	c.Copies = slices.DeleteFunc(slices.Clone(c.Copies), func(x ResticCopy) bool {
+		_, from := c.Repo(x.From)
+		_, to := c.Repo(x.To)
+		return !from || !to
+	})
 	// a repository that went (its pool was destroyed) goes from the settings
 	// backup too; without any, it's off
 	if c.Settings != nil {

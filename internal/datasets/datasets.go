@@ -481,6 +481,16 @@ func (m *Manager) plan(ctx context.Context, q Request) (*Plan, error) {
 		if err != nil {
 			return nil, err
 		}
+		// other computers' backups (Phase 24)
+		pcs, err := m.Store.Computers()
+		if err != nil {
+			return nil, err
+		}
+		if names := pcs.HeldFor(q.Name); len(names) > 0 {
+			pl.Blocked = fmt.Sprintf("It holds the backups of %s. To remove them, use Backups › Other computers (pkr computers remove %s).", strings.Join(names, ", "), names[0])
+		} else if pcs.On && (pcs.Dataset == q.Name || strings.HasPrefix(pcs.Dataset, q.Name+"/")) {
+			pl.Blocked = "The restic server for other computers uses it: turn that off first, under Backups › Other computers (pkr computers off)."
+		}
 		if names, whole := c.HeldFor(q.Name); len(names) > 0 {
 			who := strings.Join(names, ", ")
 			switch {

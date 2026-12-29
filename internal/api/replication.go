@@ -32,6 +32,12 @@ func (s *Server) replicationOverview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ov)
 }
 
+// replicationSizes are the Btrfs subvolumes' sizes known now; it starts
+// measuring the others.
+func (s *Server) replicationSizes(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.Replication.Sizes(r.Context()))
+}
+
 // replicationSystems asks the linked systems which of them store this
 // NAS's copies: the targets to pick from.
 func (s *Server) replicationSystems(w http.ResponseWriter, r *http.Request) {

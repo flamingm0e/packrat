@@ -34,6 +34,11 @@ const newPlan = (n) => [clickExact('New plan'), 'new Promise((r) => setTimeout(r
 const type = (sel, t) => `(() => { const i = document.querySelector(${JSON.stringify(sel)}); i.value = ${JSON.stringify(t)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`;
 // beszelField(label, text): fill a field of the Beszel agent's form.
 const beszelField = (l, v) => `(() => { const i = [...document.querySelectorAll('.bz .field')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(l)})).querySelector('input'); i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`;
+// btrfsForm: a new replication plan of shelf/photos and shelf/apps.
+const btrfsForm = (name, host, folder) => [...newPlan(2), type('input[placeholder="e.g. backup-02"]', name), clickExact('Btrfs subvolumes'), 'new Promise((r) => setTimeout(r, 4000))',
+	...['shelf/photos', 'shelf/apps'].map((s) => `[...document.querySelectorAll('.svlist label')].find((l) => l.querySelector('.mono').textContent === '${s}').querySelector('input').click()`),
+	...(host ? [clickExact('Another host (SSH)'), 'new Promise((r) => setTimeout(r, 200))', type('input[placeholder="backup-02.lan"]', host)] : []),
+	type('input[placeholder="/mnt/cold/vault01"]', folder), 'new Promise((r) => setTimeout(r, 5000))'];
 // First-run setup: enter the setup code, or step on from the network step.
 const setupCode = [type('.codein', process.env.PACKRAT_SETUP_CODE || ''), click('Check code'), 'new Promise((r) => setTimeout(r, 2500))'];
 // Restoring a settings backup (Phase 18): PACKRAT_RESTORE_REPO is the REST
@@ -392,6 +397,31 @@ const SHOTS = [
 	// backups-repo: the repository local, shared by the plans local and drive;
 	// backups-repo-new: New plan › restic repository, to B2
 	{ name: 'backups-repo', extra: true, path: '/backups?repo=local', size: desk, theme: 'aurora', full: true },
+	// backups-second*, backups-test: main copied to offsite, and a plan's test restores (Phase 24), after
+	// dev/vm/scenarios/docs-second-copy.sh; the form copies main to usb as well
+	{ name: 'backups-second-new', extra: true, path: '/backups?repo=main', size: desk, theme: 'aurora', full: true,
+		steps: ['new Promise((r) => setTimeout(r, 2500))', clickExact('Copy to another repository…'), 'new Promise((r) => setTimeout(r, 600))', pickRepo('usb'), 'new Promise((r) => setTimeout(r, 3500))'] },
+	{ name: 'backups-second', extra: true, path: '/backups?repo=offsite', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 3500))'] },
+	{ name: 'backups-test', extra: true, path: '/backups?plan=docs', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 1500))'] },
+	// backups-computer*: other computers that back up here (Phase 24), after dev/vm/scenarios/docs-computers.sh.
+	// backups-computer-add really adds alex-laptop, and shows a made-up password in place of its own
+	{ name: 'backups-computers', extra: true, path: '/backups?computer=robin-laptop', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 1500))'] },
+	{ name: 'backups-computers-setup', extra: true, path: '/backups?computers=server', size: desk, theme: 'aurora', full: true,
+		steps: ['new Promise((r) => setTimeout(r, 1500))', clickExact('Settings'), 'new Promise((r) => setTimeout(r, 500))', labeled('Name or address', 'vault-01.lan'), clickExact('Review the plan'), 'new Promise((r) => setTimeout(r, 3000))'] },
+	{ name: 'backups-computers-phone', extra: true, path: '/backups?computer=robin-laptop', size: phone, theme: 'aurora', dark: true, full: true, steps: ['new Promise((r) => setTimeout(r, 1500))'] },
+	{ name: 'backups-computer-add', extra: true, path: '/backups', size: desk, theme: 'aurora', full: true,
+		steps: [...newPlan(6), type('input[placeholder="e.g. robin-laptop"]', 'alex-laptop'), clickExact('Review the plan'), 'new Promise((r) => setTimeout(r, 2500))', clickExact('Add alex-laptop'), 'new Promise((r) => setTimeout(r, 4000))',
+			`document.querySelectorAll('[data-secret]').forEach((e) => { const p = document.querySelector('dd[data-secret]').textContent; e.dataset.p = p; }); document.querySelectorAll('[data-secret]').forEach((e) => { e.textContent = e.textContent.replaceAll(e.dataset.p, 'k7Rm2xQv9TzLw4HnBc6YpJd3sFg8NeAu'); delete e.dataset.p; })`] },
+	// backups-borg*: Borg plans and repositories (Phase 24), after dev/vm/scenarios/docs-borg.sh
+	{ name: 'backups-borg', extra: true, path: '/backups?plan=papers', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 2500))'] },
+	{ name: 'backups-borg-repo', extra: true, path: '/backups?repo=borg-host', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 3500))'] },
+	{ name: 'backups-borg-new', extra: true, path: '/backups', size: desk, theme: 'aurora', full: true,
+		steps: [...newPlan(3), type('input[placeholder="e.g. offsite"]', 'photos'), `[...document.querySelectorAll('.progs label')].find((l) => l.textContent.trim().startsWith('Borg')).querySelector('input').click()`, 'new Promise((r) => setTimeout(r, 300))',
+			type('input.typed', '/NASPool/photos'), 'new Promise((r) => setTimeout(r, 200))', clickExact('Add'), 'new Promise((r) => setTimeout(r, 200))', pickRepo('borg-host'), 'new Promise((r) => setTimeout(r, 2500))'] },
+	{ name: 'backups-borg-repo-new', extra: true, path: '/backups', size: desk, theme: 'aurora', full: true,
+		steps: [...newPlan(5), type('input[placeholder="e.g. borg-host"]', 'old-nas'), clickExact('Another machine (SSH)'), 'new Promise((r) => setTimeout(r, 300))',
+			type('input[placeholder^="ssh://"]', 'ssh://borg@vault-02.lan:22/./nas'), `[...document.querySelectorAll('.pickone')].find((l) => l.textContent.trim().startsWith('It already exists')).querySelector('input').click()`, 'new Promise((r) => setTimeout(r, 300))',
+			type('input[type=password]', 'not-the-real-one'), 'new Promise((r) => setTimeout(r, 4000))'] },
 	// backups-locks: local with a stale lock and a live one (dev/vm/scenarios/restic-locks.sh), Unlock… reviewed (Phase 14)
 	{ name: 'backups-locks', extra: true, path: '/backups?repo=local', size: desk, theme: 'aurora', full: true,
 		steps: ['new Promise((r) => setTimeout(r, 3500))', clickExact('Unlock…'), 'new Promise((r) => setTimeout(r, 800))'] },
@@ -441,6 +471,11 @@ const SHOTS = [
 			`[...document.querySelectorAll('.dslist label')].find((l) => l.textContent.trim() === 'NASPool/photos').querySelector('input').click()`,
 			click('Another host (SSH)'), 'new Promise((r) => setTimeout(r, 200))', type('input[placeholder="backup-02.lan"]', '127.0.0.1'),
 			type('input[placeholder="rpool/vault01"]', 'NASPool/sshcopies'), 'new Promise((r) => setTimeout(r, 4000))'] },
+	// Btrfs subvolumes (Phase 24 part 3), after
+	// dev/vm/scenarios/docs-btrfs-replication.sh; the form waits for the
+	// subvolumes' sizes
+	{ name: 'backups-btrfs-new', extra: true, path: '/backups', size: desk, theme: 'aurora', full: true, steps: btrfsForm('cold-copy', 'backup-02', '/mnt/btrfs-cold/vault-02') },
+	{ name: 'backups-btrfs', extra: true, path: '/backups?plan=media-copy', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 2500))'] },
 	// Copies on a linked system (Phase 20; docs/backups.md, Screenshots): the
 	// photos-backup plan on the dev VM to vault-deb, which allows it; the
 	// -copies ones are taken on vault-deb (PACKRAT_URL)
@@ -467,6 +502,10 @@ const SHOTS = [
 		steps: ['new Promise((r) => setTimeout(r, 2000))', click('whoami'), 'new Promise((r) => setTimeout(r, 1500))', clickExact('Edit'), 'new Promise((r) => setTimeout(r, 500))', `(() => { const t = document.querySelector('textarea'); t.value = t.value.replace('8090:80', '8091:80').replace('restart: unless-stopped', 'restart: unless-stopped\\n    environment:\\n      WHOAMI_NAME: packrat'); t.dispatchEvent(new Event('input', { bubbles: true })); })()`] },
 	{ name: 'docker-compose-review', extra: true, path: '/docker', size: desk, theme: 'aurora', full: true,
 		steps: ['new Promise((r) => setTimeout(r, 2000))', click('whoami'), 'new Promise((r) => setTimeout(r, 1500))', clickExact('Edit'), 'new Promise((r) => setTimeout(r, 500))', `(() => { const t = document.querySelector('textarea'); t.value = t.value.replace('8090:80', '8091:80').replace('restart: unless-stopped', 'restart: unless-stopped\\n    environment:\\n      WHOAMI_NAME: packrat'); t.dispatchEvent(new Event('input', { bubbles: true })); })()`, click('Review…'), 'new Promise((r) => setTimeout(r, 2500))'] },
+	// notes' .env (docs/docker.md, Screenshots): its card, and the review of a new password
+	{ name: 'docker-env', extra: true, path: '/docker?stack=notes', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 2500))'] },
+	{ name: 'docker-env-review', extra: true, path: '/docker?stack=notes', size: desk, theme: 'aurora', full: true,
+		steps: ['new Promise((r) => setTimeout(r, 2500))', `[...document.querySelectorAll('.ee button')].find((b) => b.textContent.trim() === 'Edit').click()`, 'new Promise((r) => setTimeout(r, 1500))', `(() => { const t = document.querySelector('.ee textarea'); t.value = t.value.replace(/DB_PASSWORD=.*/, 'DB_PASSWORD=another-example') + 'LOG_LEVEL=info\\n'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`, click('Review…'), 'new Promise((r) => setTimeout(r, 4000))'] },
 	// Images, Volumes, Networks (docs/docker.md, Screenshots): an unused image, volume and LAN-clashing network
 	{ name: 'docker-images', extra: true, path: '/docker', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 1500))', clickExact('Images'), 'new Promise((r) => setTimeout(r, 2500))'] },
 	{ name: 'docker-volumes', extra: true, path: '/docker', size: desk, theme: 'aurora', full: true,

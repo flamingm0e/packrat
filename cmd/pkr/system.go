@@ -184,6 +184,8 @@ func cmdTools(c *client, out *printer) error {
 			st = "installed"
 		case t.Missing != "" && t.CanInstall:
 			st = "incomplete · pkr system tools install " + t.Key
+		case t.Optional && t.CanInstall:
+			st = "not installed (optional) · pkr system tools install " + t.Key
 		case t.CanInstall:
 			st = "missing · pkr system tools install " + t.Key
 		case len(t.Manual) > 0:
@@ -232,7 +234,7 @@ func cmdToolsInstall(c *client, out *printer, keys string, f poolFlags, mf maint
 		}
 		var ks []string
 		for _, t := range v.Tools {
-			if !t.Installed && t.CanInstall {
+			if !t.Installed && t.CanInstall && !t.Optional {
 				ks = append(ks, t.Key)
 			}
 		}
@@ -240,7 +242,7 @@ func cmdToolsInstall(c *client, out *printer, keys string, f poolFlags, mf maint
 			if out.json {
 				fmt.Println("{}")
 			} else {
-				fmt.Println("Every tool Packrat can install is installed.")
+				fmt.Println("No tool is missing.")
 			}
 			return nil
 		}

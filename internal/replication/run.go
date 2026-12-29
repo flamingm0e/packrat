@@ -30,15 +30,18 @@ var ErrPlanChanged = errors.New("the plan changed after this run was queued: run
 //	progress <percent>
 //	result <what the run did>
 //	warning <something to look at; the run still worked>
+//	sofar <how much was sent, when no percentage is known>
 const (
 	ProgressLine = "progress "
 	ResultLine   = "result "
 	WarningLine  = "warning "
+	// SentLine: how much was sent so far, when no percentage is known.
+	SentLine = "sofar "
 )
 
 // Run is one run of the plan name (packratd -replicate, in the job's unit),
 // if the plan still has the revision rev. It writes its log with out.
-func Run(ctx context.Context, h RunHost, store *config.Store, l Linked, name, rev string, now time.Time, out func(string)) error {
+func Run(ctx context.Context, h RunHost, store *config.Store, l Linked, sv Subvols, name, rev string, now time.Time, out func(string)) error {
 	cfg, err := store.Backups()
 	if err != nil {
 		return err
@@ -57,6 +60,17 @@ func Run(ctx context.Context, h RunHost, store *config.Store, l Linked, name, re
 		return ErrPlanChanged
 	}
 	r := &run{ctx: ctx, h: h, p: p, out: out, snap: sys.ReplSnapshotName(p.Name, now.In(tz.Local()).Format("20060102-150405"))}
+	if p.Btrfs() {
+		if err := r.subvolumes(sv); err != nil {
+			return err
+		}
+		what := fmt.Sprintf("%d subvolumes", len(p.Subvolumes))
+		if len(p.Subvolumes) == 1 {
+			what = p.Subvolumes[0]
+		}
+		out(fmt.Sprintf("%sReplicated %s to %s: %s sent (snapshot %s)", ResultLine, what, Where(p.Target), size(r.sent), r.snap))
+		return nil
+	}
 	if p.Target.Kind == "linked" {
 		// before the snapshot: a system that no longer stores copies
 		// leaves nothing behind here

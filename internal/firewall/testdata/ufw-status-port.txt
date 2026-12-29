@@ -1,0 +1,13 @@
+Status: active
+
+To                         Action      From
+--                         ------      ----
+22/tcp                     ALLOW       Anywhere                  
+8484/tcp                   ALLOW       Anywhere                  
+8210/tcp                   ALLOW       192.168.1.0/24             # packrat: tcp-8210
+8210/tcp                   ALLOW       192.168.50.0/24            # packrat: tcp-8210
+8210/tcp                   ALLOW       100.64.0.0/10              # packrat: tcp-8210
+22/tcp (v6)                ALLOW       Anywhere (v6)             
+8484/tcp (v6)              ALLOW       Anywhere (v6)             
+8210/tcp                   ALLOW       fd7a:115c:a1e0::/48        # packrat: tcp-8210
+

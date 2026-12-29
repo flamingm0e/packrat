@@ -87,6 +87,15 @@ func (m *Manager) Alerts(ctx context.Context) map[string]Alert {
 	}
 	for p, names := range late {
 		_, plan, _ := strings.Cut(p, "-")
+		if name, ok := strings.CutPrefix(p, "restic-copy."); ok {
+			last, _ := m.LastCopy(p, "restic-copy")
+			why := "Its last good run was " + days(now.Sub(last.At)) + " ago"
+			if now.Sub(last.At) <= Late { // it runs, but there is nothing new to copy
+				why = "It runs, but the backups it holds are old"
+			}
+			next.Alerts[p] = Alert{Title: "The second copy " + name + " is overdue", Detail: why + ". It copies " + and(names) + "."}
+			continue
+		}
 		task := map[string]string{"restic": "restic", "repl": "replication", "rsync": "rsync"}[strings.SplitN(p, "-", 2)[0]]
 		last, _ := m.LastCopy(p, task)
 		next.Alerts[p] = Alert{Title: "The copies " + plan + " makes are overdue",

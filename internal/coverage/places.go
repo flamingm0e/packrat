@@ -32,6 +32,8 @@ type places struct {
 	pools  []config.ManagedPool
 	mounts []appdata.Mount
 	disks  map[string]string // a single disk's mount point and name
+	// Btrfs subvolumes, as <pool>/<path>: read only when a plan sends some
+	subvols []string
 }
 
 // under: p is dir, or inside it.
@@ -102,6 +104,27 @@ func (ps places) dataset(dir string) string {
 		}
 	}
 	return name
+}
+
+// subvolume is the Btrfs subvolume that holds dir ("": none), and the ones
+// inside dir.
+func (ps places) subvolume(dir string) (holds string, inside []string) {
+	top := ""
+	for _, s := range ps.subvols {
+		name, rel, _ := strings.Cut(s, "/")
+		i := slices.IndexFunc(ps.inv.Pools, func(p inventory.Pool) bool { return p.Btrfs() && p.Name == name && p.Mountpoint != "" })
+		if i < 0 {
+			continue
+		}
+		at := path.Join(ps.inv.Pools[i].Mountpoint, rel)
+		switch {
+		case under(dir, at) && len(at) > len(top):
+			holds, top = s, at
+		case at != dir && under(at, dir):
+			inside = append(inside, s)
+		}
+	}
+	return holds, inside
 }
 
 // inside lists the datasets mounted below dir.
@@ -265,6 +288,8 @@ func (ps places) repo(rs []remotes.Remote, r config.ResticRepo) Dest {
 		ps.remote(&d, rs, r.Repo.Remote, r.Repo.Path)
 	case "rest":
 		server(&d, "REST server", hostOf(r.Repo.URL))
+	case "ssh":
+		server(&d, r.Repo.Tool()+" over SSH", r.Repo.Host)
 	}
 	return d
 }

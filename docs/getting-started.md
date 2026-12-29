@@ -26,6 +26,7 @@ The package (or the install script) installs Packrat only. Packrat installs Samb
 | ledmon (`ledctl`) | Blinking a disk's bay light | AlmaLinux |
 | rsync | rsync jobs, rsync over SSH, copying a disk's files when it's replaced (with `rsync-rrsync`) | AlmaLinux |
 | restic | Backups | EPEL |
+| Borg (optional) | [Borg plans](backups.md#borg-plans); installed with the first Borg repository | EPEL |
 
 By hand, as root (the same steps Packrat runs):
 

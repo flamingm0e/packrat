@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -749,6 +750,7 @@ func TestRsyncVanishedFilesKeepVersions(t *testing.T) {
 // fakeRestic's plans have revision "r1" unless rev says otherwise; plans
 // in appendOnly are on an append-only server.
 type fakeRestic struct {
+	program    string // the repository's (restic)
 	rev        map[string]string
 	appendOnly map[string]bool
 	following  map[string][]string
@@ -756,6 +758,7 @@ type fakeRestic struct {
 	holders    []string        // who holds the repository's locks (Phase 14)
 	repoRev    *string         // a repository's revision, when a test changes it (#369)
 	where      map[string]string
+	copies     map[string][]string          // a plan's second copies (Phase 24)
 	apps       func() (*appdata.Run, error) // a plan with stacks (Phase 18)
 	stops      []string
 	reach      []string // the settings go to a linked system (Phase 21)
@@ -786,7 +789,10 @@ func (fakeRestic) Due(from, to time.Time) ([]SnapshotSlot, error) { return nil, 
 func (fakeRestic) Prepare(name string, check bool) (string, []string, error) {
 	return "Backup · " + name, []string{"restic …"}, nil
 }
-func (fakeRestic) Step(name, step string) ([]string, string, error) {
+func (f fakeRestic) Step(name, step string) ([]string, string, error) {
+	if step == "unlock" && f.program == "borg" {
+		return nil, "", nil
+	}
 	name = strings.TrimPrefix(name, settingsRun) // its repository's secrets
 	return resticCmd(name), "/etc/packrat/secrets/restic-" + name + ".env", nil
 }
@@ -810,6 +816,7 @@ func (f fakeRestic) RepoRevision(string) string {
 }
 
 // RepoWhere: every repository is one place unless where says otherwise.
+func (f fakeRestic) RepoProgram(string) string { return cmp.Or(f.program, "restic") }
 func (f fakeRestic) RepoWhere(name string) string {
 	if w, ok := f.where[name]; ok {
 		return w

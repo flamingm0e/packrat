@@ -20,6 +20,8 @@
 	const cur = $derived(snapshots.find((s) => s.id === snap));
 	const cloud = $derived(repo.repo.kind !== 'local');
 	// the snapshot's own folders are its top
+	// (an archive another Borg client made may not say: then it's opened at /)
+	const topOf = (s) => (s?.paths.length === 1 ? s.paths[0] : s && !s.paths.length ? '/' : '');
 	const tops = $derived((cur?.paths ?? []).map((p) => ({ name: p, path: p, dir: true, now: '' })));
 	// the name, not repo: the page's refresh makes a new object of the same
 	// repository, which must not drop the picks or the review
@@ -37,8 +39,8 @@
 		api.resticLs(name, s, d).then((r) => { if (n === seq) nodes = r.nodes; }).catch((e) => { if (n === seq) { nodes = []; err = e.message; } }).finally(() => { if (n === seq) loading = false; });
 	});
 	// a restore point picked anew starts at its top
-	function pickSnap(id) { snap = id; dir = (snapshots.find((s) => s.id === id)?.paths.length === 1 ? snapshots.find((s) => s.id === id).paths[0] : ''); }
-	$effect(() => { if (cur && !dir && cur.paths.length === 1) dir = cur.paths[0]; });
+	function pickSnap(id) { snap = id; dir = topOf(snapshots.find((s) => s.id === id)); }
+	$effect(() => { if (cur && !dir) dir = topOf(cur); });
 	const shown = $derived(dir ? nodes : tops);
 	const crumbs = $derived(dir ? dir.split('/').filter(Boolean).map((n, i, a) => ({ label: n, to: '/' + a.slice(0, i + 1).join('/') })) : []);
 	const chosen = $derived(Object.keys(picked).filter((k) => picked[k]));
@@ -68,7 +70,7 @@
 	<div class="row" style="align-items: flex-end; flex-wrap: wrap; gap: 12px">
 		<div style="min-width: 0; flex: 1 1 280px">
 			<h2 id="rb-h" class="big-name">{cur ? when(cur.time) : 'Restore point'} <span class="mono small muted">{snap}</span></h2>
-			{#if cur}<p class="small muted" style="margin: 4px 0 0">{cur.plan ? `Plan ${cur.plan}` : `Another restic client (${cur.host})`} · <span class="mono">{cur.paths.join(', ')}</span>{cur.files ? ` · ${cur.files.toLocaleString()} files` : ''}</p>{/if}
+			{#if cur}<p class="small muted" style="margin: 4px 0 0">{cur.plan ? `Plan ${cur.plan}` : `Another ${repo.repo.program === 'borg' ? 'Borg' : 'restic'} client (${cur.host})`} · <span class="mono">{cur.paths.join(', ') || cur.archive}</span>{cur.files ? ` · ${cur.files.toLocaleString()} files` : ''}</p>{/if}
 		</div>
 		<label class="fld small">Restore point
 			<select value={snap} onchange={(e) => pickSnap(e.currentTarget.value)}>
@@ -80,7 +82,7 @@
 	{#if started}<p class="note ok row" role="status" style="gap: 12px; margin: 0"><span>Started job {started.id}: {started.title}.</span><a class="btn" style="margin-left: auto" href="/jobs">Jobs</a></p>{/if}
 
 	<nav aria-label="Folder" class="crumbs mono small">
-		<button onclick={() => (dir = cur?.paths.length === 1 ? cur.paths[0] : '')}>/</button>
+		<button onclick={() => (dir = topOf(cur))}>/</button>
 		{#each crumbs as c (c.to)}<span class="muted" aria-hidden="true">/</span><button onclick={() => (dir = c.to)} aria-current={c.to === dir ? 'page' : undefined}>{c.label}</button>{/each}
 	</nav>
 	{#if chosen.length && !loading}
@@ -100,8 +102,8 @@
 					<tr>
 						<td><input type="checkbox" aria-label="Pick {n.name}" disabled={loading} bind:checked={picked[n.path]} /></td>
 						<td class="mono">{#if n.dir}<button class="linkish mono" onclick={() => (dir = n.path)}>{n.name}/</button>{:else}{n.name}{/if}</td>
-						<td class="muted">{n.mtime ? when(n.mtime) : ''}</td>
-						<td class="mono small muted">{n.user ? `${n.user}:${n.group}` : n.uid !== undefined ? `${n.uid}:${n.gid}` : ''}</td>
+						<td class="muted">{n.mtime && !n.mtime.startsWith('0001') ? when(n.mtime) : ''}</td>
+						<td class="mono small muted">{n.mtime?.startsWith('0001') ? '' : `${n.user || (n.uid ?? 0)}:${n.group || (n.gid ?? 0)}`}</td>
 						<td class="muted" style="text-align: right">{n.dir ? '' : bytes(n.size)}</td>
 						<td>{#if nowTag[n.now]}<span class="pill {nowTag[n.now][1]}">{nowTag[n.now][0]}</span>{/if}</td>
 					</tr>

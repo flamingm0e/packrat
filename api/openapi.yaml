@@ -714,7 +714,7 @@ paths:
         "409": { description: "Read-only mode (code read_only), or it changed since it was reviewed (code plan_changed). Nothing was changed.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/restic:
     get:
-      summary: "restic backup plans: sources, repository, schedule, retention, next and last run, and the newest snapshots in the repository (read through restic, cached two minutes; fresh=1 reads again); whether restic is installed. Works in read-only mode."
+      summary: "Backup plans, restic's and Borg's (repo.program): sources, repository, schedule, retention, next and last run, and the newest snapshots in the repository (read through restic, cached two minutes; fresh=1 reads again); whether restic is installed. Works in read-only mode."
       operationId: resticOverview
       parameters: [{ name: fresh, in: query, schema: { type: string, enum: ["1"] } }]
       responses:
@@ -762,7 +762,7 @@ paths:
         "409": { description: "Read-only mode (code read_only), or the plan changed since it was reviewed (code plan_changed). Nothing was run.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/restic/repos/plan:
     post:
-      summary: "Plan a restic repository change (create, set, delete; dismiss the note). Setting one up installs restic if needed, writes its password (given, or made and shown once) and S3/B2 keys (or a REST server's login and certificate) root-only to /etc/packrat/secrets as restic-<name>.*, then opens the repository or creates it (restic init). Plans pick it by name. A repository can be removed only when no plan uses it; its data stays. Changes nothing; works in read-only mode."
+      summary: "Plan a repository change (create, set, delete; dismiss the note), restic's or Borg's (repo.program). A Borg repository (repokey-blake2 when Packrat makes it) is in a folder or on another machine over SSH; its password and settings are borg-<name>.password and .env. Setting one up installs restic if needed, writes its password (given, or made and shown once) and S3/B2 keys (or a REST server's login and certificate) root-only to /etc/packrat/secrets as restic-<name>.*, then opens the repository or creates it (restic init). Plans pick it by name. A repository can be removed only when no plan uses it; its data stays. Changes nothing; works in read-only mode."
       operationId: planResticRepo
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ResticRepoRequest" } } } }
       responses:
@@ -777,13 +777,30 @@ paths:
         "200": { description: Result, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean }, plan: { $ref: "#/components/schemas/ResticPlanChange" }, log: { type: array, items: { type: string } }, error: { type: string }, password: { type: string, description: "A repository password Packrat made: shown this once" }, repository: { type: string, enum: [created, existing] } } } } } }
         "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "409": { description: "Read-only mode (code read_only), or the plan changed since it was reviewed (code plan_changed). Nothing was run.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/restic/copies/plan:
+    post:
+      summary: "Plan a change to the second copies (create, set, delete; Phase 24): a repository's snapshots copied to another repository with restic copy, without reading the folders again. The second repository is one set up already, with its own password; its own rule (keep) removes copies only. Stopping a copy leaves what was copied. Changes nothing; works in read-only mode."
+      operationId: planResticCopy
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ResticCopyRequest" } } } }
+      responses:
+        "200": { description: Plan, content: { application/json: { schema: { $ref: "#/components/schemas/ResticCopyChange" } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/restic/copies/apply:
+    post:
+      summary: Apply a reviewed change to the second copies. Needs managing mode and the plan's revision. Run one now with POST /api/v1/jobs (task restic-copy).
+      operationId: applyResticCopy
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ResticCopyRequest" } } } }
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean }, plan: { $ref: "#/components/schemas/ResticCopyChange" }, log: { type: array, items: { type: string } }, error: { type: string } } } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Read-only mode (code read_only), or the plan changed since it was reviewed (code plan_changed). Nothing was run.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/restic/repos/{name}/snapshots:
     get:
-      summary: "A repository's restore points: every snapshot, newest first, with its plan (from the tag packrat-<plan>; none for another restic client's). Read with --no-lock, cached two minutes (fresh=1 reads again). Works in read-only mode."
+      summary: "A repository's restore points: every snapshot (Borg: archive, with its name in archive), newest first, with its plan (from the tag packrat-<plan>; none for another restic client's). Read with --no-lock, cached two minutes (fresh=1 reads again). Works in read-only mode."
       operationId: resticRepoSnapshots
       parameters: [{ name: name, in: path, required: true, schema: { type: string } }, { name: fresh, in: query, schema: { type: string, enum: ["1"] } }]
       responses:
-        "200": { description: Snapshots, content: { application/json: { schema: { type: object, properties: { repository: { type: string }, snapshots: { type: array, items: { type: object, properties: { id: { type: string }, full: { type: string }, time: { type: string, format: date-time }, paths: { type: array, items: { type: string } }, plan: { type: string }, host: { type: string }, added_bytes: { type: integer }, files: { type: integer }, size_bytes: { type: integer, format: int64 }, settings: { type: boolean, description: "A backup of a NAS's settings (host's): its files can be listed, not downloaded or restored one by one" } } } } } } } } }
+        "200": { description: Snapshots, content: { application/json: { schema: { type: object, properties: { repository: { type: string }, snapshots: { type: array, items: { type: object, properties: { id: { type: string }, full: { type: string }, archive: { type: string, description: "Borg: the archive's name" }, time: { type: string, format: date-time }, paths: { type: array, items: { type: string } }, plan: { type: string }, host: { type: string }, added_bytes: { type: integer }, files: { type: integer }, size_bytes: { type: integer, format: int64 }, settings: { type: boolean, description: "A backup of a NAS's settings (host's): its files can be listed, not downloaded or restored one by one" }, original: { type: string, description: "A copy: the snapshot it was copied from (Phase 24)" }, in_source: { type: boolean, description: "A copy: whether that snapshot is still in the repository it came from; absent when that isn't known" } } } } } } } } }
         "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/restic/repos/{name}/locks:
     get:
@@ -828,11 +845,17 @@ paths:
         "409": { description: "Read-only mode (code read_only), or the restore changed since it was reviewed (code plan_changed)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/replication:
     get:
-      summary: "ZFS replication plans: datasets, target (a dataset here or user@host:dataset over SSH), schedule, retention on the target, next and last run, and the newest restore points on the target (cached two minutes; fresh=1 reads again); the ZFS datasets here; Packrat's SSH public key. Works in read-only mode."
+      summary: "Replication plans: ZFS datasets or Btrfs subvolumes, target (a dataset here or user@host:dataset over SSH; for Btrfs a folder), schedule, retention on the target, next and last run, and the newest restore points on the target (cached two minutes; fresh=1 reads again); the ZFS datasets and the Btrfs subvolumes here; Packrat's SSH public key. Works in read-only mode."
       operationId: replicationOverview
       parameters: [{ name: fresh, in: query, schema: { type: string, enum: ["1"] } }]
       responses:
         "200": { description: Replication plans, content: { application/json: { schema: { $ref: "#/components/schemas/ReplicationOverview" } } } }
+  /api/v1/replication/sizes:
+    get:
+      summary: "The Btrfs subvolumes' sizes, so what a first run sends: { bytes: { shelf/photos: 1099511627776 }, measuring }. Each is without the subvolumes inside it. Btrfs walks every file for one, so they're measured in the background and kept an hour: while measuring is true, ask again for the rest. Works in read-only mode."
+      operationId: replicationSizes
+      responses:
+        "200": { description: "{ bytes, measuring }" }
   /api/v1/replication/systems:
     get:
       summary: "The linked systems as replication targets, asked now: name, color, access, how, ok (it stores this NAS's copies) or the reason why not, pool, dataset, free_bytes, limit, always_keep. Works in read-only mode."
@@ -1049,9 +1072,19 @@ paths:
       responses:
         "200": { description: Log text, content: { application/json: { schema: { type: object, properties: { log: { type: string } } } } } }
         "400": { description: Unknown stack, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/docker/env:
+    get:
+      summary: "A managed stack's .env (owner, 2026-12-29): its file, whether it exists, its variables' names, and hash, the base of an env change (none: no file yet). The text, with its values, only with values=1."
+      operationId: stackEnv
+      parameters:
+        - { name: stack, in: query, required: true, schema: { type: string } }
+        - { name: values, in: query, description: "1: also the file's text, passwords included", schema: { type: string, enum: ["1"] } }
+      responses:
+        "200": { description: The .env, content: { application/json: { schema: { type: object, properties: { file: { type: string }, exists: { type: boolean }, hash: { type: string }, names: { type: array, items: { type: string } }, text: { type: string } } } } } }
+        "400": { description: A stack Packrat doesn't manage, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/docker/plan:
     post:
-      summary: "Plan a stack change (create, edit, adopt, unmanage, start, stop, restart, redeploy, rollback, move, delete-old, delete). redeploy (Phase 17) updates a stack as a job, which others wait for: docker compose pull, a snapshot when the folder is a ZFS dataset or Btrfs subvolume of its own, docker compose up -d, then two minutes of watching the containers that ran before; the images from before are kept. The plan's update has what gets a newer image. rollback: point the tags at those images again and recreate the containers, as a job; refused with nothing kept, or when the compose file has pull_policy or another image. The plan's rollback has the images and the newest snapshot. delete (owner, 2026-12-22): docker compose down for a managed stack, and forget it; folder also deletes its own folder and volumes its own Docker volumes, each refused while something else uses it (volumes also when another stack's compose file names one, or when that can't be told); apply needs confirm, the stack's name. The plan's delete has what goes and what could. move (owner, 2026-12-22): copy a managed stack's folder to dir (a new or empty folder on a pool or a single disk, with new_dataset or new_subvolume as for create) while it runs, stop it, copy the last changes, rewrite full paths in its compose files and .env, and start it there; a job does it and goes back to the old folder if the stack doesn't run. The old folder stays. stacks_folder: name is Dockge, and the whole folder of its stacks moves, with its own DOCKGE_STACKS_DIR; stacks in it that Packrat doesn't manage are adopted. delete-old: delete the folder a moved stack came from, refused while any stack, container, mount or other job uses it; apply needs confirm, the stack's name, unless the folder is gone already. The plan's move has the folders, size, changes and what stays. edit (Phase 10): a managed stack's first compose file; compose (the new text), base (the stack's compose_hash when it was opened: refused if the file changed since), redeploy (docker compose up -d after saving); the plan carries check and diff, keeps the version before in /etc/packrat/backup (the last 10). Adopting records the stack where it is and runs nothing. create (#128): name, dir (a new or empty folder on a pool), compose (or template dockge|dockhand with port and stacks_dir), env, new_dataset (ZFS, <pool>/<path>) or new_subvolume (Btrfs, <pool>/<path>), open_port; the plan carries check {services, mounts placed on pools, devices} from docker compose config (the file on stdin, nothing written). Changes nothing; works in read-only mode."
+      summary: "Plan a stack change (create, edit, env, adopt, unmanage, start, stop, restart, redeploy, rollback, move, delete-old, delete). redeploy (Phase 17) updates a stack as a job, which others wait for: docker compose pull, a snapshot when the folder is a ZFS dataset or Btrfs subvolume of its own, docker compose up -d, then two minutes of watching the containers that ran before; the images from before are kept. The plan's update has what gets a newer image. rollback: point the tags at those images again and recreate the containers, as a job; refused with nothing kept, or when the compose file has pull_policy or another image. The plan's rollback has the images and the newest snapshot. delete (owner, 2026-12-22): docker compose down for a managed stack, and forget it; folder also deletes its own folder and volumes its own Docker volumes, each refused while something else uses it (volumes also when another stack's compose file names one, or when that can't be told); apply needs confirm, the stack's name. The plan's delete has what goes and what could. move (owner, 2026-12-22): copy a managed stack's folder to dir (a new or empty folder on a pool or a single disk, with new_dataset or new_subvolume as for create) while it runs, stop it, copy the last changes, rewrite full paths in its compose files and .env, and start it there; a job does it and goes back to the old folder if the stack doesn't run. The old folder stays. stacks_folder: name is Dockge, and the whole folder of its stacks moves, with its own DOCKGE_STACKS_DIR; stacks in it that Packrat doesn't manage are adopted. delete-old: delete the folder a moved stack came from, refused while any stack, container, mount or other job uses it; apply needs confirm, the stack's name, unless the folder is gone already. The plan's move has the folders, size, changes and what stays. edit (Phase 10): a managed stack's first compose file; compose (the new text), base (the stack's compose_hash when it was opened: refused if the file changed since), redeploy (docker compose up -d after saving); the plan carries check and diff, keeps the version before in /etc/packrat/backup (the last 10). env (owner, 2026-12-29): the same for the stack's .env; env (the new text), base (hash from GET /api/v1/docker/env), redeploy; diff names the variables that change, never their values. Adopting records the stack where it is and runs nothing. create (#128): name, dir (a new or empty folder on a pool), compose (or template dockge|dockhand with port and stacks_dir), env, new_dataset (ZFS, <pool>/<path>) or new_subvolume (Btrfs, <pool>/<path>), open_port; the plan carries check {services, mounts placed on pools, devices} from docker compose config (the file on stdin, nothing written). Changes nothing; works in read-only mode."
       operationId: planStack
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/StackRequest" } } } }
       responses:
@@ -1615,7 +1648,7 @@ paths:
       summary: "Storage tools: OpenZFS, mdadm, SnapRAID, mergerfs, smartmontools, Docker, each installed (with its version) or missing, whether Packrat can install it here, and build steps when it can't (SnapRAID). Works in read-only mode."
       operationId: getTools
       responses:
-        "200": { description: Tools, content: { application/json: { schema: { type: object, properties: { supported: { type: boolean }, secure_boot: { type: boolean, description: "the kernel is in lockdown: a ZFS module DKMS builds loads only once its key is enrolled, so installing ZFS doesn't load it" }, job: { type: integer }, tools: { type: array, items: { type: object, properties: { key: { type: string }, name: { type: string }, for: { type: string }, command: { type: string }, installed: { type: boolean }, version: { type: string }, can_install: { type: boolean }, manual: { type: array, items: { type: string } }, source: { type: string }, missing: { type: string }, unavailable: { type: string, description: "why this system can't use the tool at all (Btrfs on a kernel built without it): nothing to install, and a plan refuses it" }, tested: { type: string, description: "SnapRAID, mergerfs: the version Packrat installs by default" }, latest: { type: string, description: "upstream's newest release" }, newer: { type: boolean, description: "latest is newer than the installed (or tested) version: install it with latest in the plan request" }, untested: { type: boolean, description: "the installed version is newer than tested: go back with tested in the plan request" }, secure_boot: { type: string, enum: [unenrolled, pending], description: "ZFS: Secure Boot keeps the module from loading (enroll DKMS's key: POST /api/v1/system/tools/zfs-key/plan)" } } } } } } } } }
+        "200": { description: Tools, content: { application/json: { schema: { type: object, properties: { supported: { type: boolean }, secure_boot: { type: boolean, description: "the kernel is in lockdown: a ZFS module DKMS builds loads only once its key is enrolled, so installing ZFS doesn't load it" }, job: { type: integer }, tools: { type: array, items: { type: object, properties: { key: { type: string }, name: { type: string }, for: { type: string }, command: { type: string }, installed: { type: boolean }, version: { type: string }, can_install: { type: boolean }, manual: { type: array, items: { type: string } }, source: { type: string }, missing: { type: string }, optional: { type: boolean, description: "only for those who choose it (Borg, beside restic): not installed, it isn't missing" }, unavailable: { type: string, description: "why this system can't use the tool at all (Btrfs on a kernel built without it): nothing to install, and a plan refuses it" }, tested: { type: string, description: "SnapRAID, mergerfs: the version Packrat installs by default" }, latest: { type: string, description: "upstream's newest release" }, newer: { type: boolean, description: "latest is newer than the installed (or tested) version: install it with latest in the plan request" }, untested: { type: boolean, description: "the installed version is newer than tested: go back with tested in the plan request" }, secure_boot: { type: string, enum: [unenrolled, pending], description: "ZFS: Secure Boot keeps the module from loading (enroll DKMS's key: POST /api/v1/system/tools/zfs-key/plan)" } } } } } } } } }
   /api/v1/system/tools/plan:
     post:
       summary: "Review installing tools (install: zfs, mdadm, mergerfs, smart, docker): the commands, notes and warnings, the pkr line and a revision. Works in read-only mode."
@@ -2234,6 +2267,36 @@ paths:
         "400": { description: "invalid: not one of its datasets" }
         "403": { description: "peers_only" }
         "409": { description: "read_only" }
+  /api/v1/computers:
+    get:
+      summary: "The restic server other computers back up to (Phase 24): whether it's on and running, problem (what keeps it from working), its pool, dataset, port, host, address, certificate (the file a computer's restic needs; absent: the reverse proxy's, proxy_cert), from (who the firewall lets in), used_bytes; and per computer its state (ok, waiting for a first backup, overdue, full: over 90% of its space, off, unread), detail, space, limit_bytes, used_bytes, overdue_days (0: never), snapshots, newest (when the newest backup arrived), seen and added. pools and proxy_certs are what to choose from; rclone_needed: rclone isn't installed. Packrat can't read the backups: it counts restic's snapshot files. Works in read-only mode."
+      operationId: getComputers
+      responses:
+        "200": { description: "{ on, running, problem, pool, dataset, port, host, address, proxy_cert, certificate, from, used_bytes, computers, pools, proxy_certs, rclone_needed, time_zone }" }
+  /api/v1/computers/certificate:
+    get:
+      summary: The restic server's own certificate (PEM), to save on a computer for restic --cacert. Not a secret.
+      operationId: computersCertificate
+      responses:
+        "200": { description: The certificate (application/x-pem-file) }
+        "400": { description: "invalid: the server is off, or uses the reverse proxy's certificate", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/computers/plan:
+    post:
+      summary: "Plan a change to the restic server or its computers: { action: on (also changes its settings: pool, dataset (its name in the pool), port, host, cert (own, or a name of the reverse proxy's)), off (the backups and logins stay), add or set (name, space, a ZFS size like 500G, overdue_days, 0 for never), login (a new password; the old one stops working) or remove (deletes its backups) }. Answers the commands, notes, warnings, the pkr command, the address and a revision. Changes nothing; works in read-only mode."
+      operationId: planComputers
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ComputersRequest" } } } }
+      responses:
+        "200": { description: "{ action, name, dataset, address, commands, pkr, notes, warnings, revision }" }
+        "400": { description: "invalid: no such pool or computer, a port in use, a bad name or size, rclone isn't installed", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/computers/apply:
+    post:
+      summary: "Apply a reviewed change with its revision. add and login answer login ({ name, address, password, certificate, commands }): the password is in this answer only, and kept nowhere. remove needs confirm, the computer's name. Needs managing mode."
+      operationId: applyComputers
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ComputersRequest" } } } }
+      responses:
+        "200": { description: "{ ok, plan, log, error, login }" }
+        "400": { description: "invalid", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Read-only mode (code read_only), or something changed since the plan was reviewed (code plan_changed). Nothing was run.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/copies:
     get:
       summary: "Copies linked systems store here: per sender its permission (allowed, why not), state (ok, waiting, overdue, asks, off, unread), dataset, limit and space used, what's always kept, whether it may bring its copies back (read_back), whether its settings backup may go here (takes_settings), its plans with when their newest copy arrived, its datasets, and settings, its settings backup ({ allowed, on, time, copies, newest, used_bytes, overdue, detail }); asks when a system linked again under its name and whose the copies are is to be answered: { from (NAME@DATE), refused, old and now ({ linked_at, last_seen, addr, certificate }), readable, encrypted (dataset names), settings (its settings backup is here) }; and the ZFS pools here. Works in read-only mode."
@@ -2891,9 +2954,9 @@ components:
       type: object
       required: [task]
       properties:
-        pool: { type: string, description: "Managed pool ID or name; for task snapshot, the snapshot plan's name; for task rsync, the sync job's name; for restic, the restic plan's name, or settings@REPOSITORY for the settings backup; for restic-check and restic-unlock, the restic repository (or a plan whose repository it is); for replication, the replication plan's name" }
-        task: { type: string, enum: [scrub, trim, check, sync, smart-short, smart-long, snapshot, rsync, restic, restic-check, restic-unlock, replication], description: "restic-unlock (Phase 14) runs restic unlock, which removes stale locks only; refused on an append-only server. A restic-check, and a restic run before forget, removes stale locks first." }
-        revision: { type: string, description: "What was reviewed. Required to run tasks rsync, snapshot, replication, restic, restic-check and restic-unlock: the revision of the plan, repository or sync job in its overview, or of POST /api/v1/jobs/plan. Missing or stale: 400, and nothing is queued. Not used by the other tasks, nor by /jobs/plan." }
+        pool: { type: string, description: "Managed pool ID or name; for task snapshot, the snapshot plan's name; for task rsync, the sync job's name; for restic, the restic plan's name, or settings@REPOSITORY for the settings backup; for restic-check and restic-unlock, the restic repository (or a plan whose repository it is); for replication, the replication plan's name; for restic-copy, the second copy's name; for restic-test, the restic plan's name" }
+        task: { type: string, enum: [scrub, trim, check, sync, smart-short, smart-long, snapshot, rsync, restic, restic-check, restic-unlock, restic-copy, restic-test, replication], description: "restic-copy copies a repository to its second one, and restic-test restores up to 1 GB of a plan's newest snapshot to a scratch folder, checks it and removes it (Phase 24). restic-unlock (Phase 14) runs restic unlock, which removes stale locks only; refused on an append-only server. A restic-check, and a restic run before forget, removes stale locks first." }
+        revision: { type: string, description: "What was reviewed. Required to run tasks rsync, snapshot, replication, restic, restic-check, restic-unlock, restic-copy and restic-test: the revision of the plan, copy, repository or sync job in its overview, or of POST /api/v1/jobs/plan. Missing or stale: 400, and nothing is queued. Not used by the other tasks, nor by /jobs/plan." }
         disk: { type: string, description: SMART tests }
         force: { type: boolean, description: "sync: override the sync guard once" }
         full: { type: boolean, description: "restic-check: read all the data (restic check --read-data) instead of 5% (Phase 14)" }
@@ -2902,7 +2965,7 @@ components:
       properties:
         revision: { type: string, description: "What a manual run must have been shown (see JobRequest)" }
         id: { type: integer }
-        kind: { type: string, enum: [scrub, trim, check, sync, smart, snapshot, rsync, restic, restic-check, restic-unlock, restic-restore, replication] }
+        kind: { type: string, enum: [scrub, trim, check, sync, smart, snapshot, rsync, restic, restic-check, restic-unlock, restic-restore, restic-copy, restic-test, replication] }
         task: { type: string }
         pool: { type: string }
         pool_name: { type: string }
@@ -3729,6 +3792,7 @@ components:
                     last: { type: string, format: date-time, description: "Its last run that made the copy" }
                     note: { type: string }
                     late: { type: boolean }
+                    tested: { type: string, format: date-time, description: "A restic plan's last test restore that went well" }
               notes: { type: array, items: { type: string } }
               folders: { type: array, items: { type: string }, description: "What a new plan would back up" }
         destinations:
@@ -3780,19 +3844,24 @@ components:
         enabled: { type: boolean }
         excludes: { type: array, items: { type: string } }
         keep: { type: object, description: "restic forget --keep-last (frequent), --keep-hourly … --keep-yearly", properties: { frequent: { type: integer }, hourly: { type: integer }, daily: { type: integer }, weekly: { type: integer }, monthly: { type: integer }, yearly: { type: integer } } }
+        test: { type: string, enum: ["", monthly], description: "monthly: on the 1st at 04:10, restore up to 1 GB of the newest snapshot to a scratch folder and check it (Phase 24)" }
         created: { type: string, format: date-time }
     ResticLocation:
       type: object
       properties:
-        kind: { type: string, enum: [local, s3, b2, rclone, rest] }
+        program: { type: string, enum: [restic, borg], description: "The backup program (Phase 24): absent is restic. It can't be changed: another program can't read the repository" }
+        kind: { type: string, enum: [local, s3, b2, rclone, rest, ssh], description: "restic: local, s3, b2, rclone or rest; borg: local or ssh" }
         remote: { type: string, description: "rclone: the remote" }
-        path: { type: string, description: "local: a folder" }
+        path: { type: string, description: "local: a folder; ssh: a folder on that machine, or ./folder or ~/folder in the user's home there" }
+        user: { type: string, description: "ssh: who Packrat logs in as, with its own SSH key" }
+        host: { type: string, description: "ssh: the machine, which has Borg installed" }
+        port: { type: integer, description: "ssh: 22 when absent" }
         endpoint: { type: string, description: "s3: https://host[:port]" }
         bucket: { type: string }
         prefix: { type: string }
         url: { type: string, description: "rest: the server and the repository's path, like https://backup.lan:8000/nas/ (no login in it)" }
         cacert: { type: boolean, description: "rest: check the server against its own certificate (cacert_pem), for a self-signed one" }
-        append_only: { type: boolean, description: "rest: the server refuses deletes (rest-server --append-only): runs skip forget and prune, and plans keep everything" }
+        append_only: { type: boolean, description: "rest, ssh: the server refuses deletes (rest-server --append-only, borg serve --append-only): runs remove nothing, and plans keep everything" }
     ResticRepo:
       type: object
       properties:
@@ -3850,13 +3919,31 @@ components:
             cacert_pem: { type: string, description: "rest: the server's own certificate (PEM, 64 KiB at most), for repo.cacert; empty keeps the saved one" }
             no_login: { type: boolean, description: "rest: connect without a login, dropping a saved one; not with key_id and key. A saved login is only sent to the server (scheme, host and port) it was given for" }
             region: { type: string, description: "S3 region (optional)" }
+            match: { type: string, description: "create: when the repository doesn't exist yet, make it to match this one (restic init --copy-chunker-params), so a second copy of it stores what snapshots share once (Phase 24)" }
+            existing: { type: boolean, description: "Only open a repository that is there, with its password; never make one" }
+            trust_key: { type: string, description: "ssh: the fingerprint (SHA256:…) of the machine's host key the user checked. The plan's host_keys lists what an unknown machine shows, and public_key is Packrat's own, for its authorized_keys" }
             revision: { type: string }
     ResticOverview:
       type: object
       properties:
-        installed: { type: boolean }
+        installed: { type: boolean, description: restic }
         version: { type: string }
+        programs: { type: array, description: "The backup programs a plan can use, restic first (Phase 24)", items: { type: object, properties: { key: { type: string, enum: [restic, borg] }, title: { type: string }, installed: { type: boolean }, version: { type: string }, source: { type: string, description: Where Packrat installs it from } } } }
         note: { type: string, description: "What the move to repositories did (plans that shared one were joined), until dismissed" }
+        copies:
+          type: array
+          description: Second copies (Phase 24)
+          items:
+            allOf:
+              - { $ref: "#/components/schemas/ResticCopy" }
+              - type: object
+                properties:
+                  revision: { type: string, description: "The copy as shown: POST /api/v1/jobs with task restic-copy sends it" }
+                  copied: { type: array, items: { type: string }, description: The plans it copies now }
+                  schedule: { type: string }
+                  keep_text: { type: string }
+                  next: { type: string, format: date-time }
+                  last: { type: object, properties: { id: { type: integer }, state: { type: string }, outcome: { type: string }, result: { type: string }, finished: { type: string, format: date-time } } }
         repos:
           type: array
           items:
@@ -3887,6 +3974,57 @@ components:
                   snapshots: { type: array, items: { type: object, properties: { id: { type: string }, time: { type: string, format: date-time }, paths: { type: array, items: { type: string } }, added_bytes: { type: integer }, files: { type: integer } } } }
                   repo_error: { type: string }
                   reading: { type: boolean, description: "The repository hasn't answered within a few seconds (25 with fresh): snapshots are the ones read before, none the first time. The read goes on for up to 90 seconds; ask again." }
+                  next_test: { type: string, format: date-time }
+                  tests:
+                    type: array
+                    description: "The last 12 test restores, newest first (Phase 24)"
+                    items: { type: object, properties: { id: { type: integer, description: The job }, finished: { type: string, format: date-time }, state: { type: string, enum: [done, failed, canceled, skipped] }, outcome: { type: string }, result: { type: string }, snapshot: { type: string }, files: { type: integer }, bytes: { type: integer, format: int64 }, failed: { type: array, items: { type: string }, description: The first 100 files that didn't restore }, failed_count: { type: integer } } }
+    ResticCopy:
+      type: object
+      properties:
+        name: { type: string }
+        from: { type: string, description: "The repository it reads: one that plans back up to" }
+        to: { type: string, description: "The repository it writes: another one, set up already" }
+        plans: { type: array, items: { type: string }, description: "Only these of the plans that back up to from; none: every one" }
+        every: { type: string, enum: [after, hourly, daily, manual], description: "after: after each backup of one of its plans" }
+        time: { type: string, description: "daily: HH:MM" }
+        enabled: { type: boolean }
+        keep: { type: object, description: "What the second repository keeps of the copies, as a plan's keep; not on an append-only server", properties: { frequent: { type: integer }, hourly: { type: integer }, daily: { type: integer }, weekly: { type: integer }, monthly: { type: integer }, yearly: { type: integer } } }
+        created: { type: string, format: date-time }
+    ComputersRequest:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, enum: ["on", "off", add, set, login, remove] }
+        pool: { type: string }
+        dataset: { type: string, description: "on: the dataset's name in the pool (default computers)" }
+        port: { type: integer, description: "on: 1024 to 65535 (default 8210)" }
+        host: { type: string, description: "on: the name or address computers reach this NAS at (empty: as it is, or one that fits)" }
+        cert: { type: string, description: "on: own, or a name whose certificate the reverse proxy has (proved with DNS)" }
+        name: { type: string, description: "add, set, login, remove: the computer; also its login" }
+        space: { type: string, example: 500G }
+        overdue_days: { type: integer, description: "Warn after this many days without a backup; 0: never (default 3)" }
+        confirm: { type: string, description: "remove: the computer's name" }
+        revision: { type: string }
+    ResticCopyRequest:
+      allOf:
+        - { $ref: "#/components/schemas/ResticCopy" }
+        - type: object
+          required: [action, name]
+          properties:
+            action: { type: string, enum: [create, set, delete] }
+            revision: { type: string }
+    ResticCopyChange:
+      type: object
+      properties:
+        action: { type: string }
+        name: { type: string }
+        commands: { type: array, items: { type: string } }
+        pkr: { type: string }
+        notes: { type: array, items: { type: string } }
+        warnings: { type: array, items: { type: string } }
+        matched: { type: boolean, description: "The two repositories cut files at the same places, so what snapshots share is stored once in the second one too. Absent: one of them didn't answer" }
+        revision: { type: string }
     ResticRequest:
       allOf:
         - { $ref: "#/components/schemas/ResticPlan" }
@@ -3898,6 +4036,8 @@ components:
     ResticPlanChange:
       type: object
       properties:
+        host_keys: { type: array, description: "a repository over SSH: the keys a machine Packrat doesn't know shows; confirm one with trust_key", items: { type: object, properties: { type: { type: string }, fingerprint: { type: string } } } }
+        public_key: { type: string, description: "a repository over SSH: Packrat's own key, for that machine's authorized_keys (absent until it's made)" }
         stacks:
           type: array
           description: What the plan takes of each stack, and what its backup means for it
@@ -3914,6 +4054,7 @@ components:
       properties:
         name: { type: string }
         datasets: { type: array, items: { type: string }, description: "ZFS datasets here; each arrives as target.dataset/<its last name part>" }
+        subvolumes: { type: array, items: { type: string }, description: "Instead of datasets, Btrfs subvolumes here as <pool>/<path>, sent with btrfs send; each arrives in target.path/<its last name part>. Not to a linked system" }
         recursive: { type: boolean, description: "With every dataset inside them (zfs send -R)" }
         target:
           type: object
@@ -3924,6 +4065,7 @@ components:
             port: { type: integer, description: "ssh; 0 is 22" }
             user: { type: string }
             dataset: { type: string, description: "The parent dataset on the target" }
+            path: { type: string, description: "For subvolumes, instead of dataset: the folder on the target's Btrfs filesystem. It must exist; over SSH the user is root" }
         every: { type: string, enum: [manual, hourly, daily] }
         time: { type: string }
         enabled: { type: boolean }
@@ -3933,6 +4075,7 @@ components:
       type: object
       properties:
         datasets: { type: array, items: { type: string } }
+        subvolumes: { type: array, items: { type: string }, description: "The Btrfs subvolumes here, as <pool>/<path>" }
         key: { type: string, description: "Packrat's SSH public key, to add to authorized_keys on a target host" }
         plans:
           type: array
@@ -4282,8 +4425,12 @@ components:
       type: object
       required: [action]
       properties:
-        action: { type: string, enum: [create, edit, adopt, unmanage, start, stop, restart, redeploy, rollback, move, delete-old, delete] }
+        action: { type: string, enum: [create, edit, env, adopt, unmanage, start, stop, restart, redeploy, rollback, move, delete-old, delete] }
         name: { type: string }
+        compose: { type: string, description: "create, edit: the compose file" }
+        env: { type: string, description: "create, env: the .env" }
+        base: { type: string, description: "edit, env: the hash the change starts from" }
+        redeploy: { type: boolean, description: "edit, env: docker compose up -d after saving" }
         dir: { type: string, description: "adopt: the stack in this folder, for one Packrat didn't find; create, move: the new folder" }
         new_dataset: { type: string, description: "create, move: a new ZFS dataset <pool>/<path> for it" }
         new_subvolume: { type: string, description: "create, move: a new Btrfs subvolume <pool>/<path> for it" }

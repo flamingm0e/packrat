@@ -79,7 +79,7 @@ func (m *Manager) backupOf(p config.ResticPlan) []string {
 	if isSettings(p) {
 		return m.settingsCmd(p)
 	}
-	return backupCmd(p, m.host())
+	return of(p.Repo).backup(p, m.host())
 }
 
 func (m *Manager) forgetOf(p config.ResticPlan) []string {
@@ -88,7 +88,7 @@ func (m *Manager) forgetOf(p config.ResticPlan) []string {
 		// this one's are counted. Together, whatever folders each had.
 		return append(append(common(p), "forget", "--tag", sys.SettingsTag, "--host", m.host(), "--group-by", "host"), keepFlags(p.Keep)...)
 	}
-	return forgetCmd(p, m.host())
+	return of(p.Repo).forget(p, m.host())
 }
 
 // host is the NAS's name, for the snapshots it makes and removes.
@@ -513,6 +513,8 @@ func (m *Manager) SettingsRead(ctx context.Context, fresh bool) (*SettingsView, 
 	// matters only to what uses it
 	soon, stopSoon := lateAfter(overviewWait)
 	defer stopSoon()
+	// a new NAS reads the settings with restic: only its repositories
+	cfg.Repos = slices.DeleteFunc(slices.Clone(cfg.Repos), func(r config.ResticRepo) bool { return r.Repo.Program != "" })
 	v.Repos = make([]SettingsPlace, len(cfg.Repos))
 	var links []SettingsLink
 	if m.Linked != nil {
@@ -733,6 +735,9 @@ func (m *Manager) PlanSettings(ctx context.Context, q SettingsRequest) (*Setting
 			r, ok := cfg.Repo(n)
 			if !ok || r.Repo.Kind == "linked" { // that is for Systems (#407)
 				return nil, inputErr("there is no restic repository %s (Backups › New plan › restic repository sets one up)", n)
+			}
+			if r.Repo.Program != "" {
+				return nil, inputErr("%s is a %s repository: the settings go to restic repositories, which a new NAS reads to restore them", n, Title(r.Repo))
 			}
 			if !slices.Contains(w.Repositories, n) {
 				w.Repositories = append(w.Repositories, n)
@@ -1151,13 +1156,16 @@ func (m *Manager) notSettings(ctx context.Context, repo, id string) error {
 		if err != nil {
 			return err
 		}
+		found := false
 		for _, s := range snaps {
 			if strings.HasPrefix(s.Full, id) {
-				if s.Settings {
+				if found = true; s.Settings {
 					return inputErr("this is a backup of a NAS's settings: its files are secrets, so they can be listed here but not opened one by one. The recovery sheet has the password for restic")
 				}
-				return nil
 			}
+		}
+		if found {
+			return nil
 		}
 	}
 	return nil

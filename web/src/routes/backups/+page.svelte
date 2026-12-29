@@ -18,9 +18,11 @@
 	import Coverage from './Coverage.svelte';
 	import Restic from './Restic.svelte';
 	import ResticRepo from './ResticRepo.svelte';
+	import ResticCopy from './ResticCopy.svelte';
 	import Replication from './Replication.svelte';
 	import BringBack from './BringBack.svelte';
 	import Copies from './Copies.svelte';
+	import Computers from './Computers.svelte';
 	import Held from './Held.svelte';
 	import Settings from './Settings.svelte';
 	import SnapshotRemove from '#lib/SnapshotRemove.svelte';
@@ -34,7 +36,13 @@
 	// (no form), null (a new plan) or the plan being edited
 	let rov = $state({ installed: false, plans: [], repos: [] }), rsel = $state(''), rEdit = $state(undefined), newPassword = $state(''), pwCopied = $state(false);
 	// restic repositories (Phase 13): xsel picks one; xEdit like rEdit
-	let xsel = $state(''), xEdit = $state(undefined), noteBusy = $state(false);
+	let xsel = $state(''), xEdit = $state(undefined), xProgram = $state('restic'), noteBusy = $state(false);
+	// a second copy of a repository (Phase 24): undefined (no form), or
+	// { from } for a new one, or { copy } to edit
+	let copyEdit = $state(undefined);
+	// other computers that back up here (Phase 24, part 2): msel is the
+	// picked one ('#': the server); mstart opens its set-up or Add form
+	let pcs = $state({ on: false, computers: [], pools: [], proxy_certs: [] }), msel = $state(''), mstart = $state(''), pcBusy = $state(false);
 	// the backup of this NAS's settings (Phase 18): one, picked or not;
 	// settingsBusy: its form or the sheet is open
 	let nas = $state(null), nsel = $state(false), nstart = $state(''), settingsBusy = $state(false);
@@ -61,6 +69,7 @@
 	function fromAddress() {
 		const want = page.url.searchParams.get('plan'), repo = page.url.searchParams.get('repo');
 		const own = page.url.searchParams.get('settings'), from = page.url.searchParams.get('copies');
+		const pc = page.url.searchParams.get('computer');
 		covering = !!page.url.searchParams.get('coverage');
 		const kept = page.url.searchParams.get('held');
 		if (kept) only('held', kept);
@@ -69,6 +78,8 @@
 		else if (want && ov?.plans.some((p) => p.name === want)) only('snap', want);
 		else if (want && rov.plans.some((p) => p.name === want)) only('restic', want);
 		else if (want && pov.plans.some((p) => p.name === want)) only('repl', want);
+		else if (pc && pcs.computers.some((x) => x.name === pc)) only('pc', pc);
+		else if (page.url.searchParams.get('computers') && (pcs.on || pcs.computers.length)) only('pc', '#');
 		else if (from && cps.senders.some((x) => x.name === from)) only('copies', from);
 		else if (repo && (rov.repos ?? []).some((x) => x.name === repo)) only('repo', repo);
 		else return;
@@ -78,12 +89,13 @@
 
 	async function load(fresh = false) {
 		try {
-			const [o, s, r, y, z, n, c] = await Promise.all([api.snapshotPlans(), api.authState(), api.restic(fresh), api.syncs().catch(() => null), api.replication(fresh).catch(() => null), api.settingsBackup(fresh).catch(() => null), api.copies().catch(() => null)]);
+			const [o, s, r, y, z, n, c, d] = await Promise.all([api.snapshotPlans(), api.authState(), api.restic(fresh), api.syncs().catch(() => null), api.replication(fresh).catch(() => null), api.settingsBackup(fresh).catch(() => null), api.copies().catch(() => null), api.computers().catch(() => null)]);
 			ov = o; mode = s.mode; rov = r; error = '';
 			if (y) sv = y;
 			if (z) pov = z;
 			if (n) nas = n;
 			if (c) cps = c;
+			if (d) pcs = d;
 			// nothing is picked at first (owner 2026-12-09); ?plan= opens one
 			if (first) {
 				first = false;
@@ -93,12 +105,13 @@
 			if (rsel && !r.plans.some((p) => p.name === rsel)) rsel = '';
 			if (psel && !pov.plans.some((p) => p.name === psel)) psel = '';
 			if (xsel && !(r.repos ?? []).some((x) => x.name === xsel)) xsel = '';
+			if (msel && msel !== '#' && !pcs.computers.some((x) => x.name === msel)) msel = '';
 			if (csel && !cps.senders.some((x) => x.name === csel)) csel = '';
 			if (ssel && !syncs.some((j) => j.key === ssel)) ssel = '';
 			// a repository or target that hasn't answered yet: its answer is
 			// asked for again soon instead of at the next 20 seconds
 			clearTimeout(again);
-			if ([...(rov.plans ?? []), ...(pov.plans ?? []), ...(nas?.repos ?? []).filter((x) => x.picked)].some((p) => p.reading)) again = setTimeout(() => { if (!form && rEdit === undefined && pEdit === undefined && xEdit === undefined && !settingsBusy && !busy && !document.hidden) load(); }, 5000);
+			if ([...(rov.plans ?? []), ...(pov.plans ?? []), ...(nas?.repos ?? []).filter((x) => x.picked)].some((p) => p.reading)) again = setTimeout(() => { if (!form && rEdit === undefined && pEdit === undefined && xEdit === undefined && copyEdit === undefined && !pcBusy && !settingsBusy && !busy && !document.hidden) load(); }, 5000);
 		} catch (e) { error = e.message; }
 	}
 	let again;
@@ -114,7 +127,7 @@
 		loadHeld();
 		const h = setInterval(() => { if (!document.hidden && !hback) loadHeld(); }, 120000);
 		loadCov();
-		const t = setInterval(() => { if (!form && rEdit === undefined && pEdit === undefined && xEdit === undefined && !settingsBusy && !busy && !document.hidden) load(); }, 20000);
+		const t = setInterval(() => { if (!form && rEdit === undefined && pEdit === undefined && xEdit === undefined && copyEdit === undefined && !pcBusy && !settingsBusy && !busy && !document.hidden) load(); }, 20000);
 		return () => { clearInterval(t); clearInterval(h); clearTimeout(again); };
 	});
 	$effect(() => {
@@ -133,8 +146,8 @@
 	const scur = $derived(syncs.find((j) => j.key === ssel));
 	// one picked at a time; the forms and the New plan choice close
 	function only(k, name) {
-		sel = k === 'snap' ? name : ''; rsel = k === 'restic' ? name : ''; psel = k === 'repl' ? name : ''; ssel = k === 'sync' ? name : ''; csel = k === 'copies' ? name : ''; hsel = k === 'held' ? name : ''; hback = null; hjob = null; xsel = k === 'repo' ? name : ''; nsel = k === 'nas'; nstart = ''; covering = false; fill = null;
-		form = null; rEdit = undefined; pEdit = undefined; xEdit = undefined; choosing = false; confirmDelete = false; runMsg = '';
+		sel = k === 'snap' ? name : ''; rsel = k === 'restic' ? name : ''; psel = k === 'repl' ? name : ''; ssel = k === 'sync' ? name : ''; csel = k === 'copies' ? name : ''; msel = k === 'pc' ? name : ''; mstart = ''; pcBusy = false; hsel = k === 'held' ? name : ''; hback = null; hjob = null; xsel = k === 'repo' ? name : ''; nsel = k === 'nas'; nstart = ''; covering = false; fill = null;
+		form = null; rEdit = undefined; pEdit = undefined; xEdit = undefined; copyEdit = undefined; choosing = false; confirmDelete = false; runMsg = '';
 	}
 	function pickSnap(name) { only('snap', name); }
 	function pickRestic(name) { only('restic', name); }
@@ -145,8 +158,9 @@
 		if (!r.picked && matchMedia('(max-width: 760px)').matches) { await tick(); detailEl?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 	}
 	function newPlan(kind) {
-		only('', '');
-		if (kind === 'snap') edit(null); else if (kind === 'restic') rEdit = null; else if (kind === 'repo') xEdit = null; else pEdit = null;
+		only('', ''); xProgram = 'restic';
+		if (kind === 'pc') { msel = '#'; mstart = pcs.on ? 'add' : 'setup'; pcBusy = true; }
+		else if (kind === 'snap') edit(null); else if (kind === 'restic') rEdit = null; else if (kind === 'repo') xEdit = null; else pEdit = null;
 	}
 	function pstatus(p) {
 		if (!p.enabled) return ['Off', 'idle'];
@@ -157,12 +171,15 @@
 	}
 	// copies from a linked system (Phase 20)
 	const cstatus = (s) => ({ ok: ['OK', 'ok'], waiting: ['Nothing yet', 'idle'], overdue: ['Overdue', 'warn'], asks: ['Asks for its old copies', 'warn'], unread: ['Can\'t be read', 'err'] })[s.state] ?? ['Stopped', 'idle'];
+	const mstatus = (x) => ({ ok: ['OK', 'ok'], waiting: ['No backup yet', 'idle'], overdue: ['Overdue', 'warn'], full: ['Almost full', 'warn'], unread: ['Can\'t be read', 'err'] })[x.state] ?? ['Server off', 'idle'];
 	function rstatus(p) {
 		if (!p.enabled) return ['Off', 'idle'];
 		if (p.repo_error) return ['Repository?', 'err'];
 		if (!p.last) return ['Not run yet', 'idle'];
 		if (p.last.state === 'failed') return ['Failed', 'err'];
 		if (p.last.state === 'canceled' && (p.last.result ?? '').startsWith('Skipped')) return ['Skipped', 'warn'];
+		// the backups went through, but can't all be restored (Phase 24)
+		if (p.tests?.find((t) => t.state !== 'canceled' && t.state !== 'skipped')?.failed_count) return ['Test restore failed', 'err'];
 		return p.last.outcome === 'warn' ? ['Check', 'warn'] : ['OK', 'ok'];
 	}
 	// the settings backup: the worst of its repositories
@@ -187,10 +204,13 @@
 		if (j.last.state === 'failed') return ['Failed', 'err'];
 		return j.last.outcome === 'warn' ? ['Check', 'warn'] : ['OK', 'ok'];
 	}
-	const repoKind = (x) => ({ local: 'Folder', s3: 'S3', b2: 'B2', rclone: 'rclone', rest: 'REST server' })[x.repo.kind];
+	const repoKind = (x) => ({ local: 'Folder', s3: 'S3', b2: 'B2', rclone: 'rclone', rest: 'REST server', ssh: 'SSH' })[x.repo.kind];
+	const copyInto = (name) => (rov.copies ?? []).find((c) => c.to === name);
 	function xstatus(x) {
+		const c = copyInto(x.name);
+		if (c?.enabled && c.last?.state === 'failed') return ['Copy failed', 'err'];
 		if (x.last_check?.state === 'failed') return ['Check failed', 'err'];
-		return x.plans.length || x.settings ? ['In use', 'ok'] : ['Not used', 'idle'];
+		return x.plans.length || x.settings || copyInto(x.name) ? ['In use', 'ok'] : ['Not used', 'idle'];
 	}
 	// the note about plans moved to repositories, until dismissed
 	async function dismissNote() {
@@ -199,7 +219,7 @@
 		catch (e) { error = e.message; }
 		noteBusy = false;
 	}
-	const method = (p) => ({ local: 'restic → folder', s3: 'restic → S3', b2: 'restic → B2', rclone: 'restic → rclone', rest: 'restic → REST server' })[p.repo.kind];
+	const method = (p) => (p.repo.program === 'borg' ? 'Borg' : 'restic') + ' → ' + { local: 'folder', s3: 'S3', b2: 'B2', rclone: 'rclone', rest: 'REST server', ssh: 'SSH' }[p.repo.kind];
 	const KEEPS = [['frequent', 'Most recent'], ['hourly', 'Hourly'], ['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['yearly', 'Yearly']];
 	const EVERY = [['15min', 'Every 15 min'], ['hourly', 'Every hour'], ['daily', 'Daily']];
 
@@ -221,17 +241,19 @@
 	const rows = $derived(ov ? (nasRow ? [nasRow] : []).concat([
 		...ov.plans.map((p) => ({ kind: 'snap', name: p.name, method: 'ZFS snapshots', st: status(p), p, what: [...p.datasets, ...(p.subvolumes ?? [])].join(', ') })),
 		...rov.plans.map((p) => ({ kind: 'restic', name: p.name, method: method(p), st: rstatus(p), p, what: sources(p) })),
-		...pov.plans.map((p) => ({ kind: 'repl', name: p.name, method: p.target.kind === 'linked' ? 'ZFS → ' + p.target.system : 'ZFS send / receive', st: pstatus(p), p, what: p.datasets.join(', ') }))
-	].sort(order).concat((rov.repos ?? []).map((x) => ({ kind: 'repo', name: x.name, method: repoKind(x), st: xstatus(x), p: { ...x, last: x.last_check, schedule: x.plans.length ? x.plans.length + (x.plans.length === 1 ? ' plan' : ' plans') : x.settings ? "this NAS's settings" : 'no plan' }, what: x.where + ' ' + x.plans.join(' ') })).sort((a, b) => a.name.localeCompare(b.name))).concat(syncs.map((j) => ({ kind: 'sync', name: j.key, label: j.name, method: j.method, st: sstatus(j), p: j, what: j.what })).sort(order)).concat(cps.senders.map((s) => ({ kind: 'copies', name: s.name, method: s.used_bytes ? bytes(s.used_bytes) : 'ZFS copies', st: cstatus(s),
+		...pov.plans.map((p) => ({ kind: 'repl', name: p.name, method: p.target.kind === 'linked' ? 'ZFS → ' + p.target.system : (p.subvolumes?.length ? 'Btrfs' : 'ZFS') + ' send / receive', st: pstatus(p), p, what: [...p.datasets, ...(p.subvolumes ?? [])].join(', ') }))
+	].sort(order).concat((rov.repos ?? []).map((x) => ({ kind: 'repo', name: x.name, method: (x.repo.program === 'borg' ? 'Borg · ' : '') + repoKind(x), st: xstatus(x), p: { ...x, last: x.last_check, schedule: x.plans.length ? x.plans.length + (x.plans.length === 1 ? ' plan' : ' plans') : x.settings ? "this NAS's settings" : copyInto(x.name) ? 'copy of ' + copyInto(x.name).from : 'no plan' }, what: x.where + ' ' + x.plans.join(' ') })).sort((a, b) => a.name.localeCompare(b.name))).concat(syncs.map((j) => ({ kind: 'sync', name: j.key, label: j.name, method: j.method, st: sstatus(j), p: j, what: j.what })).sort(order)).concat(cps.senders.map((s) => ({ kind: 'copies', name: s.name, method: s.used_bytes ? bytes(s.used_bytes) : 'ZFS copies', st: cstatus(s),
 		p: { ...s, enabled: s.state !== 'off', last: s.newest ? { finished: s.newest, result: s.plans.find((x) => x.overdue)?.detail || (s.settings?.overdue && s.settings.detail) || s.why } : null, schedule: (s.settings?.copies ? 'settings and ' : '') + s.datasets.length + (s.datasets.length === 1 ? ' dataset' : ' datasets') }, what: s.dataset })).sort(order)).concat(lost.map((s) => { const ds = s.datasets.filter((d) => !d.plan); return { kind: 'held', name: s.system, method: 'No plan here', st: s.waits ? ['Waits for its admin', 'warn'] : ['Kept there', 'ok'], p: { last: s.waits ? null : { finished: ds.map((d) => d.copies[0].created).sort().pop() }, waits: s.waits, schedule: ds.length + (ds.length === 1 ? ' dataset' : ' datasets') }, what: ds.map((d) => d.name).join(' ') }; }))
-		.map((r) => ({ ...r, label: r.label ?? r.name, picked: r.kind === 'nas' ? nsel : r.kind === 'snap' ? sel === r.name : r.kind === 'restic' ? rsel === r.name : r.kind === 'repl' ? psel === r.name : r.kind === 'repo' ? xsel === r.name : r.kind === 'copies' ? csel === r.name : r.kind === 'held' ? hsel === r.name : ssel === r.name }))) : []);
-	const FILTERS = [['all', 'All', () => true], ['snap', 'Snapshots', (r) => r.kind === 'snap'], ['repl', 'Replication', (r) => ['repl', 'copies', 'held'].includes(r.kind)], ['restic', 'restic', (r) => r.kind === 'restic' || r.kind === 'nas'], ['repo', 'Repositories', (r) => r.kind === 'repo'], ['sync', 'Sync jobs', (r) => r.kind === 'sync'], ['attention', 'Needs attention', attention]];
+		.concat(pcs.computers.map((x) => ({ kind: 'pc', name: x.name, method: 'restic', st: mstatus(x), p: { ...x, enabled: true, waits: !x.newest, last: x.newest ? { finished: x.newest, result: x.detail } : null, schedule: `${bytes(x.used_bytes)} of ${bytes(x.limit_bytes)}` }, what: 'other computer ' + x.dataset })).sort(order),
+			pcs.problem || (pcs.on && !pcs.computers.length) ? [{ kind: 'pc', name: '#', label: 'restic server', method: 'restic', st: pcs.problem ? ['Not running', 'err'] : ['No computers yet', 'idle'], p: { enabled: true, waits: true, last: null, schedule: '' }, what: 'other computers ' + pcs.dataset }] : [])
+		.map((r) => ({ ...r, label: r.label ?? r.name, picked: r.kind === 'nas' ? nsel : r.kind === 'snap' ? sel === r.name : r.kind === 'restic' ? rsel === r.name : r.kind === 'repl' ? psel === r.name : r.kind === 'repo' ? xsel === r.name : r.kind === 'copies' ? csel === r.name : r.kind === 'held' ? hsel === r.name : r.kind === 'pc' ? msel === r.name : ssel === r.name }))) : []);
+	const FILTERS = [['all', 'All', () => true], ['snap', 'Snapshots', (r) => r.kind === 'snap'], ['repl', 'Replication', (r) => ['repl', 'copies', 'held'].includes(r.kind)], ['restic', 'Backups', (r) => ['restic', 'nas', 'pc'].includes(r.kind)], ['repo', 'Repositories', (r) => r.kind === 'repo'], ['sync', 'Sync jobs', (r) => r.kind === 'sync'], ['attention', 'Needs attention', attention]];
 	const shownRows = $derived.by(() => {
 		const f = FILTERS.find((x) => x[0] === filter)[2], t = q.trim().toLowerCase();
 		return rows.filter((r) => f(r) && (!t || [r.label, r.what, r.method].some((x) => (x ?? '').toLowerCase().includes(t))));
 	});
 	const upcoming = $derived(rows.filter((r) => r.p.enabled && r.p.next && new Date(r.p.next) - Date.now() < 864e5).sort((a, b) => new Date(a.p.next) - new Date(b.p.next)));
-	const editing = $derived(!!form || rEdit !== undefined || pEdit !== undefined || xEdit !== undefined || choosing);
+	const editing = $derived(!!form || rEdit !== undefined || pEdit !== undefined || xEdit !== undefined || copyEdit !== undefined || choosing);
 
 	function edit(p) {
 		result = null; plan = null; planErr = ''; confirmDelete = false;
@@ -344,7 +366,7 @@
 		<div class="split">
 			{#if rows.length}
 				<section class="card list" aria-label="Plans">
-					{#each [['This NAS', shownRows.filter((r) => r.kind === 'nas')], ['Copies from other systems', shownRows.filter((r) => r.kind === 'copies')], ['Backup plans', shownRows.filter((r) => r.kind !== 'nas' && !['sync', 'repo', 'copies', 'held'].includes(r.kind))], ['Your copies on linked systems', shownRows.filter((r) => r.kind === 'held')], ['restic repositories', shownRows.filter((r) => r.kind === 'repo')], ['Sync jobs', shownRows.filter((r) => r.kind === 'sync')]] as [g, rs] (g)}
+					{#each [['This NAS', shownRows.filter((r) => r.kind === 'nas')], ['Copies from other systems', shownRows.filter((r) => r.kind === 'copies')], ['Backup plans', shownRows.filter((r) => r.kind !== 'nas' && !['sync', 'repo', 'copies', 'held', 'pc'].includes(r.kind))], ['Your copies on linked systems', shownRows.filter((r) => r.kind === 'held')], ['Repositories', shownRows.filter((r) => r.kind === 'repo')], ['Other computers', shownRows.filter((r) => r.kind === 'pc')], ['Sync jobs', shownRows.filter((r) => r.kind === 'sync')]] as [g, rs] (g)}
 						{#if rs.length}
 							<h2 class="grp">{g}</h2>
 							{#each rs as r (r.kind + r.name)}
@@ -369,9 +391,11 @@
 						<h2 id="n-h">New plan</h2>
 						<div class="kinds">
 							<button onclick={() => newPlan('snap')}><strong>Snapshot plan</strong><span class="small">ZFS snapshots (and Btrfs subvolume snapshots) on a schedule, kept by hour, day, week and month. Instant, on the same pool.</span></button>
-							<button onclick={() => newPlan('repl')}><strong>Replication plan</strong><span class="small">Copies ZFS datasets to another pool here, a linked system or another host with zfs send, keeping restore points there.</span></button>
-							<button onclick={() => newPlan('restic')}><strong>restic plan</strong><span class="small">Backs folders up, encrypted, to a restic repository: a folder, S3, B2, an rclone remote or a REST server.</span></button>
+							<button onclick={() => newPlan('repl')}><strong>Replication plan</strong><span class="small">Copies ZFS datasets or Btrfs subvolumes to another pool here or another host, or ZFS datasets to a linked system, keeping restore points there.</span></button>
+							<button onclick={() => newPlan('restic')}><strong>Backup plan</strong><span class="small">Backs folders up, encrypted, with restic or Borg: to a folder, S3, B2, an rclone remote, a REST server or another machine over SSH.</span></button>
 							<button onclick={() => newPlan('repo')}><strong>restic repository</strong><span class="small">Set up where restic plans back up to, once: plans pick it and can share it.</span></button>
+							<button onclick={() => { newPlan('repo'); xProgram = 'borg'; }}><strong>Borg repository</strong><span class="small">The same for Borg’s plans: a folder, or another machine with Borg over SSH. One that’s there already can be opened.</span></button>
+							<button onclick={() => newPlan('pc')}><strong>{pcs.on ? 'Another computer' : 'Other computers'}</strong><span class="small">Laptops and servers back up to this NAS with restic, each with its own login and space. They can’t delete old backups.</span></button>
 						</div>
 						<p class="small muted" style="margin: 0">Copies to and from other machines with rsync or rclone are <a href="/sync">sync jobs</a>.</p>
 						<div class="row"><button class="btn" onclick={() => (choosing = false)}>Cancel</button></div>
@@ -437,17 +461,19 @@
 						{#if readOnly}<p class="small muted" style="margin: 0">Read-only mode: you can see the plan; saving needs managing mode.</p>{/if}
 					</section>
 				{:else if pEdit !== undefined}
-					<Replication editing={pEdit} {readOnly} {when} datasets={pov.datasets} key={pov.key} onclose={() => (pEdit = undefined)} onsaved={(name) => { pEdit = undefined; if (name) pickRepl(name); load(true); }} />
+					<Replication editing={pEdit} {readOnly} {when} datasets={pov.datasets} subvolumes={pov.subvolumes} key={pov.key} onclose={() => (pEdit = undefined)} onsaved={(name) => { pEdit = undefined; if (name) pickRepl(name); load(true); }} />
 				{:else if xEdit !== undefined}
-					<ResticRepo editing={xEdit} {readOnly} {when} onclose={() => (xEdit = undefined)} onsaved={(name, r) => { xEdit = undefined; only(name ? 'repo' : '', name); if (r.password) { newPassword = r.password; pwCopied = false; } load(true); }} />
+					<ResticRepo editing={xEdit} program={xProgram} {readOnly} {when} onclose={() => (xEdit = undefined)} onsaved={(name, r) => { xEdit = undefined; only(name ? 'repo' : '', name); if (r.password) { newPassword = r.password; pwCopied = false; } load(true); }} />
+				{:else if copyEdit !== undefined}
+					<ResticCopy copy={copyEdit.copy ?? null} from={copyEdit.from} {readOnly} repos={rov.repos ?? []} copies={rov.copies ?? []} onrepo={() => load(true)} onpassword={(pw) => { newPassword = pw; pwCopied = false; }} onclose={() => (copyEdit = undefined)} onsaved={(to) => { only('repo', to); load(true); loadCov(); }} />
 				{:else if rEdit !== undefined}
-					<Restic editing={rEdit} preset={fill} {readOnly} {when} rclone={sv.rclone} repos={rov.repos ?? []} onrepo={() => load(true)} onpassword={(pw) => { newPassword = pw; pwCopied = false; }} onclose={() => (rEdit = undefined)} onsaved={(name, r) => { rEdit = undefined; if (name) pickRestic(name); load(true); loadCov(); }} />
+					<Restic editing={rEdit} programs={rov.programs ?? []} preset={fill} {readOnly} {when} rclone={sv.rclone} repos={rov.repos ?? []} onrepo={() => load(true)} onpassword={(pw) => { newPassword = pw; pwCopied = false; }} onclose={() => (rEdit = undefined)} onsaved={(name, r) => { rEdit = undefined; if (name) pickRestic(name); load(true); loadCov(); }} />
 				{:else if pcur}
 					<Replication plan={pcur} onstale={() => load()} {readOnly} key={pov.key} held={held.systems.find((x) => x.system === pcur.target.system)} pools={held.pools} {when} status={pstatus} onclose={() => (pEdit = pcur)} onsaved={(name) => { psel = name; load(true); loadHeld(); }} />
 				{:else if rcur}
-					<Restic plan={rcur} onstale={() => load()} {readOnly} {when} rclone={sv.rclone} repos={rov.repos ?? []} status={rstatus} onclose={() => (rEdit = rcur)} onsaved={(name) => { rsel = name; load(true); }} />
+					<Restic plan={rcur} copies={rov.copies ?? []} onstale={() => load()} {readOnly} {when} rclone={sv.rclone} repos={rov.repos ?? []} status={rstatus} onclose={() => (rEdit = rcur)} onsaved={(name) => { rsel = name; load(true); }} />
 				{:else if xcur}
-					<ResticRepo repo={xcur} onstale={() => load()} {readOnly} {when} onedit={() => (xEdit = xcur)} onsaved={() => { xsel = ''; load(true); }} />
+					<ResticRepo repo={xcur} copies={rov.copies ?? []} oncopy={() => (copyEdit = { from: xcur.name })} oneditcopy={(copy) => (copyEdit = { copy })} onstopped={() => { load(true); loadCov(); }} onstale={() => load()} {readOnly} {when} onedit={() => (xEdit = xcur)} onsaved={() => { xsel = ''; load(true); }} />
 				{:else if hcur && hback}
 					<BringBack system={hcur.system} datasets={hcur.datasets.filter((d) => !d.plan)} start={hback} pools={held.pools} {readOnly} {when} onclose={() => (hback = null)} onstarted={(j) => { hback = null; hjob = j; }} />
 				{:else if hcur}
@@ -455,6 +481,8 @@
 					<Held held={hcur} {when} onback={(x) => { hjob = null; hback = x; }} />
 				{:else if ccur}
 					{#key csel}<Copies sender={ccur} {readOnly} {when} status={cstatus} onsaved={(name = '') => { csel = name; load(true); }} />{/key}
+				{:else if msel}
+					{#key msel + mstart}<Computers view={pcs} name={msel === '#' ? '' : msel} start={mstart} {readOnly} {when} status={mstatus} onediting={(on) => (pcBusy = on)} onpick={(n) => only('pc', n)} onchanged={() => load(true)} />{/key}
 				{:else if nsel && nas}
 					<Settings view={nas} {readOnly} {when} start={nstart} status={nstatus} onchanged={(fresh) => load(!!fresh)} onediting={(on) => (settingsBusy = on)} onpassword={(pw) => { newPassword = pw; pwCopied = false; }} />
 				{:else if scur}
@@ -519,7 +547,7 @@
 						{#if !rows.some((r) => r.kind !== 'nas')}
 							<h2 id="s-h">No backup plans yet</h2>
 							<p class="muted" style="margin: 0">A snapshot plan takes ZFS snapshots on a schedule and keeps a sensible number of them, such as 24 hourly, 14 daily, 8 weekly and 12 monthly. Snapshots are instant and take no space until files change.</p>
-							<p class="muted" style="margin: 0">A replication plan copies ZFS datasets to another pool or another host with zfs send, and a restic plan backs folders up to a folder, S3, B2, an rclone remote or a REST server, encrypted. <strong>New plan</strong> starts one.</p>
+							<p class="muted" style="margin: 0">A replication plan copies ZFS datasets or Btrfs subvolumes to another pool or another host, and a backup plan backs folders up with restic or Borg to a folder, S3, B2, an rclone remote, a REST server or another machine, encrypted. <strong>New plan</strong> starts one.</p>
 						{:else}
 							<h2 id="s-h">All backups</h2>
 							<div class="tiles">

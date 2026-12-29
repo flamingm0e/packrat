@@ -23,6 +23,41 @@ type resticFlags struct {
 	sources, repo, region, cacert, after, repository *string
 	stacks, stop, leaveOut, take                     *string
 	keys, appendOnly, noLogin                        *bool
+	plans, match, test                               *string
+	afterBackups, existing                           *bool
+	trust                                            *string
+}
+
+// backupTool is the program whose commands are run: pkr restic … or pkr
+// borg …, which share everything here (Phase 24 part 4).
+var backupTool = "restic"
+
+// toolName is it for people.
+func toolName() string { return config.Repo{Program: backupTool}.Tool() }
+
+// notThis is the error for another program's plan or repository.
+func notThis(what, name string, r config.Repo) error {
+	if c := restic.Command(r); c != backupTool {
+		return fmt.Errorf("%s is a %s %s: pkr %s …", name, restic.Title(r), what, c)
+	}
+	return nil
+}
+
+// getTool is getRestic, with only this program's plans and repositories.
+func getTool(c *client, fresh bool) (*restic.Overview, error) {
+	ov, _, err := getRestic(c, fresh)
+	if err != nil {
+		return nil, err
+	}
+	other := func(r config.Repo) bool { return restic.Command(r) != backupTool }
+	ov.Plans = slices.DeleteFunc(ov.Plans, func(p restic.PlanView) bool { return other(p.Repo) })
+	ov.Repos = slices.DeleteFunc(ov.Repos, func(r restic.RepoView) bool { return other(r.Repo) })
+	for _, p := range ov.Programs {
+		if p.Key == backupTool {
+			ov.Installed, ov.Version = p.Installed, p.Version
+		}
+	}
+	return ov, nil
 }
 
 func getRestic(c *client, fresh bool) (*restic.Overview, []byte, error) {
@@ -36,15 +71,19 @@ func getRestic(c *client, fresh bool) (*restic.Overview, []byte, error) {
 }
 
 func cmdResticList(c *client, out *printer) error {
-	ov, body, err := getRestic(c, false)
-	if err != nil || out.raw(body) {
+	ov, err := getTool(c, false)
+	if err != nil {
 		return err
 	}
+	if out.json {
+		return printJSON(ov)
+	}
 	if !ov.Installed {
-		fmt.Println("restic isn't installed yet: creating the first plan installs it.")
+		fmt.Println(toolName() + " isn't installed yet: adding the first repository installs it.")
 	}
 	if len(ov.Plans) == 0 {
-		fmt.Println("No restic plans yet. Add a repository (pkr restic repo add <name> --repo b2:bucket:nas --keys), then: pkr restic create <plan> --sources /tank/photos --repository <name>")
+		where := map[string]string{"restic": "b2:bucket:nas --keys", "borg": "ssh://backup@borg.example.com:22/./nas"}[backupTool]
+		fmt.Printf("No %s plans yet. Add a repository (pkr %s repo add <name> --repo %s), then: pkr %s create <plan> --sources /tank/photos --repository <name>\n", toolName(), backupTool, where, backupTool)
 		return nil
 	}
 	rows := [][]string{{"PLAN", "SOURCES", "REPOSITORY", "SCHEDULE", "SNAPSHOTS", "LAST RUN"}}
@@ -70,6 +109,9 @@ func cmdResticShow(c *client, out *printer, name string) error {
 		if p.Name != name {
 			continue
 		}
+		if err := notThis("plan", name, p.Repo); err != nil {
+			return err
+		}
 		if out.json {
 			b, _ := json.MarshalIndent(p, "", "  ")
 			fmt.Println(string(b))
@@ -81,6 +123,18 @@ func cmdResticShow(c *client, out *printer, name string) error {
 		}
 		rows := [][]string{{"Plan", p.Name}, {"Sources", sourcesText(p.ResticPlan)}, {"Repository", p.Repository + " · " + p.Where}, {"Schedule", p.Schedule + map[bool]string{false: " (off)"}[p.Enabled]},
 			{"Keep", p.KeepText}, {"Next run", next}, {"Last run", lastText(p.Last)}}
+		test := "Off"
+		if p.Test == "monthly" {
+			test = "Monthly, up to 1 GB"
+			if p.NextTest != nil {
+				test += " · next " + p.NextTest.Local().Format("2 Jan 15:04")
+			}
+		}
+		if len(p.Tests) > 0 {
+			t := p.Tests[0]
+			test += " · last " + t.Finished.Local().Format("2 Jan 15:04") + ": " + testText(t)
+		}
+		rows = append(rows, []string{"Test restore", test})
 		if len(p.Excludes) > 0 {
 			rows = append(rows, []string{"Leaves out", strings.Join(p.Excludes, ", ")})
 		}
@@ -98,6 +152,16 @@ func cmdResticShow(c *client, out *printer, name string) error {
 		if p.Last != nil && p.Last.Result != "" {
 			fmt.Println("\n" + p.Last.Result)
 		}
+		if len(p.Tests) > 0 && len(p.Tests[0].Failed) > 0 {
+			fmt.Println("\nFiles that didn't restore:")
+			for i, f := range p.Tests[0].Failed {
+				if i == 20 {
+					fmt.Printf("  and %d more: pkr job show %d has the list\n", p.Tests[0].FailedCount-i, p.Tests[0].ID)
+					break
+				}
+				fmt.Println("  " + f)
+			}
+		}
 		if p.RepoError != "" {
 			fmt.Fprintln(os.Stderr, "\nThe repository can't be read: "+p.RepoError)
 		} else if p.Reading {
@@ -111,16 +175,16 @@ func cmdResticShow(c *client, out *printer, name string) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("no restic plan %s (pkr restic list shows them)", name)
+	return fmt.Errorf("no %s plan %s (pkr %s list shows them)", toolName(), name, backupTool)
 }
 
 func cmdResticChange(c *client, out *printer, action, name string, f poolFlags, uf userFlags, mf maintFlags, snf snapFlags, yf syncFlags, rf resticFlags) error {
 	if name == "" {
-		return fmt.Errorf("usage: pkr restic %s <name> …", action)
+		return fmt.Errorf("usage: pkr %s %s <name> …", backupTool, action)
 	}
 	for _, k := range []string{"repo", "keys", "region", "cacert", "append-only", "no-login", "password"} {
 		if uf.set[k] {
-			return fmt.Errorf("--%s is a repository's: set it up once with pkr restic repo add NAME --repo … (or pkr restic repo set), then give the plan --repository NAME", k)
+			return fmt.Errorf("--%s is a repository's: set it up once with pkr %s repo add NAME --repo … (or pkr %s repo set), then give the plan --repository NAME", k, backupTool, backupTool)
 		}
 	}
 	q := restic.Request{Action: action}
@@ -133,11 +197,14 @@ func cmdResticChange(c *client, out *printer, action, name string, f poolFlags, 
 		found := false
 		for _, p := range ov.Plans {
 			if p.Name == name {
+				if err := notThis("plan", name, p.Repo); err != nil {
+					return err
+				}
 				q.ResticPlan, found = p.ResticPlan, true
 			}
 		}
 		if !found {
-			return fmt.Errorf("no restic plan %s", name)
+			return fmt.Errorf("no %s plan %s", toolName(), name)
 		}
 	}
 	if action == "create" {
@@ -176,6 +243,11 @@ func cmdResticChange(c *client, out *printer, action, name string, f poolFlags, 
 			}
 			q.Keep = k
 		}
+		if uf.set["test"] {
+			if q.Test = *rf.test; q.Test == "off" {
+				q.Test = ""
+			}
+		}
 		if *mf.off {
 			q.Enabled = false
 		}
@@ -200,7 +272,7 @@ func cmdResticChange(c *client, out *printer, action, name string, f poolFlags, 
 		return err
 	}
 	defer unmute()
-	fmt.Printf("%s restic plan %s\n", map[string]string{"create": "Create", "set": "Change", "delete": "Delete"}[action], name)
+	fmt.Printf("%s %s plan %s\n", map[string]string{"create": "Create", "set": "Change", "delete": "Delete"}[action], toolName(), name)
 	for _, s := range pl.Stacks {
 		fmt.Printf("\nThe stack %s: %s\n", s.Name, strings.Join(s.Folders, ", "))
 		if len(s.LeftOut) > 0 {
@@ -425,20 +497,23 @@ func applied(out *printer, res any, ok bool, failure string, log []string, passw
 
 // cmdResticRepos lists the restic repositories and the plans using them.
 func cmdResticRepos(c *client, out *printer) error {
-	ov, body, err := getRestic(c, false)
-	if err != nil || out.raw(body) {
+	ov, err := getTool(c, false)
+	if err != nil {
 		return err
+	}
+	if out.json {
+		return printJSON(ov)
 	}
 	if ov.Note != "" {
 		fmt.Println(ov.Note + "\n(pkr restic repo dismiss hides this note)\n")
 	}
 	if len(ov.Repos) == 0 {
-		fmt.Println("No restic repositories yet. Add one with: pkr restic repo add <name> --repo b2:bucket:nas --keys")
+		fmt.Printf("No %s repositories yet. Add one with: pkr %s repo add <name> --repo %s\n", toolName(), backupTool, map[string]string{"restic": "b2:bucket:nas --keys", "borg": "ssh://backup@borg.example.com:22/./nas"}[backupTool])
 		return nil
 	}
 	rows := [][]string{{"REPOSITORY", "WHERE", "PLANS", "LAST CHECK", "PRUNED"}}
 	for _, r := range ov.Repos {
-		plans := strings.Join(r.Plans, ", ")
+		plans := usersText(ov, r)
 		if r.Settings {
 			plans = strings.TrimPrefix(plans+", this NAS's settings", ", ")
 		}
@@ -465,12 +540,15 @@ func cmdResticRepoShow(c *client, out *printer, name string) error {
 		if r.Name != name {
 			continue
 		}
+		if err := notThis("repository", name, r.Repo); err != nil {
+			return err
+		}
 		if out.json {
 			b, _ := json.MarshalIndent(r, "", "  ")
 			fmt.Println(string(b))
 			return nil
 		}
-		plans := strings.Join(r.Plans, ", ")
+		plans := usersText(ov, r)
 		if r.Settings {
 			plans = strings.TrimPrefix(plans+", this NAS's settings", ", ")
 		}
@@ -484,10 +562,15 @@ func cmdResticRepoShow(c *client, out *printer, name string) error {
 		if r.NextCheck != nil {
 			next = r.NextCheck.Local().Format("Mon 2 Jan 15:04")
 		}
-		rows := [][]string{{"Repository", r.Name}, {"Where", r.Where}, {"restic", restic.RepoArg(r.Repo)}, {"Used by", plans},
-			{"Last check", lastText(r.LastCheck)}, {"Next check", next}, {"Pruned", pruned}}
+		rows := [][]string{{"Repository", r.Name}, {"Where", r.Where}, {backupTool, restic.RepoArg(r.Repo)}, {"Used by", plans},
+			{"Last check", lastText(r.LastCheck)}, {"Next check", next}, {map[string]string{"restic": "Pruned", "borg": "Compacted"}[backupTool], pruned}}
 		if r.Repo.AppendOnly {
 			rows = append(rows, []string{"Append-only", "yes: nothing is forgotten or pruned"})
+		}
+		if r.Repo.Program == "borg" {
+			out.table(rows)
+			fmt.Printf("\nBorg by hand (repairs: see the guide, Backups › When a check finds problems):\n  sudo bash -c 'set -a; . %s; set +a; borg <command> %s'\n", sys.BorgEnvPath(r.Name), restic.RepoArg(r.Repo))
+			return nil
 		}
 		// its locks, read now (Phase 14)
 		var ls restic.Locks
@@ -527,7 +610,7 @@ func cmdResticRepoShow(c *client, out *printer, name string) error {
 		fmt.Fprintf(os.Stdout, "\nrestic by hand (repairs: see the guide, Backups › When a check finds problems):\n  sudo bash -c '%srestic -r %s --password-file %s --cache-dir %s <command>'\n", env, restic.RepoArg(r.Repo), sys.ResticPasswordFile(r.Name), sys.ResticCache)
 		return nil
 	}
-	return fmt.Errorf("no restic repository %s (pkr restic repo list shows them)", name)
+	return fmt.Errorf("no %s repository %s (pkr %s repo list shows them)", toolName(), name, backupTool)
 }
 
 // cmdResticRepoChange adds, changes or removes a repository, or dismisses
@@ -535,7 +618,7 @@ func cmdResticRepoShow(c *client, out *printer, name string) error {
 func cmdResticRepoChange(c *client, out *printer, verb, name string, f poolFlags, uf userFlags, rf resticFlags) error {
 	action := map[string]string{"add": "create", "set": "set", "remove": "delete", "dismiss": "dismiss"}[verb]
 	if name == "" && action != "dismiss" {
-		return fmt.Errorf("usage: pkr restic repo %s <name> …", verb)
+		return fmt.Errorf("usage: pkr %s repo %s <name> …", backupTool, verb)
 	}
 	q := restic.RepoRequest{Action: action}
 	q.Name = name
@@ -547,11 +630,14 @@ func cmdResticRepoChange(c *client, out *printer, verb, name string, f poolFlags
 		found := false
 		for _, r := range ov.Repos {
 			if r.Name == name {
+				if err := notThis("repository", name, r.Repo); err != nil {
+					return err
+				}
 				q.ResticRepo, found = r.ResticRepo, true
 			}
 		}
 		if !found {
-			return fmt.Errorf("no restic repository %s", name)
+			return fmt.Errorf("no %s repository %s", toolName(), name)
 		}
 	}
 	if action == "create" || action == "set" {
@@ -563,7 +649,14 @@ func cmdResticRepoChange(c *client, out *printer, verb, name string, f poolFlags
 			if r.Kind == "rest" && q.Repo.Kind == "rest" {
 				r.CACert, r.AppendOnly = q.Repo.CACert, q.Repo.AppendOnly // another address on a REST server keeps its settings
 			}
-			q.Repo = r
+			if r.Kind == "ssh" && q.Repo.Kind == "ssh" {
+				r.AppendOnly = q.Repo.AppendOnly
+			}
+			if q.Repo = r; backupTool != "restic" {
+				q.Repo.Program = backupTool
+			}
+		} else if action == "create" && backupTool == "borg" {
+			return fmt.Errorf("give --repo: a folder, or ssh://USER@HOST:PORT/PATH (/./PATH: in the user's home there)")
 		} else if action == "create" {
 			return fmt.Errorf("give --repo: a folder, s3:https://HOST/BUCKET[/PREFIX], b2:BUCKET[:PREFIX], rclone:REMOTE:PATH or rest:https://HOST:PORT/PATH/")
 		}
@@ -581,7 +674,7 @@ func cmdResticRepoChange(c *client, out *printer, verb, name string, f poolFlags
 		if uf.set["append-only"] {
 			q.Repo.AppendOnly = *rf.appendOnly
 		}
-		q.Region = *rf.region
+		q.Region, q.Match, q.Existing, q.TrustKey = *rf.region, *rf.match, *rf.existing, *rf.trust
 		if *uf.pw {
 			pw, err := readSecret("Repository password (an existing repository's, or a new one): ")
 			if err != nil {
@@ -627,7 +720,12 @@ func cmdResticRepoChange(c *client, out *printer, verb, name string, f poolFlags
 	if action == "dismiss" {
 		*f.yes = true
 	} else {
-		fmt.Printf("%s restic repository %s\n", map[string]string{"create": "Add", "set": "Change", "delete": "Remove"}[action], name)
+		fmt.Printf("%s %s repository %s\n", map[string]string{"create": "Add", "set": "Change", "delete": "Remove"}[action], toolName(), name)
+	}
+	if len(pl.HostKeys) > 0 {
+		if err := trustRepoHost(c, &q, &pl, f, unmute); err != nil {
+			return err
+		}
 	}
 	if err := review(pl.Commands, pl.Notes, pl.Warnings, f); err != nil {
 		if errors.Is(err, errDryRun) {
@@ -644,13 +742,41 @@ func cmdResticRepoChange(c *client, out *printer, verb, name string, f poolFlags
 	return applied(out, res, res.OK, res.Error, res.Log, res.Password)
 }
 
+// trustRepoHost shows the host keys of a machine Packrat doesn't know, and
+// asks which one is right. The review is made again with it.
+func trustRepoHost(c *client, q *restic.RepoRequest, pl *restic.RepoPlan, f poolFlags, unmute func()) error {
+	fmt.Printf("\n%s's host keys:\n", q.Repo.Host)
+	for _, k := range pl.HostKeys {
+		fmt.Printf("  %-8s %s\n", k.Type, k.Fingerprint)
+	}
+	if q.TrustKey != "" || *f.dryRun {
+		return nil
+	}
+	if *f.yes {
+		unmute()
+		return fmt.Errorf("%s isn't trusted yet: check one of its keys, and add --trust SHA256:…", q.Repo.Host)
+	}
+	fmt.Printf("\nDoes a key match what that machine shows? Type its fingerprint's first 8 characters after SHA256: to trust it: ")
+	a := strings.TrimSpace(readLine())
+	for _, k := range pl.HostKeys {
+		if len(a) >= 8 && strings.HasPrefix(strings.TrimPrefix(k.Fingerprint, "SHA256:"), a) {
+			q.TrustKey = k.Fingerprint
+		}
+	}
+	if q.TrustKey == "" {
+		return fmt.Errorf("not trusted: nothing changed")
+	}
+	*pl = restic.RepoPlan{}
+	return c.post("/api/v1/restic/repos/plan", *q, pl)
+}
+
 // ---- Restore points (Phase 13) -------------------------------------------------
 
 // cmdResticSnapshots lists a repository's restore points (--plan: one
 // plan's; "other": another restic client's).
 func cmdResticSnapshots(c *client, out *printer, repo, plan string) error {
 	if repo == "" {
-		return fmt.Errorf("usage: pkr restic snapshots <repository> [--plan PLAN|other]")
+		return fmt.Errorf("usage: pkr %s snapshots <repository> [--plan PLAN|other]", backupTool)
 	}
 	var v struct {
 		Snapshots []restic.RepoSnapshot `json:"snapshots"`
@@ -677,16 +803,22 @@ func cmdResticSnapshots(c *client, out *printer, repo, plan string) error {
 		return nil
 	}
 	rows := [][]string{{"SNAPSHOT", "TAKEN", "PLAN", "FOLDERS", "ADDED"}}
+	if backupTool == "borg" { // it doesn't list what each one added
+		rows = [][]string{{"ARCHIVE", "TAKEN", "PLAN", "FOLDERS"}}
+	}
 	for _, s := range v.Snapshots {
 		p := s.Plan
 		if p == "" {
 			p = "other (" + s.Host + ")"
+			if s.Archive != "" {
+				p = "other (" + s.Archive + ")"
+			}
 		}
 		added := "-"
 		if s.Added > 0 {
 			added = "+" + bytes(s.Added)
 		}
-		rows = append(rows, []string{s.ID, s.Time.Local().Format("2 Jan 2006 15:04"), p, strings.Join(s.Paths, ", "), added})
+		rows = append(rows, []string{s.ID, s.Time.Local().Format("2 Jan 2006 15:04"), p, strings.Join(s.Paths, ", "), added}[:len(rows[0])])
 	}
 	out.table(rows)
 	return nil
@@ -704,7 +836,7 @@ func unreadLocks(ls restic.Locks) string {
 // cmdResticLs lists a folder in a snapshot.
 func cmdResticLs(c *client, out *printer, repo, id, dir string) error {
 	if repo == "" || id == "" {
-		return fmt.Errorf("usage: pkr restic ls <repository> <snapshot> [PATH]")
+		return fmt.Errorf("usage: pkr %s ls <repository> <snapshot> [PATH]", backupTool)
 	}
 	if dir == "" {
 		var v struct {
@@ -713,18 +845,24 @@ func cmdResticLs(c *client, out *printer, repo, id, dir string) error {
 		if _, err := c.get("/api/v1/restic/repos/"+url.PathEscape(repo)+"/snapshots", &v); err != nil {
 			return err
 		}
+		hits := 0
 		for _, s := range v.Snapshots {
-			if s.ID == id || s.Full == id {
+			if s.ID == id || strings.HasPrefix(s.Full, id) {
+				if hits++; hits > 1 {
+					return fmt.Errorf("more than one snapshot in %s begins with %s: give more of its ID (pkr %s snapshots %s)", repo, id, backupTool, repo)
+				}
 				if len(s.Paths) == 1 {
 					dir = s.Paths[0]
+				} else if len(s.Paths) == 0 { // Borg can't always say
+					dir = "/"
 				} else {
 					// an error, also with --json: nothing was listed (#379)
-					return fmt.Errorf("the snapshot %s holds %s: give one of them, or a folder inside (pkr restic ls %s %s %s)", id, strings.Join(s.Paths, ", "), repo, id, s.Paths[0])
+					return fmt.Errorf("the snapshot %s holds %s: give one of them, or a folder inside (pkr %s ls %s %s %s)", id, strings.Join(s.Paths, ", "), backupTool, repo, id, s.Paths[0])
 				}
 			}
 		}
 		if dir == "" {
-			return fmt.Errorf("no snapshot %s in %s (pkr restic snapshots %s)", id, repo, repo)
+			return fmt.Errorf("no snapshot %s in %s (pkr %s snapshots %s)", id, repo, backupTool, repo)
 		}
 	}
 	var v struct {
@@ -740,11 +878,18 @@ func cmdResticLs(c *client, out *printer, repo, id, dir string) error {
 		if n.Dir {
 			size, name = "-", name+"/"
 		}
-		owner := n.User + ":" + n.Group
-		if n.User == "" {
-			owner = fmt.Sprintf("%d:%d", n.UID, n.GID)
+		user, group := n.User, n.Group
+		if user == "" {
+			user = fmt.Sprint(n.UID)
 		}
-		rows = append(rows, []string{n.Perms, owner, size, n.MTime.Local().Format("2 Jan 2006 15:04"), n.Now, name})
+		if group == "" {
+			group = fmt.Sprint(n.GID)
+		}
+		owner, when := user+":"+group, n.MTime.Local().Format("2 Jan 2006 15:04")
+		if n.MTime.IsZero() { // a folder on the way to the ones in the archive
+			owner, when = "", ""
+		}
+		rows = append(rows, []string{n.Perms, owner, size, when, n.Now, name})
 	}
 	out.table(rows)
 	return nil
@@ -753,7 +898,7 @@ func cmdResticLs(c *client, out *printer, repo, id, dir string) error {
 // cmdResticGet downloads a file from a snapshot, or a folder as a .zip.
 func cmdResticGet(c *client, repo, id, p, dst string) error {
 	if repo == "" || id == "" || p == "" {
-		return fmt.Errorf("usage: pkr restic get <repository> <snapshot> PATH [LOCAL|-]")
+		return fmt.Errorf("usage: pkr %s get <repository> <snapshot> PATH [LOCAL|-]", backupTool)
 	}
 	resp, err := c.http.Get(c.url("/api/v1/restic/repos/" + url.PathEscape(repo) + "/dump?" + q("snapshot", id, "path", p)))
 	if err != nil {
@@ -792,7 +937,7 @@ func cmdResticGet(c *client, repo, id, p, dst string) error {
 // cmdResticRestore restores from a snapshot, after a review, as a job.
 func cmdResticRestore(c *client, out *printer, args []string, to string, f poolFlags, mf maintFlags) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: pkr restic restore <repository> <snapshot> PATH… [--to DIR]")
+		return fmt.Errorf("usage: pkr %s restore <repository> <snapshot> PATH… [--to DIR]", backupTool)
 	}
 	q := restic.RestoreRequest{Repository: args[0], Snapshot: args[1], Paths: args[2:], To: to}
 	return reviewRestore(out, f, mf, c,

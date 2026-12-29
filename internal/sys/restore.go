@@ -42,8 +42,12 @@ func IsRestoreStage(p string) bool {
 	dir = path.Clean(dir)
 	mount, name := path.Split(dir)
 	mount = path.Clean(mount)
-	return stageJob.MatchString(job) && name == RestoreStageDir && (ShareDir(mount) || MountDir(mount))
+	return stageJob.MatchString(job) && name == RestoreStageDir && (ShareDir(mount) || MountDir(mount) || mount == TestScratch)
 }
+
+// TestScratch is where a test restore's scratch folder goes when no folder
+// of its plan is on a pool or disk that can take it (Phase 24).
+const TestScratch = "/var/cache/packrat"
 
 // restoreTarget is a folder a restore may move into: inside a pool.
 func restoreTarget(dir string) bool {

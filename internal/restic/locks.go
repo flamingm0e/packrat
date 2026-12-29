@@ -80,6 +80,9 @@ func (m *Manager) RepoLocks(ctx context.Context, name string) (*Locks, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r.Repo.Program != "" { // Borg doesn't say who holds them, and removes its own
+		return &Locks{Repository: name, Locks: []Lock{}, Read: m.now()}, nil
+	}
 	out, err := m.Host.RunEnv(ctx, repoEnv(r), "restic", append(repoCommon(r), "list", "locks", "--no-lock")...)
 	if err != nil {
 		return nil, errors.New(explain(err))

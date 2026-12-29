@@ -39,7 +39,7 @@ func TestPlan(t *testing.T) {
 	store := &config.Store{Dir: t.TempDir()}
 	f := fake()
 	sh := config.Shares{Shares: []config.Share{{Name: "a", SMB: config.SMBShare{On: true}}}}
-	want := Want(sh, []config.Account{{Name: "robin", SFTP: true}})
+	want := Want(sh, []config.Account{{Name: "robin", SFTP: true}}, config.Computers{})
 	pl, err := MakePlan(ctx, f, el, store, want)
 	if err != nil {
 		t.Fatal(err)

@@ -78,9 +78,13 @@ type Need struct {
 	Limited string `json:"limited,omitempty"`
 }
 
-// Want lists the firewalld services the shares and accounts need, and why.
-func Want(sh config.Shares, accs []config.Account) map[string]string {
+// Want lists the firewalld services the shares, the accounts and the restic
+// server for other computers need, and why.
+func Want(sh config.Shares, accs []config.Account, pcs config.Computers) map[string]string {
 	w := map[string]string{}
+	if pcs.On && pcs.Port > 0 {
+		w[sys.PortService(pcs.Port)] = "other computers' backups (restic server)"
+	}
 	smb := len(sh.KeptSMB) > 0 && sh.SMBManaged
 	nfs := len(sh.KeptNFS) > 0 && sh.NFSManaged
 	tm := false
@@ -109,7 +113,7 @@ func Want(sh config.Shares, accs []config.Account) map[string]string {
 func Read(ctx context.Context, h sys.Runner, p platform.Info, store *config.Store, want map[string]string) (*Status, error) {
 	st, _, err := read(ctx, h, p, store, want)
 	if err == nil {
-		st.Local = localNets(ctx, h) // the view only: plans don't need it
+		st.Local = LocalNets(ctx, h) // the view only: plans don't need it
 	}
 	return st, err
 }
@@ -127,6 +131,7 @@ type state struct {
 	lists map[string][]string // "now:<zone>" or "permanent:<zone>" → services
 	rich  map[string][]string // the same for rich rules
 	lan   LAN
+	local []string // the NAS's own networks, read when a port needs them
 }
 
 // LAN is the LAN-only setting: on, and the networks allowed.
@@ -136,7 +141,34 @@ type LAN struct {
 }
 
 // lanRule: the services LAN only limits get rich rules, per network.
-func (s *state) lanRule(svc string) bool { return s.lan.On && fileService(svc) }
+// A port (sys.PortService) gets them always.
+func (s *state) lanRule(svc string) bool {
+	_, port := sys.FirewallPort(svc)
+	return port || s.lan.On && fileService(svc)
+}
+
+// nets are the networks a limited service is allowed from: LAN only's, or
+// for a port without that setting, the NAS's own networks.
+func (s *state) nets() []string {
+	if s.lan.On {
+		return s.lan.Networks
+	}
+	if s.local == nil {
+		s.local = []string{}
+		for _, n := range LocalNets(s.ctx, s.h) {
+			s.local = append(s.local, n.Network)
+		}
+	}
+	return s.local
+}
+
+// show is a service as notes name it.
+func show(svc string) string {
+	if p, ok := sys.FirewallPort(svc); ok {
+		return "port " + p
+	}
+	return svc
+}
 
 // richRules lists a zone's rich rules, now or permanent, read once.
 func (s *state) richRules(zone string, permanent bool) []string {
@@ -257,7 +289,7 @@ func readLAN(ctx context.Context, h sys.Runner, p platform.Info, store *config.S
 		fs.lists["now:"+st.Zone] = st.Services
 	}
 	for _, r := range fs.rules {
-		n := r.Service
+		n := show(r.Service)
 		if r.Source != "" {
 			n += " from " + r.Source
 		}
@@ -287,13 +319,19 @@ func readLAN(ctx context.Context, h sys.Runner, p platform.Info, store *config.S
 		open := !st.Running || slices.Contains(st.Services, s) && (st.Backend == "ufw" || slices.Contains(fs.services(st.Zone, true), s))
 		if st.Running && st.Backend == "firewalld" && fs.lanRule(s) {
 			// LAN only: open when every network has its rule, now and permanent
-			open = len(fs.lan.Networks) > 0
-			for _, nw := range fs.lan.Networks {
+			open = len(fs.nets()) > 0
+			for _, nw := range fs.nets() {
 				open = open && fs.hasRich(st.Zone, false, nw, s) && fs.hasRich(st.Zone, true, nw, s)
 			}
 		}
+		if p, ok := sys.FirewallPort(s); ok && fs.ufw != nil {
+			open = fs.ufw.has(p + "/tcp")
+			if !open && len(fs.nets()) > 0 {
+				open = !slices.ContainsFunc(fs.nets(), func(nw string) bool { return !fs.ufw.from(p, nw) })
+			}
+		}
 		n := Need{Service: s, For: want[s], Open: open}
-		if !open && fs.ufw != nil {
+		if _, port := sys.FirewallPort(s); !open && fs.ufw != nil && !port {
 			n.Limited = fs.ufw.limits(s)
 		}
 		st.Needs = append(st.Needs, n)
@@ -362,7 +400,11 @@ func makePlan(ctx context.Context, h sys.Runner, p platform.Info, store *config.
 			continue
 		}
 		if fs.lanRule(n.Service) {
-			for _, nw := range fs.lan.Networks {
+			if len(fs.nets()) == 0 {
+				pl.Warnings = append(pl.Warnings, "The firewall stays closed for "+show(n.Service)+": this NAS's own networks couldn't be read.")
+				continue
+			}
+			for _, nw := range fs.nets() {
 				rr := sys.RichRule(nw, n.Service)
 				add(config.FirewallRule{Service: n.Service, Zone: zone, Source: nw},
 					fs.hasRich(zone, false, nw, n.Service), fs.hasRich(zone, true, nw, n.Service),
@@ -374,6 +416,10 @@ func makePlan(ctx context.Context, h sys.Runner, p platform.Info, store *config.
 				slices.Contains(fs.services(zone, false), n.Service), slices.Contains(fs.services(zone, true), n.Service),
 				[]string{"firewall-cmd", "--zone=" + zone, "--add-service=" + n.Service},
 				[]string{"firewall-cmd", "--permanent", "--zone=" + zone, "--add-service=" + n.Service})
+		}
+		if _, port := sys.FirewallPort(n.Service); port {
+			pl.Notes = append(pl.Notes, "Firewall: allows "+show(n.Service)+" from "+list(fs.nets())+" only, in the "+zone+" zone, for "+n.For+".")
+			continue
 		}
 		opens = append(opens, n.Service)
 		if f, _, _ := strings.Cut(n.For, " ("); !slices.Contains(fors, f) {
@@ -390,7 +436,7 @@ func makePlan(ctx context.Context, h sys.Runner, p platform.Info, store *config.
 	var keep []config.FirewallRule
 	for _, r := range pl.Rules {
 		_, wanted := want[r.Service]
-		fits := r.Source == "" && !fs.lanRule(r.Service) || r.Source != "" && fs.lanRule(r.Service) && slices.Contains(fs.lan.Networks, r.Source)
+		fits := r.Source == "" && !fs.lanRule(r.Service) || r.Source != "" && fs.lanRule(r.Service) && slices.Contains(fs.nets(), r.Source)
 		if wanted && (fits || r.Zone != zone) {
 			keep = append(keep, r)
 			continue
@@ -417,7 +463,7 @@ func makePlan(ctx context.Context, h sys.Runner, p platform.Info, store *config.
 			}
 		}
 		if removed {
-			n := r.Service
+			n := show(r.Service)
 			if r.Source != "" {
 				n += " from " + r.Source
 			}

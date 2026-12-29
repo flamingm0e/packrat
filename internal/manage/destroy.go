@@ -777,6 +777,11 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 		return d.p.Engine == "zfs" && (ds == d.p.Name || strings.HasPrefix(ds, d.p.Name+"/"))
 	}
 
+	poolSV := func(sv string) bool {
+		pool, _, _ := strings.Cut(sv, "/")
+		return d.p.Btrfs() && (pool == d.p.Name || (d.fsName != "" && pool == d.fsName))
+	}
+
 	// Packrat shares on it
 	if cfg, err := m.Store.Shares(); err != nil {
 		pl.Warnings = append(pl.Warnings, "cannot read shares.toml: "+err.Error())
@@ -931,8 +936,8 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 	// Manual, as deleting the job does (#253)
 	follow := func(rp *config.ResticPlan, gone map[string]bool, uses *[]Use, diff *[]string) {
 		if rp.Every == "after" && gone[rp.After] {
-			*uses = append(*uses, Use{Kind: "backup", Name: rp.Name, Detail: "restic plan that runs after the rclone job " + rp.After, Action: "Back to Manual: that job is removed"})
-			*diff = append(*diff, "~ restic plan "+rp.Name+": runs after rclone job "+rp.After+", which is removed: now Manual")
+			*uses = append(*uses, Use{Kind: "backup", Name: rp.Name, Detail: rp.Repo.Tool() + " plan that runs after the rclone job " + rp.After, Action: "Back to Manual: that job is removed"})
+			*diff = append(*diff, "~ "+rp.Repo.Tool()+" plan "+rp.Name+": runs after rclone job "+rp.After+", which is removed: now Manual")
 			rp.Every, rp.After = "manual", ""
 		}
 	}
@@ -942,10 +947,7 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 		var diff []string
 		for _, sp := range b.Snapshots {
 			keepDS := slices.DeleteFunc(slices.Clone(sp.Datasets), zfsDS)
-			keepSV := slices.DeleteFunc(slices.Clone(sp.Subvolumes), func(sv string) bool {
-				pool, _, _ := strings.Cut(sv, "/")
-				return d.p.Btrfs() && (pool == d.p.Name || (d.fsName != "" && pool == d.fsName))
-			})
+			keepSV := slices.DeleteFunc(slices.Clone(sp.Subvolumes), poolSV)
 			if len(keepDS) == len(sp.Datasets) && len(keepSV) == len(sp.Subvolumes) {
 				nb.Snapshots = append(nb.Snapshots, sp)
 				continue
@@ -973,16 +975,16 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 				if !repoHere {
 					act += "; its repository and snapshots stay (" + repoText(rp.Repo) + "), and so does its password file"
 				}
-				det := "restic plan, sources " + short(rp.Sources, 3)
+				det := rp.Repo.Tool() + " plan, sources " + short(rp.Sources, 3)
 				if repoHere {
-					det = "restic plan whose repository is on the pool (" + rp.Repo.Path + ")"
+					det = rp.Repo.Tool() + " plan whose repository is on the pool (" + rp.Repo.Path + ")"
 				}
 				*uses = append(*uses, Use{Kind: "backup", Name: rp.Name, Detail: det, Action: act})
-				diff = append(diff, "- restic plan "+rp.Name)
+				diff = append(diff, "- "+rp.Repo.Tool()+" plan "+rp.Name)
 				continue
 			}
-			*uses = append(*uses, Use{Kind: "backup", Name: rp.Name, Detail: "restic plan; it also backs up folders on other pools", Action: "This pool's folders taken out of it; the rest stays"})
-			diff = append(diff, "~ restic plan "+rp.Name+": "+strings.Join(prefixed("- ", slices.DeleteFunc(slices.Clone(rp.Sources), func(s string) bool { return !onPool(s) })), ", "))
+			*uses = append(*uses, Use{Kind: "backup", Name: rp.Name, Detail: rp.Repo.Tool() + " plan; it also backs up folders on other pools", Action: "This pool's folders taken out of it; the rest stays"})
+			diff = append(diff, "~ "+rp.Repo.Tool()+" plan "+rp.Name+": "+strings.Join(prefixed("- ", slices.DeleteFunc(slices.Clone(rp.Sources), func(s string) bool { return !onPool(s) })), ", "))
 			rp.Sources = keep
 			follow(&rp, gone, uses, &diff)
 			nb.Restic = append(nb.Restic, rp)
@@ -996,25 +998,45 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 				if b.SettingsUses(r.Name) {
 					act += ". This NAS's settings are no longer backed up there"
 				}
-				*uses = append(*uses, Use{Kind: "backup", Name: r.Name, Detail: "restic repository on the pool (" + r.Repo.Path + ")", Action: act})
-				diff = append(diff, "- restic repository "+r.Name)
+				*uses = append(*uses, Use{Kind: "backup", Name: r.Name, Detail: r.Repo.Tool() + " repository on the pool (" + r.Repo.Path + ")", Action: act})
+				diff = append(diff, "- "+r.Repo.Tool()+" repository "+r.Name)
 				continue
 			}
 			nb.Repos = append(nb.Repos, r)
 		}
+		// a second copy needs both its repositories (Phase 24)
+		nb.Copies = nil
+		for _, c := range b.Copies {
+			_, from := nb.Repo(c.From)
+			_, to := nb.Repo(c.To)
+			if from && to {
+				nb.Copies = append(nb.Copies, c)
+				continue
+			}
+			act := "Removed: the snapshots it copied to " + c.To + " stay"
+			if !to {
+				act = "Removed: its repository goes with the pool"
+			}
+			*uses = append(*uses, Use{Kind: "backup", Name: c.Name, Detail: "second copy of " + c.From + " in " + c.To, Action: act})
+			diff = append(diff, "- restic copy "+c.Name)
+		}
 		// Replication plans: a copy kept on this pool goes with it, so the
 		// plan does too; sources on it are taken out of the plan.
 		for _, rp := range b.Replication {
-			targetHere := rp.Target.Kind == "local" && zfsDS(rp.Target.Dataset)
-			keep := slices.DeleteFunc(slices.Clone(rp.Datasets), zfsDS)
-			if !targetHere && len(keep) == len(rp.Datasets) {
+			targetHere := rp.Target.Kind == "local" && (zfsDS(rp.Target.Dataset) || rp.Target.Path != "" && onPool(rp.Target.Path))
+			here, what := zfsDS, "datasets"
+			if rp.Btrfs() {
+				here, what = poolSV, "subvolumes"
+			}
+			keep := slices.DeleteFunc(slices.Clone(rp.Sources()), here)
+			if !targetHere && len(keep) == len(rp.Sources()) {
 				nb.Replication = append(nb.Replication, rp)
 				continue
 			}
 			if targetHere || len(keep) == 0 {
-				det, act := "Replication plan, datasets "+short(rp.Datasets, 3), "Plan removed"
+				det, act := "Replication plan, "+what+" "+short(rp.Sources(), 3), "Plan removed"
 				if targetHere {
-					det = "Replication plan whose copies are on the pool (" + rp.Target.Dataset + ")"
+					det = "Replication plan whose copies are on the pool (" + rp.Target.Place() + ")"
 				} else {
 					act += "; its copies on " + replTarget(rp.Target) + " stay"
 				}
@@ -1022,9 +1044,13 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 				diff = append(diff, "- replication plan "+rp.Name)
 				continue
 			}
-			*uses = append(*uses, Use{Kind: "backup", Name: rp.Name, Detail: "Replication plan; it also sends datasets on other pools", Action: "This pool's datasets taken out of it; the rest stays"})
-			diff = append(diff, "~ replication plan "+rp.Name+": "+strings.Join(prefixed("- ", slices.DeleteFunc(slices.Clone(rp.Datasets), func(ds string) bool { return !zfsDS(ds) })), ", "))
-			rp.Datasets = keep
+			*uses = append(*uses, Use{Kind: "backup", Name: rp.Name, Detail: "Replication plan; it also sends " + what + " on other pools", Action: "This pool's " + what + " taken out of it; the rest stays"})
+			diff = append(diff, "~ replication plan "+rp.Name+": "+strings.Join(prefixed("- ", slices.DeleteFunc(slices.Clone(rp.Sources()), func(s string) bool { return !here(s) })), ", "))
+			if rp.Btrfs() {
+				rp.Subvolumes = keep
+			} else {
+				rp.Datasets = keep
+			}
 			nb.Replication = append(nb.Replication, rp)
 		}
 		return nb, diff
@@ -1055,7 +1081,8 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 			}
 		}
 		if len(diff) > 0 {
-			pl.Warnings = append(pl.Warnings, "This pool holds another system's copies. If that system has lost its data, they may be the only ones left.")
+			// a note: a warning would refuse the destroy (see Apply)
+			pl.Notes = append(pl.Notes, "This pool holds another system's copies. If that system has lost its data, they may be the only ones left.")
 			pl.Ops = append(pl.Ops, Op{Kind: "settings", Path: m.Store.Dir + "/copies.toml", Why: "Forget the linked systems' copies on the pool", Diff: diff,
 				apply: func() error {
 					return m.Store.UpdateCopies(func(c *config.Copies) error {
@@ -1064,6 +1091,35 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 					})
 				}})
 		}
+	}
+
+	// Other computers' backups (Phase 24): the server stops first, as its
+	// dataset can't be unmounted under it
+	if c, err := m.Store.Computers(); err != nil {
+		pl.Warnings = append(pl.Warnings, "cannot read computers.toml: "+err.Error())
+	} else if c.Dataset != "" && zfsDS(c.Dataset) {
+		var diff []string
+		for _, x := range c.List {
+			pl.Uses = append(pl.Uses, Use{Kind: "backup", Name: x.Name, Detail: "Backups of the computer " + x.Name + " (" + c.Dataset + "/" + x.Name + ")", Action: "Destroyed with the pool; " + x.Name + " can no longer back up here"})
+			diff = append(diff, "- backups of "+x.Name)
+		}
+		if len(c.List) > 0 {
+			pl.Notes = append(pl.Notes, "This pool holds other computers' backups. If one of them has lost its data, they may be the only copy left.")
+		}
+		if c.On {
+			diff = append(diff, "- the restic server")
+			pl.Ops = append(pl.Ops, Op{Kind: "run", Cmd: []string{"systemctl", "disable", "--now", sys.ComputersUnit}, Why: "Stop the restic server other computers back up to (its dataset is on the pool)"})
+			pl.Notes = append(pl.Notes, "The restic server's port stays open in the firewall until Packrat next changes the firewall for a share, a user or that server.")
+		}
+		pl.Ops = append(pl.Ops, Op{Kind: "settings", Path: m.Store.Dir + "/computers.toml", Why: "Forget the restic server and its computers", Diff: diff,
+			apply: func() error {
+				return m.Store.UpdateComputers(func(c *config.Computers) error {
+					if zfsDS(c.Dataset) {
+						*c = config.Computers{}
+					}
+					return nil
+				})
+			}})
 	}
 
 	// Sync jobs
@@ -1500,12 +1556,12 @@ func (m *Manager) destroyFailed(ctx context.Context, pl *Plan, did []done, res *
 // replTarget names a replication plan's target for people.
 func replTarget(t config.ReplTarget) string {
 	if t.Kind == "ssh" {
-		return t.User + "@" + t.Host + ":" + t.Dataset
+		return t.User + "@" + t.Host + ":" + t.Place()
 	}
 	if t.Kind == "linked" {
 		return t.System
 	}
-	return t.Dataset
+	return t.Place()
 }
 
 var linkPartRe = regexp.MustCompile(`-part([0-9]+)$`)

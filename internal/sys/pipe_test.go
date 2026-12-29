@@ -50,3 +50,38 @@ func TestPipe(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// btrfs send says nothing about its progress: the bytes are counted.
+func TestPipeCountsBtrfs(t *testing.T) {
+	from, to := []string{"btrfs", "send"}, []string{"ssh", "root@backup-02", "btrfs", "receive"}
+	last := make(chan string, 100)
+	err := pipe(context.Background(), exec.Command("sh", "-c", "head -c 5000000 /dev/zero"), exec.Command("sh", "-c", `test "$(wc -c)" -eq 5000000`), from, to, func(l string) { last <- l })
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(last)
+	got := ""
+	for l := range last {
+		got = l
+	}
+	if got != "sent 5000000" {
+		t.Errorf("counted %q", got)
+	}
+	for _, c := range []struct{ send, recv, cmd string }{
+		{"yes", "head -c 3000000 >/dev/null; echo No space left on device >&2; exit 1", "btrfs receive on backup-02"},
+		{"echo ERROR: not read-only >&2; exit 1", "cat >/dev/null; echo ERROR: empty stream is not considered valid >&2; exit 1", "btrfs send"},
+	} {
+		err := pipe(context.Background(), exec.Command("sh", "-c", c.send), exec.Command("sh", "-c", c.recv), from, to, nil)
+		var ee *ExitError
+		if !errors.As(err, &ee) || ee.Cmd != c.cmd {
+			t.Errorf("%s: %v", c.send, err)
+		}
+	}
+	// Cancel stops both
+	ctx, stop := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer stop()
+	begun := time.Now()
+	if err := pipe(ctx, exec.CommandContext(ctx, "yes"), exec.CommandContext(ctx, "sleep", "30"), from, to, nil); !errors.Is(err, context.DeadlineExceeded) || time.Since(begun) > 10*time.Second {
+		t.Errorf("stopped: %v after %s", err, time.Since(begun))
+	}
+}

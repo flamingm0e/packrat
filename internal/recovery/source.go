@@ -288,6 +288,14 @@ func (m *Manager) Needs(ctx context.Context, kind string) (*Needs, error) {
 // packages is what a review needs installed first, for what it restores.
 func (m *Manager) packages(ctx context.Context, b *Backup, r *Review) (*Needs, error) {
 	why := map[string]string{}
+	borg := map[string]bool{}
+	old, err := b.Store.Backups()
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range old.Repos {
+		borg[r.Name] = r.Repo.Program == "borg"
+	}
 	for _, g := range r.Groups {
 		if g.State == Left {
 			continue
@@ -306,6 +314,10 @@ func (m *Manager) packages(ctx context.Context, b *Backup, r *Review) (*Needs, e
 				why["rsync"] = "for the sync jobs"
 			case "rclone", "bisync":
 				why["rclone"] = "for the sync jobs"
+			case "repository":
+				if borg[i.Name] {
+					why["borg"] = "for the backups to " + i.Name
+				}
 			case "stack":
 				why["docker"] = "for the stacks"
 			}

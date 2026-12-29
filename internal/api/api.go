@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"packrat/internal/computers"
 	"packrat/internal/copies"
 	"packrat/internal/coverage"
 	"packrat/internal/files"
@@ -90,6 +91,8 @@ type Server struct {
 	// Copies stores linked systems' ZFS copies (nil: not offered; needs
 	// Systems).
 	Copies *copies.Manager
+	// Computers is the restic server other computers back up to (Phase 24).
+	Computers *computers.Manager
 	// WallpaperDir keeps the desktop's pictures (default
 	// /var/lib/packrat/wallpapers).
 	WallpaperDir string
@@ -146,7 +149,8 @@ type Server struct {
 	Syncs *syncs.Manager
 	// Restic manages restic backup plans (nil: not offered). Runs go
 	// through Jobs (task restic, pool = the plan's name; restic-check and
-	// restic-unlock, pool = the repository).
+	// restic-unlock, pool = the repository; restic-copy, pool = the copy's
+	// name; restic-test, pool = the plan's name).
 	Restic *restic.Manager
 	// Coverage is the 3-2-1 check (nil: not offered).
 	Coverage *coverage.Manager
@@ -329,6 +333,8 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /api/v1/restic/apply", s.changes(s.applyRestic))
 		mux.HandleFunc("POST /api/v1/restic/repos/plan", s.planResticRepo)
 		mux.HandleFunc("POST /api/v1/restic/repos/apply", s.changes(s.applyResticRepo))
+		mux.HandleFunc("POST /api/v1/restic/copies/plan", s.planResticCopy)
+		mux.HandleFunc("POST /api/v1/restic/copies/apply", s.changes(s.applyResticCopy))
 		mux.HandleFunc("GET /api/v1/restic/repos/{name}/snapshots", s.resticRepoSnapshots)
 		mux.HandleFunc("GET /api/v1/restic/repos/{name}/locks", s.resticRepoLocks)
 		mux.HandleFunc("GET /api/v1/restic/repos/{name}/ls", s.resticLs)
@@ -343,6 +349,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.Replication != nil {
 		mux.HandleFunc("GET /api/v1/replication", s.replicationOverview)
+		mux.HandleFunc("GET /api/v1/replication/sizes", s.replicationSizes)
 		mux.HandleFunc("GET /api/v1/replication/systems", s.replicationSystems)
 		mux.HandleFunc("GET /api/v1/replication/held", s.replicationHeld)
 		mux.HandleFunc("POST /api/v1/replication/bring-back/plan", s.planBringBack)
@@ -378,6 +385,7 @@ func (s *Server) Handler() http.Handler {
 	if s.Docker != nil {
 		mux.HandleFunc("GET /api/v1/docker", s.dockerOverview)
 		mux.HandleFunc("GET /api/v1/docker/logs", s.stackLogs)
+		mux.HandleFunc("GET /api/v1/docker/env", s.stackEnv)
 		mux.HandleFunc("POST /api/v1/docker/updates/check", s.checkStackUpdates)
 		mux.HandleFunc("POST /api/v1/docker/updates/daily", s.dailyStackUpdates)
 		mux.HandleFunc("POST /api/v1/docker/updates/auto", s.changes(s.autoStackUpdates))
@@ -541,6 +549,12 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /api/v1/admin/totp/disable", localOnly(s.totpDisable))
 		mux.HandleFunc("GET /api/v1/mode", s.getMode)
 		mux.HandleFunc("POST /api/v1/mode", s.setMode)
+	}
+	if s.Computers != nil {
+		mux.HandleFunc("GET /api/v1/computers", s.getComputers)
+		mux.HandleFunc("GET /api/v1/computers/certificate", s.computersCertificate)
+		mux.HandleFunc("POST /api/v1/computers/plan", s.planComputers)
+		mux.HandleFunc("POST /api/v1/computers/apply", s.changes(s.applyComputers))
 	}
 	if s.Systems != nil {
 		// linked systems (owner, 2026-12-14)

@@ -1,0 +1,42 @@
+{"type": "log_message", "time": 1798568817.4, "message": "/tank/docs/x: file changed while we backed it up", "levelname": "WARNING", "name": "borg.archiver", "msgid": "FileChangedWarning"}
+{
+    "archive": {
+        "command_line": [
+            "/usr/bin/borg",
+            "--log-json",
+            "create",
+            "--json",
+            "--compression=auto,zstd",
+            "/tank/borg::packrat-docs.vault-01.{now:%Y%m%d-%H%M%S}",
+            "/tank/docs"
+        ],
+        "duration": 0.01,
+        "end": "2026-12-29T18:26:57.000000",
+        "id": "b7673c15ce9eeac9500d3c11783644bb9bb3164d9c1db7d6eba10fe6539ff3e1",
+        "limits": {
+            "max_archive_size": 2.98e-05
+        },
+        "name": "packrat-docs.vault-01.20261229-182657",
+        "start": "2026-12-29T18:26:57.000000",
+        "stats": {
+            "compressed_size": 96,
+            "deduplicated_size": 5242880,
+            "nfiles": 2,
+            "original_size": 10
+        }
+    },
+    "cache": {
+        "path": "/var/cache/packrat/borg/x",
+        "stats": {
+            "total_chunks": 4
+        }
+    },
+    "encryption": {
+        "mode": "repokey-blake2"
+    },
+    "repository": {
+        "id": "7979797979797979797979797979797979797979797979797979797979797979",
+        "last_modified": "2026-12-29T18:26:57.000000",
+        "location": "/tank/borg"
+    }
+}

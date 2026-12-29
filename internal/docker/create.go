@@ -167,6 +167,7 @@ type stackOp struct {
 	data   string
 	shown  string
 	record bool // save stacks.toml here
+	fresh  bool // the file isn't there yet, and is never written over
 }
 
 // destination checks the folder a stack is made in or moved to (Dir, in

@@ -29,18 +29,24 @@ import (
 // RepoSnapshot is a snapshot in a repository: a plan's (tagged
 // packrat-<plan>), or another restic client's (Plan "").
 type RepoSnapshot struct {
-	ID    string    `json:"id"`   // short
-	Full  string    `json:"full"` // the whole ID
-	Time  time.Time `json:"time"`
-	Paths []string  `json:"paths"`
-	Plan  string    `json:"plan,omitempty"`
-	Host  string    `json:"host,omitempty"`
-	Added int64     `json:"added_bytes,omitempty"`
-	Files int64     `json:"files,omitempty"`
+	// Archive is its name, in a Borg repository.
+	Archive string    `json:"archive,omitempty"`
+	ID      string    `json:"id"`   // short
+	Full    string    `json:"full"` // the whole ID
+	Time    time.Time `json:"time"`
+	Paths   []string  `json:"paths"`
+	Plan    string    `json:"plan,omitempty"`
+	Host    string    `json:"host,omitempty"`
+	Added   int64     `json:"added_bytes,omitempty"`
+	Files   int64     `json:"files,omitempty"`
 	// Size is what the snapshot holds.
 	Size int64 `json:"size_bytes,omitempty"`
 	// Settings: a backup of a NAS's settings (Phase 18), Host's.
 	Settings bool `json:"settings,omitempty"`
+	// Original: a copy, and the snapshot it was copied from (Phase 24).
+	// InSource says whether that is still in the repository it came from.
+	Original string `json:"original,omitempty"`
+	InSource *bool  `json:"in_source,omitempty"`
 }
 
 // Node is a file or folder in a snapshot. Now compares it with what's at
@@ -68,7 +74,7 @@ func (m *Manager) repoNamed(name string) (config.ResticRepo, config.Backups, err
 	}
 	r, ok := cfg.Repo(name)
 	if !ok {
-		return r, cfg, inputErr("there is no restic repository %s", name)
+		return r, cfg, inputErr("there is no repository %s", name)
 	}
 	return r, cfg, nil
 }
@@ -98,54 +104,57 @@ func (m *Manager) RepoSnapshotsWithin(ctx context.Context, name string, fresh bo
 	return c.snaps, ready, c.err
 }
 
-// readRepoSnapshots asks restic for a repository's snapshots, for at most
+// readRepoSnapshots asks the program for a repository's snapshots, for at most
 // connectTimeout (see readSnapshots).
 func (m *Manager) readRepoSnapshots(ctx context.Context, r config.ResticRepo) cachedRepo {
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
-	out, err := m.Host.RunEnv(ctx, repoEnv(r), "restic", append(repoCommon(r), "snapshots", "--json", "--no-lock")...)
-	c := cachedRepo{snaps: []RepoSnapshot{}}
+	prog := of(r.Repo)
+	snaps, err := prog.points(ctx, m.Host, r)
 	if err != nil {
-		c.err = errors.New(explain(err))
+		c := cachedRepo{snaps: []RepoSnapshot{}, err: errors.New(prog.words(err))}
 		var ee *sys.ExitError
-		if ctx.Err() != nil && !(errors.As(err, &ee) && serverWords(ee.Stderr) != "") {
+		if ctx.Err() != nil && !(errors.As(err, &ee) && prog.said(ee.Stderr) != "") {
 			c.err = errors.New(unreachable())
 		} else if r.Repo.Kind == "linked" {
 			c.err = linkedWords(r.Repo.System, err)
 		}
-	} else {
-		var raw []struct {
-			ID       string    `json:"id"`
-			ShortID  string    `json:"short_id"`
-			Time     time.Time `json:"time"`
-			Paths    []string  `json:"paths"`
-			Tags     []string  `json:"tags"`
-			Hostname string    `json:"hostname"`
-			Summary  *struct {
-				DataAdded       int64 `json:"data_added"`
-				TotalFilesProcd int64 `json:"total_files_processed"`
-				TotalBytes      int64 `json:"total_bytes_processed"`
-			} `json:"summary"`
-		}
-		if err := json.Unmarshal(out, &raw); err != nil {
-			c.err = fmt.Errorf("restic snapshots: %w", err)
-		}
-		for _, s := range raw {
-			v := RepoSnapshot{ID: s.ShortID, Full: s.ID, Time: s.Time, Paths: s.Paths, Host: s.Hostname}
-			for _, t := range s.Tags {
-				if p, ok := strings.CutPrefix(t, "packrat-"); ok {
-					v.Plan = p
-				}
-				v.Settings = v.Settings || t == sys.SettingsTag
-			}
-			if s.Summary != nil {
-				v.Added, v.Files, v.Size = s.Summary.DataAdded, s.Summary.TotalFilesProcd, s.Summary.TotalBytes
-			}
-			c.snaps = append(c.snaps, v)
-		}
-		sort.Slice(c.snaps, func(i, j int) bool { return c.snaps[i].Time.After(c.snaps[j].Time) })
+		return c
 	}
-	return c
+	sort.Slice(snaps, func(i, j int) bool { return snaps[i].Time.After(snaps[j].Time) })
+	lengthen(snaps)
+	return cachedRepo{snaps: snaps}
+}
+
+// lengthen makes the short IDs of a list tell its snapshots apart: ones that
+// begin alike get as much of the whole ID as that takes (#435).
+func lengthen(snaps []RepoSnapshot) {
+	byFull := make([]int, 0, len(snaps))
+	for i, s := range snaps {
+		if s.ID != "" && strings.HasPrefix(s.Full, s.ID) {
+			byFull = append(byFull, i)
+		}
+	}
+	slices.SortFunc(byFull, func(a, b int) int { return strings.Compare(snaps[a].Full, snaps[b].Full) })
+	// sorted, the one most alike is next to it
+	need := make([]int, len(byFull))
+	for k := 1; k < len(byFull); k++ {
+		a, b := snaps[byFull[k-1]].Full, snaps[byFull[k]].Full
+		n := 0
+		for n < min(len(a), len(b)) && a[n] == b[n] {
+			n++
+		}
+		need[k-1], need[k] = max(need[k-1], n+1), n+1
+	}
+	for k, i := range byFull {
+		s := &snaps[i]
+		s.ID = s.Full[:min(max(len(s.ID), need[k]), len(s.Full))]
+	}
+}
+
+// ambiguous refuses a short ID that several snapshots begin with.
+func ambiguous(id, repo string) error {
+	return inputErr("more than one snapshot in %s begins with %s: give more of its ID", repo, id)
 }
 
 type cachedRepo struct {
@@ -159,6 +168,39 @@ func snapshotID(id string) error {
 		return inputErr("%q isn't a snapshot ID", id)
 	}
 	return nil
+}
+
+// point is a restore point as its program needs it: Borg goes by an
+// archive's name, which the list of restore points has.
+func (m *Manager) point(ctx context.Context, r config.ResticRepo, id string) (RepoSnapshot, error) {
+	if err := snapshotID(id); err != nil {
+		return RepoSnapshot{}, err
+	}
+	if r.Repo.Program == "" {
+		return RepoSnapshot{ID: id}, nil
+	}
+	for _, fresh := range []bool{false, true} {
+		snaps, err := m.RepoSnapshots(ctx, r.Name, fresh)
+		if err != nil {
+			return RepoSnapshot{}, err
+		}
+		var hits []RepoSnapshot
+		for _, s := range snaps {
+			if strings.HasPrefix(s.Full, id) {
+				hits = append(hits, s)
+			}
+		}
+		if len(hits) > 1 {
+			return RepoSnapshot{}, ambiguous(id, r.Name)
+		}
+		if len(hits) == 1 {
+			if s := hits[0]; !sys.BorgArchiveName(s.Archive) {
+				return s, inputErr("the archive %q has characters in its name that Packrat can't give to Borg", s.Archive)
+			}
+			return hits[0], nil
+		}
+	}
+	return RepoSnapshot{}, inputErr("there's no archive %s in %s", id, r.Name)
 }
 
 // cleanPath checks an absolute path in a snapshot.
@@ -195,11 +237,13 @@ func (m *Manager) Ls(ctx context.Context, repo, id, dir string) ([]Node, error) 
 	nodes, ok := m.listings[key]
 	m.cacheMu.Unlock()
 	if !ok {
-		out, err := m.Host.RunEnv(ctx, repoEnv(r), "restic", append(repoCommon(r), "ls", "--json", "--no-lock", id, dir)...)
+		pt, err := m.point(ctx, r, id)
 		if err != nil {
-			return nil, errors.New(explain(err))
+			return nil, err
 		}
-		nodes = parseLs(out, dir)
+		if nodes, err = of(r.Repo).folder(ctx, m.Host, r, pt, dir); err != nil {
+			return nil, errors.New(words(r.Repo, err))
+		}
 		m.cacheMu.Lock()
 		if m.listings == nil || len(m.listings) >= maxListings {
 			m.listings = map[string][]Node{}
@@ -237,12 +281,7 @@ func parseLs(out []byte, dir string) []Node {
 		}
 		nodes = append(nodes, Node{Name: n.Name, Path: n.Path, Dir: n.Type == "dir", Type: n.Type, Size: n.Size, MTime: n.MTime.UTC(), UID: n.UID, GID: n.GID, User: n.User, Group: n.Group, Perms: n.Perms})
 	}
-	sort.SliceStable(nodes, func(i, j int) bool {
-		if nodes[i].Dir != nodes[j].Dir {
-			return nodes[i].Dir
-		}
-		return strings.ToLower(nodes[i].Name) < strings.ToLower(nodes[j].Name)
-	})
+	sortNodes(nodes)
 	return nodes
 }
 
@@ -280,18 +319,17 @@ func (m *Manager) Dump(ctx context.Context, repo, id, p string, isDir bool, w io
 	if err := m.notSettings(ctx, repo, id); err != nil {
 		return err
 	}
-	args := append(repoCommon(r), "dump", "--no-lock", id, p)
-	if isDir {
-		// the folder's contents at the top of the archive
-		args = append(repoCommon(r), "dump", "--no-lock", "--archive", "zip", id+":"+p, "/")
+	pt, err := m.point(ctx, r, id)
+	if err != nil {
+		return err
 	}
-	if err := m.Host.StreamEnv(ctx, repoEnv(r), w, "restic", args...); err != nil {
-		return errors.New(explain(err))
+	if err := of(r.Repo).dump(ctx, m.Host, r, pt, p, isDir, w); err != nil {
+		return errors.New(words(r.Repo, err))
 	}
 	return nil
 }
 
-// Found is a file's copy in one snapshot (restic find).
+// Found is a file's copy in one snapshot.
 type Found struct {
 	Snapshot string    `json:"snapshot"` // short ID
 	Time     time.Time `json:"time"`     // the snapshot's
@@ -300,7 +338,7 @@ type Found struct {
 }
 
 // Find looks for a file in a repository's snapshots of one plan (Q27:
-// the newest 12, in one restic find), newest first.
+// the newest 12), newest first.
 func (m *Manager) Find(ctx context.Context, repo, plan, p string) ([]Found, error) {
 	r, _, err := m.repoNamed(repo)
 	if err != nil {
@@ -313,43 +351,18 @@ func (m *Manager) Find(ctx context.Context, repo, plan, p string) ([]Found, erro
 	if err != nil {
 		return nil, err
 	}
-	args := append(repoCommon(r), "find", "--json", "--no-lock")
-	when := map[string]time.Time{}
-	n := 0
+	var pts []RepoSnapshot
 	for _, s := range snaps {
-		if s.Plan != plan || n == 12 {
-			continue
+		if s.Plan == plan && len(pts) < 12 {
+			pts = append(pts, s)
 		}
-		args = append(args, "--snapshot", s.ID)
-		when[s.Full] = s.Time
-		n++
 	}
-	if n == 0 {
+	if len(pts) == 0 {
 		return []Found{}, nil
 	}
-	out, err := m.Host.RunEnv(ctx, repoEnv(r), "restic", append(args, p)...)
+	found, err := of(r.Repo).find(ctx, m.Host, r, pts, p)
 	if err != nil {
-		return nil, errors.New(explain(err))
-	}
-	var raw []struct {
-		Snapshot string `json:"snapshot"`
-		Matches  []struct {
-			Path  string    `json:"path"`
-			Type  string    `json:"type"`
-			Size  int64     `json:"size"`
-			MTime time.Time `json:"mtime"`
-		} `json:"matches"`
-	}
-	if err := json.Unmarshal(out, &raw); err != nil {
-		return nil, fmt.Errorf("restic find: %w", err)
-	}
-	found := []Found{}
-	for _, s := range raw {
-		for _, x := range s.Matches {
-			if x.Path == p && x.Type == "file" {
-				found = append(found, Found{Snapshot: s.Snapshot[:min(8, len(s.Snapshot))], Time: when[s.Snapshot], Size: x.Size, MTime: x.MTime.UTC()})
-			}
-		}
+		return nil, errors.New(words(r.Repo, err))
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i].Time.After(found[j].Time) })
 	return found, nil
@@ -416,9 +429,11 @@ func (m *Manager) PlanRestore(ctx context.Context, q RestoreRequest, pool PoolFr
 	if err != nil {
 		return nil, err
 	}
-	if err := snapshotID(q.Snapshot); err != nil {
+	pt, err := m.point(ctx, r, q.Snapshot)
+	if err != nil {
 		return nil, err
 	}
+	prog := of(r.Repo)
 	if err := m.notSettings(ctx, q.Repository, q.Snapshot); err != nil {
 		return nil, err
 	}
@@ -465,20 +480,11 @@ func (m *Manager) PlanRestore(ctx context.Context, q RestoreRequest, pool PoolFr
 			return nil, inputErr("%s isn't in the snapshot %s", p, q.Snapshot)
 		}
 		if nodes[i].Dir {
-			out, err := m.Host.RunEnv(ctx, repoEnv(r), "restic", append(repoCommon(r), "ls", "--json", "--no-lock", "--recursive", q.Snapshot, p)...)
+			n, err := prog.size(ctx, m.Host, r, pt, p)
 			if err != nil {
-				return nil, errors.New(explain(err))
+				return nil, errors.New(prog.words(err))
 			}
-			for _, l := range strings.Split(string(out), "\n") {
-				var n struct {
-					StructType string `json:"struct_type"`
-					Type       string `json:"type"`
-					Size       int64  `json:"size"`
-				}
-				if json.Unmarshal([]byte(l), &n) == nil && n.StructType == "node" && n.Type == "file" {
-					pl.Bytes += n.Size
-				}
-			}
+			pl.Bytes += n
 		} else {
 			pl.Bytes += nodes[i].Size
 		}
@@ -531,7 +537,10 @@ func (m *Manager) PlanRestore(ctx context.Context, q RestoreRequest, pool PoolFr
 	stage := sys.RestoreStage(pl.Mount, 0)
 	cmd := "restic -r " + RepoArg(r.Repo) + " restore " + q.Snapshot + " --target " + path.Dir(stage) + "/job-<id> --exclude-xattr security.selinux"
 	for _, p := range pl.Paths {
-		cmd += " --include " + p
+		cmd += " --include " + literal(p)
+	}
+	if r.Repo.Program != "" {
+		cmd = "in " + path.Dir(stage) + "/job-<id>: " + line(prog, prog.restore(r, pt, "", pl.Paths))
 	}
 	pl.Commands = append(pl.Commands, cmd)
 	for _, p := range pl.Paths {
@@ -545,9 +554,9 @@ func (m *Manager) PlanRestore(ctx context.Context, q RestoreRequest, pool PoolFr
 		pl.Notes = append(pl.Notes, strings.TrimSpace("Downloads "+human(pl.Bytes)+" from "+Where(r.Repo)+". "+what))
 	}
 	pl.Notes = append(pl.Notes, fmt.Sprintf("Needs %s on %s: %s free.", human(pl.Bytes), pl.Mount, human(pl.Free)),
-		"restic restores into "+path.Dir(stage)+" first (root only), keeping owners and permissions, then the files move into place. A name that's taken gets (restored): nothing is overwritten.",
+		prog.title()+" restores into "+path.Dir(stage)+" first (root only), keeping owners and permissions, then the files move into place. A name that's taken gets (restored): nothing is overwritten.",
 		"Runs as a job: you can leave this page.")
-	pl.Pkr = "pkr restic restore " + q.Repository + " " + q.Snapshot + " " + strings.Join(pl.Paths, " ")
+	pl.Pkr = "pkr " + prog.name() + " restore " + q.Repository + " " + q.Snapshot + " " + strings.Join(pl.Paths, " ")
 	if pl.To != "" {
 		pl.Pkr += " --to " + pl.To
 	}
@@ -621,32 +630,30 @@ func existing(h Host, dir string) string {
 	return dir
 }
 
-// RestoreStep is the restic command that restores a plan's selection
+// RestoreStep is the command that restores a plan's selection
 // into its staging folder, and the credentials file its unit loads.
 func (m *Manager) RestoreStep(repo, id, stage string, paths []string) ([]string, string, error) {
 	r, _, err := m.repoNamed(repo)
 	if err != nil {
 		return nil, "", err
 	}
-	if err := snapshotID(id); err != nil {
-		return nil, "", err
-	}
 	if !sys.IsRestoreStage(stage) {
 		return nil, "", inputErr("%s isn't a staging folder", stage)
 	}
-	// never the SELinux label: restic can't set it on what it makes
-	// (permission denied, so the restore failed on the dev VM); restored
-	// files take the label of the pool they're restored onto. Other
-	// attributes, ACLs too, come back.
-	args := append(repoCommon(r), "restore", id, "--target", stage, "--exclude-xattr", "security.selinux")
+	pt, err := m.point(context.Background(), r, id)
+	if err != nil {
+		return nil, "", err
+	}
+	clean := []string{}
 	for _, p := range paths {
 		c, err := cleanPath(p)
 		if err != nil {
 			return nil, "", err
 		}
-		args = append(args, "--include", c)
+		clean = append(clean, c)
 	}
-	return append([]string{"restic"}, args...), repoEnv(r), nil
+	prog := of(r.Repo)
+	return append([]string{prog.name()}, prog.restore(r, pt, stage, clean)...), prog.env(r), nil
 }
 
 // human is a size for people.

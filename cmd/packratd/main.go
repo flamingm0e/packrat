@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -35,6 +36,7 @@ import (
 	"packrat/internal/auth"
 	"packrat/internal/beszel"
 	"packrat/internal/clients"
+	"packrat/internal/computers"
 	"packrat/internal/config"
 	"packrat/internal/datasets"
 	"packrat/internal/dav"
@@ -102,10 +104,33 @@ func main() {
 	backCopy := flag.String("copy", "", "with -bring-back: the copy there, dataset@snapshot")
 	backAs := flag.String("as", "", "with -bring-back: the new dataset here")
 	reachSettings := flag.String("reach-settings", "", "get the way to this linked system ready for the settings backup (its job's unit runs this)")
+	copyRestic := flag.String("copy-restic", "", "copy a restic repository to its second one once (its job's unit runs this)")
+	copyPrune := flag.Bool("prune", false, "with -copy-restic: prune the second repository afterward")
+	testRestore := flag.String("test-restore", "", "restore a part of a plan's newest snapshot to a scratch folder and check it (its job's unit runs this)")
+	testStage := flag.String("stage", "", "with -test-restore: the scratch folder")
 	flag.Parse()
 	if *receive {
 		// Run by sshd as the sender's account, not root (Phase 20)
 		os.Exit(copies.Serve(os.Stdin, os.Stdout, os.Stderr))
+	}
+	if *copyRestic != "" || *testRestore != "" {
+		// Run by a job's unit, as root, through the allowlist. A copy or a
+		// prune of a large repository takes hours; Cancel stops it.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		m := &restic.Manager{Host: sys.Host{ReadOnly: func() bool { return false }, Timeout: 7 * 24 * time.Hour}, Store: &config.Store{Dir: *configDir}}
+		say := func(l string) { fmt.Println(l) }
+		var err error
+		if *copyRestic != "" {
+			err = m.RunCopy(ctx, *copyRestic, *replRev, *copyPrune, say)
+		} else {
+			err = m.RunTest(ctx, *testRestore, *replRev, *testStage, say)
+		}
+		if err != nil {
+			fmt.Println("failed: " + restic.Message(err))
+			os.Exit(1)
+		}
+		return
 	}
 	if *replicate != "" || *bringBack != "" || *reachSettings != "" {
 		// Run by a replication job's unit, as root, through the allowlist.
@@ -129,7 +154,9 @@ func main() {
 		if *bringBack != "" {
 			err = replication.RunBack(ctx, h, &systems.Manager{Store: st}, *bringBack, *backCopy, *backAs, say)
 		} else {
-			err = replication.Run(ctx, h, st, &systems.Manager{Store: st}, *replicate, *replRev, tz.Now(), say)
+			sys.DetectMountAliases()
+			inv := &inventory.Service{Runner: h}
+			err = replication.Run(ctx, h, st, &systems.Manager{Store: st}, &subvols.Manager{Host: h, Store: st, Inventory: inv.Get}, *replicate, *replRev, tz.Now(), say)
 		}
 		if err != nil {
 			fmt.Println("replication failed: " + err.Error())
@@ -308,6 +335,14 @@ func main() {
 			return &snapshots.Run{ID: j.ID, State: j.State, Outcome: j.Outcome, Result: j.Result, Finished: *j.Finished}
 		},
 		LastPruned: jobStore.LastPruned,
+		LastJob: func(pool, task string) *snapshots.Run {
+			j, err := jobStore.LastFinished(pool, task)
+			if err != nil || j == nil || j.Finished == nil {
+				return nil
+			}
+			return &snapshots.Run{ID: j.ID, State: j.State, Outcome: j.Outcome, Result: j.Result, Finished: *j.Finished}
+		},
+		Tests: func(plan string) []restic.TestRun { return testRuns(jobStore, plan) },
 		Describe: func(ctx context.Context) restic.Machine {
 			return describe(ctx, sys.Host{ReadOnly: func() bool { return true }, Timeout: time.Minute}, plat, invSvc.Get, &network.Manager{Host: sys.Host{ReadOnly: func() bool { return true }, Timeout: time.Minute}})
 		},
@@ -327,7 +362,7 @@ func main() {
 		slog.Info("restic: plans moved to repositories (backups.toml)")
 	}
 	runner.Restic = resticJobs{resticMgr}
-	replMgr := &replication.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 2 * time.Minute}, Store: store, SSH: syncMgr,
+	replMgr := &replication.Manager{Subvols: svMgr, Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 2 * time.Minute}, Store: store, SSH: syncMgr,
 		LastRun: func(name string) *snapshots.Run {
 			j, err := jobStore.LastFinished("repl-"+name, "replication")
 			if err != nil || j == nil || j.Finished == nil {
@@ -391,9 +426,12 @@ func main() {
 		},
 		About: func() string { return strings.TrimSpace(plat.PrettyName + " · Packrat " + version.Version) }, URL: url}
 	replMgr.Linked = sysMgr
+	resticMgr.SSH = syncMgr
 	resticMgr.Linked = replication.SettingsLinks{Manager: replMgr, Self: sysMgr.Name}
 	copiesMgr := &copies.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 10 * time.Minute}, Store: store, Platform: plat, KV: jobStore,
 		Managing: func() bool { return !readOnlyNow() }, Self: sysMgr.Name, Cert: systems.CertificateAt}
+	pcMgr := &computers.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 10 * time.Minute}, Store: store, Platform: plat, KV: jobStore,
+		Managing: func() bool { return !readOnlyNow() }, Self: sysMgr.Name}
 	bzMgr := &beszel.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: time.Minute}, Store: store, Jobs: runner, Inventory: invSvc.Get,
 		Managing: func() bool { return !readOnlyNow() }, Arch: runtime.GOARCH}
 	pgMgr := &pangolin.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: time.Minute}, Store: store, Jobs: runner,
@@ -436,6 +474,9 @@ func main() {
 		}
 		for _, v := range copiesMgr.Conditions(ctx) {
 			c[v.Key] = notify.Condition{Event: "copies_overdue", Title: v.Title, Detail: v.Detail, Link: v.Link}
+		}
+		for _, v := range pcMgr.Conditions(ctx) {
+			c[v.Key] = notify.Condition{Event: v.Event, Title: v.Title, Detail: v.Detail, Link: v.Link}
 		}
 		if p := runner.ScheduleProblem(); p != "" {
 			if c == nil {
@@ -502,7 +543,15 @@ func main() {
 	dockerMgr = &docker.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 30 * time.Minute}, Platform: plat, Store: store, Inventory: invSvc.Get, LAN: shares.DefaultLAN, Jobs: runner, KV: jobStore}
 	runner.StackReview, runner.StackStep = dockerMgr.Recheck, dockerMgr.StackStep
 	resticMgr.AppData = dockerMgr.AppData
-	covMgr = &coverage.Manager{Store: store, Inventory: invSvc.Get, Stacks: dockerMgr.AppData, Remotes: remoteMgr.List, KV: jobStore, LastCheck: resticMgr.LastCheck, Failing: jobStore.Failing,
+	covMgr = &coverage.Manager{Subvolumes: svMgr.All, Store: store, Inventory: invSvc.Get, Stacks: dockerMgr.AppData, Remotes: remoteMgr.List, KV: jobStore, LastCheck: resticMgr.LastCheck, Failing: jobStore.Failing,
+		LastTest: func(plan string) (*time.Time, bool) {
+			var good *time.Time
+			if t, ok := jobStore.LastOK("restic-"+plan, "restic-test"); ok {
+				good = &t
+			}
+			j, err := jobStore.LastFinished("restic-"+plan, "restic-test")
+			return good, err == nil && j != nil && j.State == jobs.Failed
+		},
 		Mounts: func() []appdata.Mount {
 			b, _ := os.ReadFile("/proc/self/mountinfo")
 			return appdata.ParseMounts(string(b))
@@ -677,15 +726,11 @@ func main() {
 		Files:     filesMgr,
 		Remotes:   remoteMgr,
 		Firewall: func(ctx context.Context) (*firewall.Status, error) {
-			sh, err := store.Shares()
+			want, err := firewallWant(store)
 			if err != nil {
 				return nil, err
 			}
-			accs, _, err := store.Accounts()
-			if err != nil {
-				return nil, err
-			}
-			return firewall.Read(ctx, sys.Host{ReadOnly: readOnlyNow}, plat, store, firewall.Want(sh, accs))
+			return firewall.Read(ctx, sys.Host{ReadOnly: readOnlyNow}, plat, store, want)
 		},
 		FirewallPlan: func(ctx context.Context, q firewall.Request) (*firewall.Change, error) {
 			want, err := firewallWant(store)
@@ -714,6 +759,7 @@ func main() {
 		Apps:        appsMgr,
 		Systems:     sysMgr,
 		Copies:      copiesMgr,
+		Computers:   pcMgr,
 		// the desktop's pictures (its settings are in /etc/packrat/desktops)
 		WallpaperDir: filepath.Join(*stateDir, "wallpapers"),
 		// Installing Samba or NFS can take a while.
@@ -797,6 +843,7 @@ func main() {
 	go replMgr.RunLinked(ctx)
 	go resticMgr.RunLinked(ctx)
 	go copiesMgr.Run(ctx)
+	go pcMgr.Run(ctx, func(err error) { slog.Warn("the restic server for other computers", "err", err) })
 	go notifier.Run(ctx)
 
 	errc := make(chan error, 3)
@@ -1008,7 +1055,47 @@ func (s resticJobs) DueChecks(from, to time.Time) ([]jobs.SnapshotSlot, error) {
 	return out, nil
 }
 
-// firewallWant is what the shares and users need from the firewall.
+// DueCopies and DueTests list the second copies and test restores due
+// (Phase 24).
+func (s resticJobs) DueCopies(from, to time.Time) ([]jobs.SnapshotSlot, error) {
+	return jobSlots(s.Manager.DueCopies(from, to))
+}
+
+func (s resticJobs) DueTests(from, to time.Time) ([]jobs.SnapshotSlot, error) {
+	return jobSlots(s.Manager.DueTests(from, to))
+}
+
+func jobSlots(slots []restic.Slot, err error) ([]jobs.SnapshotSlot, error) {
+	var out []jobs.SnapshotSlot
+	for _, d := range slots {
+		out = append(out, jobs.SnapshotSlot{Plan: d.Name, At: d.At})
+	}
+	return out, err
+}
+
+// testRuns are a plan's last test restores, from the job history.
+func testRuns(st *jobs.Store, plan string) []restic.TestRun {
+	js, err := st.Tests(plan, 12)
+	if err != nil {
+		slog.Warn("restic: reading the test restores", "plan", plan, "err", err)
+		return nil
+	}
+	var out []restic.TestRun
+	for _, j := range js {
+		if j.Finished == nil {
+			continue
+		}
+		t := restic.TestRun{ID: j.ID, Finished: *j.Finished, State: j.State, Outcome: j.Outcome, Result: j.Result, Snapshot: j.Params["snapshot"]}
+		t.Files, _ = strconv.Atoi(j.Params["files"])
+		t.Bytes, _ = strconv.ParseInt(j.Params["bytes"], 10, 64)
+		t.FailedCount, _ = strconv.Atoi(j.Params["failed_count"])
+		json.Unmarshal([]byte(j.Params["failed"]), &t.Failed) //nolint:errcheck // none
+		out = append(out, t)
+	}
+	return out
+}
+
+// firewallWant is what the shares, the users and the restic server need from the firewall.
 func firewallWant(store *config.Store) (map[string]string, error) {
 	sh, err := store.Shares()
 	if err != nil {
@@ -1018,7 +1105,11 @@ func firewallWant(store *config.Store) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return firewall.Want(sh, accs), nil
+	pcs, err := store.Computers()
+	if err != nil {
+		return nil, err
+	}
+	return firewall.Want(sh, accs, pcs), nil
 }
 
 // portOf is the port of a listen address (":8484"); 0 when it has none.

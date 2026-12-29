@@ -25,6 +25,12 @@ var UfwPorts = map[string][]string{
 // UfwComment tags a rule Packrat added.
 func UfwComment(service string) string { return "packrat: " + service }
 
+// UfwFrom allows a port (PortService) from one network.
+func UfwFrom(network, svc string) []string {
+	port, _ := FirewallPort(svc)
+	return []string{"allow", "from", network, "to", "any", "port", port, "proto", "tcp"}
+}
+
 // MountdDropIn pins NFS's mountd to port 20048 (as on EL) so a firewall
 // can let NFSv3 clients in; Debian picks a random port otherwise.
 const MountdDropIn = "/etc/nfs.conf.d/packrat-mountd.conf"
@@ -41,6 +47,22 @@ func ufwPort(svc, port string) bool {
 func ufwWrite(name string, args []string) bool {
 	if name != "ufw" {
 		return false
+	}
+	// a port for one network (PortService): Packrat's own rules only
+	from, del := args, len(args) > 0 && args[0] == "delete"
+	if del {
+		from = args[1:]
+	}
+	if len(from) > 6 && from[1] == "from" {
+		svc := "tcp-" + from[6]
+		if _, ok := FirewallPort(svc); !ok || !FirewallNetwork(from[2]) {
+			return false
+		}
+		rule := UfwFrom(from[2], svc)
+		if !del {
+			rule = append(rule, "comment", UfwComment(svc))
+		}
+		return slices.Equal(from, rule)
 	}
 	if len(args) == 4 && args[0] == "allow" && args[2] == "comment" {
 		for svc := range UfwPorts {

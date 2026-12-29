@@ -59,7 +59,7 @@ type Status struct {
 	Tailscale bool `json:"tailscale,omitempty"`
 }
 
-var kindTitles = map[string]string{"snapshot": "Snapshot plan", "restic": "Backup plan", "replication": "Replication plan", "rsync": "Sync job", "rclone": "Sync job",
+var kindTitles = map[string]string{"snapshot": "Snapshot plan", "restic": "Backup plan", "restic-copy": "Second copy", "replication": "Replication plan", "rsync": "Sync job", "rclone": "Sync job",
 	"bisync": "Two-way sync", "settings": "Backup of this NAS's settings", "maintenance": "Maintenance", "smart": "Disk tests", "updates": "Automatic updates",
 	"stack-updates": "Automatic updates of the stack", "wg-connection": "WireGuard connection"}
 
@@ -367,7 +367,7 @@ func (m *Manager) resume(p config.PausedJob) (waits bool, err error) {
 		}
 	}
 	switch p.Kind {
-	case "snapshot", "restic", "replication":
+	case "snapshot", "restic", "restic-copy", "replication":
 		err = m.Store.UpdateBackups(func(c *config.Backups) (bool, error) {
 			switch p.Kind {
 			case "snapshot":
@@ -377,6 +377,10 @@ func (m *Manager) resume(p config.PausedJob) (waits bool, err error) {
 			case "restic":
 				for i := range c.Restic {
 					on(c.Restic[i].Name, &c.Restic[i].Enabled)
+				}
+			case "restic-copy":
+				for i := range c.Copies {
+					on(c.Copies[i].Name, &c.Copies[i].Enabled)
 				}
 			default:
 				for i := range c.Replication {

@@ -28,6 +28,38 @@ pkr [flags] <noun> <verb> [arguments] [flags]
 | `--json` | | Print the API's JSON instead of tables, for scripts |
 | `--system NAME` | | Run the command on a [linked system](systems.md), through this NAS |
 
+## pkr computers
+
+[Other computers](backups.md#other-computers) that back up to this NAS with their own restic.
+
+```
+pkr computers [list]                    the server, and each computer's newest backup, snapshots and space
+pkr computers show NAME                 one computer
+pkr computers on --pool POOL [--dataset NAME] [--port 8210] [--cert own|NAME] [--host NAME|ADDRESS]
+                                        turn on the restic server, or change it
+pkr computers off                       turn it off; the backups and logins stay
+pkr computers add NAME --space 500G [--overdue 3d|never]
+                                        a login and space of its own; the login is shown once
+pkr computers set NAME [--space 1T] [--overdue 7d|never]
+pkr computers login NAME                a new login; the old one stops working
+pkr computers remove NAME [--confirm NAME]
+                                        remove it and delete its backups here (type its name, or give it with --confirm)
+pkr computers certificate [--out FILE]  the server's certificate, for a computer's restic --cacert
+```
+
+| Flag | Meaning |
+|---|---|
+| `--pool POOL` | `on`: the ZFS pool the backups go to |
+| `--dataset NAME` | `on`: the dataset's name in the pool (default `computers`) |
+| `--port N` | `on`: 1024 to 65535 (default 8210) |
+| `--host NAME` | `on`: the name or address the computers reach this NAS at. A new one makes a new certificate, which every computer then needs. |
+| `--cert own` | `on`: a certificate made for this server (the default), or a name of the [reverse proxy's](network.md#reverse-proxy) that is proved with DNS |
+| `--space 500G` | `add`/`set`: the most its backups may take, at least 1G and no less than they take now |
+| `--overdue 3d` | `add`/`set`: warn after this long without a backup (default `3d`); `never` for no warning |
+| `--dry-run`, `--yes` | Show what would be done, or don't ask |
+
+With `--json`, `add` and `login` answer the login too: the password is in that answer only. The list works in read-only mode; changes need managing mode.
+
 ## Commands
 
 | Command | What it does |
@@ -37,6 +69,7 @@ pkr [flags] <noun> <verb> [arguments] [flags]
 | [`pkr logs keep`](#pkr-logs) | Keep the log across restarts |
 | [`pkr top`](#pkr-top) | CPU, memory, GPUs, disks and network now, and what's using them |
 | [`pkr systems …`](#pkr-systems) | Linked systems: the links both ways, a link code, link, change, remove, allow, revoke, the copies they store here; `--system NAME` on any command |
+| [`pkr computers …`](#pkr-computers) | Other computers that back up to this NAS with restic: the server, a login and space for each, the newest backups |
 | [`pkr desktop …`](#pkr-desktop) | The desktop: who has one, one person's, reset one, the default desktop |
 | [`pkr enclosure …`](#pkr-enclosure) | Where each disk sits: the bays and their disks, the known cases, build a 10-inch rack, save a layout or a case's, remove it |
 | [`pkr apps …`](#pkr-apps) | Overview's apps: list, the containers you can add, add, set, remove, order, rename a group |
@@ -74,7 +107,8 @@ pkr [flags] <noun> <verb> [arguments] [flags]
 | [`pkr remote …`](#pkr-remote) | rclone remotes: list, add, import an rclone.conf, test, mount, unmount, remove |
 | [`pkr snapshot …`](#pkr-snapshot) | ZFS and Btrfs snapshot plans, other tools' snapshot schedules, run a plan now, remove ZFS snapshots |
 | [`pkr restic …`](#pkr-restic) | restic backup plans: repositories, snapshots, run, check, unlock |
-| [`pkr replication …`](#pkr-replication) | ZFS replication plans to another pool or host |
+| [`pkr borg …`](#pkr-borg) | Borg backup plans: the same, with Borg repositories |
+| [`pkr replication …`](#pkr-replication) | ZFS and Btrfs replication plans to another pool or host |
 | [`pkr sync …`](#pkr-sync) | Sync jobs: rsync and rclone; Packrat's SSH key and host keys |
 | [`pkr docker …`, `pkr stack …`](#pkr-docker-and-pkr-stack) | Docker: stacks, containers, logs, images, volumes, networks; new, adopt, start, stop, update, edit a stack |
 | [`pkr files …`](#pkr-files) | The file browser: list, download, upload, rename, delete to the recycle bin, earlier versions, restore from snapshots |
@@ -860,7 +894,7 @@ pkr notify heartbeat [set|test|off]          a call every 5 minutes to an outsid
 
 Passwords and tokens are always asked for at a prompt (no echo), never taken as arguments: the SMTP password when `--user` is given, the Telegram bot token, the Gotify application token. A channel that has one keeps it; add `--secret` to enter a new one (and to give ntfy an access token; an empty answer removes an ntfy token). `--security none` drops a saved SMTP password, and a change of `--security` moves the port to the new default when it was the old one's. `set` changes only the settings you pass.
 
-`<event>` is one of `pool_degraded`, `disk_failing`, `disk_watch`, `disk_hot`, `pool_full`, `sync_overdue`, `settings_overdue`, `coverage_lost`, `maintenance_problem`, `datasets_locked`, `kernel_zfs`, `kernel_waiting`, `log_disk`, `log_filesystem`, `log_memory`, `log_service` and the others `pkr notify` lists. These commands work in read-only mode. See [Notifications](notifications.md).
+`<event>` is one of `pool_degraded`, `disk_failing`, `disk_watch`, `disk_hot`, `pool_full`, `sync_overdue`, `settings_overdue`, `coverage_lost`, `computer_overdue`, `computer_full`, `computers_down`, `maintenance_problem`, `datasets_locked`, `kernel_zfs`, `kernel_waiting`, `log_disk`, `log_filesystem`, `log_memory`, `log_service` and the others `pkr notify` lists. These commands work in read-only mode. See [Notifications](notifications.md).
 
 `pkr notify heartbeat` shows the [heartbeat](notifications.md#heartbeat) and its last call. `set` asks for the web address at a prompt, turns the heartbeat on and makes a call; `test` makes one now, and fails when it doesn't get through; `off` ends the calls and removes the address.
 
@@ -1314,18 +1348,26 @@ pkr restic stacks                       the stacks a plan can take: their folder
 pkr restic create <plan> --sources DIR[,…] | --stacks STACK[,…] --repository NAME
                         [--stop STACK[,…]] [--leave-out STACK:FOLDER[,…]] [--take STACK:FOLDER[,…]]
                         [--every manual|hourly|daily [--at HH:MM] | --after RCLONE-JOB]
-                        [--exclude A,B] --keep KIND=N[,…] [--off]
+                        [--exclude A,B] --keep KIND=N[,…] [--test monthly|off] [--off]
 pkr restic set <plan> [the same flags] [--on]
 pkr restic delete <plan>                stop the plan; its snapshots stay in the repository, which stays set up
 pkr restic run <plan> [--wait]          back up now, remove stale locks, then forget the plan's old snapshots, and prune the repository when it's due (not on an append-only server)
 pkr restic check <plan|repository> [--full] [--wait]
                                         restic check of the repository, reading 5% of the data (--full: all of it), after removing stale locks
+pkr restic test <plan> [--wait]         restore up to 1 GB of the plan's newest snapshot to a scratch folder now, check it and delete it
+pkr restic copy [list]                  second copies: which repository is copied to which, when, and the last run
+pkr restic copy show <name>             one copy: its repositories, plans, schedule, rule, next and last run
+pkr restic copy create <name> --from REPOSITORY --to REPOSITORY [--plans PLAN[,…]]
+                        [--after-backups | --every hourly|daily|manual [--at HH:MM]] --keep KIND=N[,…] [--off]
+pkr restic copy set <name> [the same flags] [--on]
+pkr restic copy delete <name>           stop copying; what was copied stays
+pkr restic copy run <name> [--wait]     copy now, then remove what the copy's own rule no longer keeps
 pkr restic repo [list]                  restic repositories: where, the plans that use them, last check and prune
 pkr restic repo show <name>             one repository: where, plans, last and next check, last prune, its locks (read now),
                                         and the restic command line to run by hand
 pkr restic repo add <name> --repo DIR | s3:https://HOST/BUCKET[/PREFIX] | b2:BUCKET[:PREFIX] | rclone:REMOTE:PATH
                         | rest:https://HOST:PORT/PATH/ [--cacert FILE] [--append-only] [--no-login]
-                        [--keys] [--region R] [--password]
+                        [--keys] [--region R] [--password] [--existing] [--match REPOSITORY]
 pkr restic repo set <name> [the same flags]   change where it is, its keys or password
 pkr restic repo remove <name>           stop using it (no plan may use it); the repository and its data stay
 pkr restic repo check <name> [--full] [--wait]   the same as pkr restic check
@@ -1363,13 +1405,18 @@ pkr restic restore <repository> <snapshot> PATH… [--to DIR] [--wait]
 | `--after JOB` | Instead of `--every`: run each time this rclone job finishes OK, and skip the run when it fails, is canceled or was a dry run. The job must copy or sync from a remote into a pool folder; back that folder up with `--sources`. See [Backups](backups.md#back-up-a-cloud-drive-or-another-remote). |
 | `--exclude A,B` | Patterns to leave out |
 | `--keep` | `last` (or `frequent`), `hourly`, `daily`, `weekly`, `monthly`, `yearly` |
+| `--test monthly` | `create`/`set`: on the 1st of each month, restore a part of the newest snapshot to a scratch folder and check it; `off` stops. Off unless given. See [Test restores](backups.md#test-restores). |
+| `--match REPOSITORY` | `repo add`: when it creates the repository, make it to match this one, so a second copy of it stores what snapshots share once |
+| `--from`, `--to` | `copy create`/`set`: the repository to copy, and the one that gets the copy (both set up already) |
+| `--plans A,B` | `copy create`/`set`: only these of the plans that back up to the first repository; `all` (the default) for every one, also those made later |
+| `--after-backups` | `copy create`/`set`: copy after each backup to the first repository (the default), instead of `--every` |
 | `--plan PLAN` | `snapshots`: only this plan's restore points; `other`, the ones another restic client made |
 | `--to DIR` | `restore`: into this folder on a pool or a single disk (it must exist; not exFAT or FAT) instead of where they were |
 | `--full` | `check`: read all the data (`restic check --read-data`) instead of 5%. On a cloud repository, that downloads all of it. |
 
 Keys and passwords are only ever asked for, never taken as flags, so they don't end up in your shell history. A plan given `--repo`, `--keys` or another repository flag is refused with a pointer to `pkr restic repo add`. See [Backups](backups.md#restic-plans).
 
-`repo unlock` and `check` run as jobs and need managing mode; `repo unlock` isn't offered on an append-only server, which refuses the delete. There is no way to remove a running restic's lock from Packrat, and Packrat never runs `restic repair`: see [Locks](backups.md#locks) and [When a check finds problems](backups.md#when-a-check-finds-problems).
+`repo unlock`, `check`, `test` and `copy run` run as jobs and need managing mode; `repo unlock` isn't offered on an append-only server, which refuses the delete. There is no way to remove a running restic's lock from Packrat, and Packrat never runs `restic repair`: see [Locks](backups.md#locks) and [When a check finds problems](backups.md#when-a-check-finds-problems).
 
 ```console
 $ sudo pkr restic repo show local
@@ -1397,12 +1444,35 @@ $ sudo pkr restic check damaged --full --wait
   20:23:57  failed · restic check found problems (exit 1): see the log, and the guide's repair steps (Backups › When a check finds problems)
 ```
 
+### pkr borg
+
+```
+pkr borg list | show | stacks | create | set | delete | run | check | test
+pkr borg snapshots | ls | get | restore
+                                        as in pkr restic, for Borg's plans and repositories; a restore point is an archive
+pkr borg repo [list] | show | set | remove | check
+pkr borg repo add <name> --repo DIR | ssh://USER@HOST:PORT/PATH
+                        [--existing] [--password] [--append-only] [--trust SHA256:…]
+                                        set up a Borg repository; installs Borg if it isn't there
+```
+
+| Flag | Meaning |
+|---|---|
+| `--repo` | A folder, or `ssh://USER@HOST:PORT/PATH`: `/./PATH` is in the user's home, `/PATH` a full path |
+| `--existing` | `repo add`: only open a repository that's there, never make one. Asks for its passphrase with `--password`. (Also for `pkr restic repo add`.) |
+| `--password` | `repo add`/`set`: ask for the passphrase. Without it, `repo add` makes one and prints it once. |
+| `--append-only` | `repo add`/`set`, SSH: that machine only lets this NAS add. Runs keep every archive. `--append-only=false` turns that off. |
+| `--trust SHA256:…` | `repo add`/`set`, SSH: the host key fingerprint you checked. Without it, `pkr` shows the keys and asks. |
+
+There's no `copy` and no `repo unlock` for Borg. The other flags are those of [`pkr restic`](#pkr-restic). A plan's name belongs to one program: `pkr restic show` of a Borg plan points to `pkr borg`. See [Borg plans](backups.md#borg-plans).
+
 ### pkr replication
 
 ```
-pkr replication list                    ZFS replication plans, their targets and copies there
-pkr replication show <plan>             datasets and where they arrive, target, retention, next and last run, newest copies
+pkr replication list                    replication plans, their targets and copies there
+pkr replication show <plan>             what it sends and where it arrives, target, retention, next and last run, newest copies
 pkr replication create <plan> --datasets POOL/DS[,…] [--recursive] --to POOL/DS | USER@HOST:POOL/DS [--port N] | --to-system NAME
+                        | --subvolumes POOL/PATH[,…] --to /FOLDER | root@HOST:/FOLDER [--port N]
                         [--trust SHA256:…] [--every manual|hourly|daily [--at HH:MM]] --keep KIND=N[,…] [--off]
 pkr replication set <plan> [the same flags] [--on]
 pkr replication delete <plan>           stop the plan; the copies and the newest snapshot here stay
@@ -1415,8 +1485,9 @@ pkr replication bring-back <plan> | --from SYSTEM [--dataset DS] [--snapshot SNA
 | Flag | Meaning |
 |---|---|
 | `--datasets A,B` | The ZFS datasets to send; each arrives as the target's dataset plus its last name part |
-| `--recursive` | Also every dataset inside them (`zfs send -R`) |
-| `--to` | A dataset on another pool here (`backup/vault01`), or on another host over SSH (`root@backup-02:rpool/vault01`) |
+| `--subvolumes A,B` | Instead, the [Btrfs subvolumes](backups.md#replicate-btrfs-subvolumes) to send, as `POOL/PATH`; each arrives in the target's folder, in a folder with its last name part |
+| `--recursive` | Also every dataset inside them (`zfs send -R`; ZFS only) |
+| `--to` | A dataset on another pool here (`backup/vault01`), or on another host over SSH (`root@backup-02:rpool/vault01`). For Btrfs, a folder that exists: `/mnt/cold/vault01`, or `root@backup-02:/mnt/cold/vault01` |
 | `--to-system NAME` | A [linked system](backups.md#send-copies-to-a-linked-system) that allows this NAS to store copies there; it picks the dataset |
 | `--port N` | The other host's SSH port (default 22) |
 | `--trust SHA256:…` | The other host's key fingerprint you checked. Without it, `pkr` shows the host's keys and asks for the first 8 characters of one. |
@@ -1781,6 +1852,8 @@ pkr stack adopt <name>                  manage a stack where it is (nothing runs
 pkr stack adopt --dir DIR [name]        the same for a stack Packrat didn't find, by its folder
 pkr stack edit <name> --file FILE [--redeploy]   replace a managed stack's first compose file (FILE, or - for stdin), after a check and review;
                                         the version before is kept in /etc/packrat/backup; --redeploy: docker compose up -d
+pkr stack edit <name> --env FILE [--redeploy]   the same for its .env (FILE, or - for stdin); the review names what changes, never the values
+pkr stack env <name> [--values]         the names of the variables in a managed stack's .env; --values: the file itself, passwords too
 pkr stack create <name> --dir DIR --file compose.yaml [--env FILE]
                  [--new-dataset POOL/PATH | --new-subvolume POOL/PATH] [--open-port --port N]
                                         a new stack in a folder on a pool or a single disk: checked, recorded as managed, started
@@ -1807,8 +1880,10 @@ pkr stack rollback <name> [--wait]      go back to the images from before the la
 | Flag | Meaning |
 |---|---|
 | `--dir DIR` | `stack adopt`: the folder with the stack's compose file; `stack create`, `stack move`: the stack's new folder (new or empty, on a pool or a single disk; an empty dataset's own folder too) |
-| `--file FILE` | `stack create`: the compose file to use (`-` reads it from stdin); written as `<dir>/compose.yaml` |
-| `--env FILE` | `stack create`: a `.env` to put beside it (root only) |
+| `--file FILE` | `stack create`: the compose file to use (`-` reads it from stdin); written as `<dir>/compose.yaml`; `stack edit`: the new compose file |
+| `--env FILE` | `stack create`: a `.env` to put beside it (root only); `stack edit`: the stack's new `.env` (`-` reads it from stdin) |
+| `--values` | `stack env`: the file itself, with its values |
+| `--redeploy` | `stack edit`: `docker compose up -d` after saving |
 | `--new-dataset POOL/PATH` | `stack create`, `stack move`: make a new ZFS dataset for the stack (tuned for apps), in the pool or in any dataset (`tank/docker/notes`); `--dir` must be in it |
 | `--new-subvolume POOL/PATH` | `stack create`, `stack move`: make a new Btrfs subvolume (`fastPool/apps/jellyfin`); `--dir` must be in it |
 | `--template dockge\|dockhand` | `stack create`: a Docker manager instead of a file |
@@ -2256,7 +2331,7 @@ pkr system tools enroll-key             Secure Boot keeps ZFS from loading: queu
                                         password, then confirm it at the console at the next boot [--dry-run]
 ```
 
-Keys: `zfs`, `mdadm`, `btrfs`, `snapraid`, `mergerfs`, `gdisk`, `xfsprogs`, `e2fsprogs`, `attr`, `smart`, `ledmon`, `rsync`, `restic`, `rclone`, `docker`.
+Keys: `zfs`, `mdadm`, `btrfs`, `snapraid`, `mergerfs`, `gdisk`, `xfsprogs`, `e2fsprogs`, `attr`, `smart`, `ledmon`, `rsync`, `restic`, `borg`, `rclone`, `docker`. `borg` is optional: `install all` leaves it out.
 
 SnapRAID and mergerfs come from their upstream RPMs, or `.deb`s on Debian (SnapRAID 15.2, mergerfs 2.42.0); upgrading an array from SnapRAID 13 or older goes through 14.10 and a sync. See [Fresh install](getting-started.md#fresh-install). For `enroll-key`, see [ZFS and Secure Boot](getting-started.md#zfs-and-secure-boot).
 

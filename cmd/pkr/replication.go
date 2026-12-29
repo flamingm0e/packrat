@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
+	"time"
 
 	"packrat/internal/config"
 	"packrat/internal/replication"
@@ -26,10 +28,10 @@ func cmdReplList(c *client, out *printer) error {
 		return err
 	}
 	if len(ov.Plans) == 0 {
-		fmt.Println("No replication plans yet. Create one with: pkr replication create <name> --datasets tank/photos --to backup/vault01 --keep daily=30,monthly=12 (or --to-system NAME for a linked system)")
+		fmt.Println("No replication plans yet. Create one with: pkr replication create <name> --datasets tank/photos --to backup/vault01 --keep daily=30,monthly=12 (or --to-system NAME for a linked system; for Btrfs, --subvolumes shelf/photos --to /mnt/cold/vault01)")
 		return nil
 	}
-	rows := [][]string{{"PLAN", "DATASETS", "TARGET", "SCHEDULE", "COPIES THERE", "LAST RUN"}}
+	rows := [][]string{{"PLAN", "SENDS", "TARGET", "SCHEDULE", "COPIES THERE", "LAST RUN"}}
 	for _, p := range ov.Plans {
 		n := fmt.Sprint(len(p.Points))
 		if len(p.Points) == 10 {
@@ -40,7 +42,7 @@ func cmdReplList(c *client, out *printer) error {
 		} else if p.Reading {
 			n += "? (the target hasn't answered yet: ask again in a moment)"
 		}
-		ds := strings.Join(p.Datasets, ", ")
+		ds := strings.Join(p.Sources(), ", ")
 		if p.Recursive {
 			ds += " (and inside)"
 		}
@@ -69,15 +71,19 @@ func cmdReplShow(c *client, out *printer, name string) error {
 			next = p.Next.Local().Format("Mon 2 Jan 15:04")
 		}
 		var arrive []string
-		for _, d := range p.Datasets {
+		for _, d := range p.Sources() {
 			arrive = append(arrive, d+" → "+replication.TargetOf(p.ReplicationPlan, d))
 		}
 		inside := "no"
 		if p.Recursive {
 			inside = "yes (zfs send -R)"
 		}
-		out.table([][]string{{"Plan", p.Name}, {"Datasets", strings.Join(arrive, ", ")}, {"With datasets inside", inside}, {"Target", p.Where},
-			{"Schedule", p.Schedule + map[bool]string{false: " (off)"}[p.Enabled]}, {"Keep there", p.KeepText}, {"Next run", next}, {"Last run", lastText(p.Last)}})
+		what := [][]string{{"Plan", p.Name}, {"Datasets", strings.Join(arrive, ", ")}, {"With datasets inside", inside}}
+		if p.Btrfs() {
+			what = [][]string{{"Plan", p.Name}, {"Subvolumes", strings.Join(arrive, ", ")}}
+		}
+		out.table(append(what, [][]string{{"Target", p.Where},
+			{"Schedule", p.Schedule + map[bool]string{false: " (off)"}[p.Enabled]}, {"Keep there", p.KeepText}, {"Next run", next}, {"Last run", lastText(p.Last)}}...))
 		if p.Last != nil && p.Last.Result != "" {
 			fmt.Println("\n" + p.Last.Result)
 		}
@@ -125,6 +131,9 @@ func cmdReplChange(c *client, out *printer, action, name string, f poolFlags, uf
 		if uf.set["datasets"] {
 			q.Datasets = listOf(*snf.datasets)
 		}
+		if uf.set["subvolumes"] {
+			q.Subvolumes = listOf(*snf.subvolumes)
+		}
 		if uf.set["recursive"] {
 			q.Recursive = *df.recursive
 		}
@@ -161,6 +170,19 @@ func cmdReplChange(c *client, out *printer, action, name string, f poolFlags, uf
 		}
 		if *mf.on {
 			q.Enabled = true
+		}
+	}
+	if action != "delete" && q.Btrfs() {
+		// the review says how much the first run sends, once it's measured
+		for i := 0; i < 10; i++ {
+			var s replication.Sizes
+			if _, err := c.get("/api/v1/replication/sizes", &s); err != nil || !s.Measuring {
+				break
+			}
+			if !slices.ContainsFunc(q.Subvolumes, func(x string) bool { _, ok := s.Bytes[x]; return !ok }) {
+				break
+			}
+			time.Sleep(time.Second)
 		}
 	}
 	var pl replication.Plan

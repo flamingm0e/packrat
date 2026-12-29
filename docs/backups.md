@@ -1,22 +1,22 @@
-# Backups: snapshot, replication and restic plans
+# Backups: snapshot, replication, restic and Borg plans
 
 Packrat has three kinds of backup plan:
 
 - **Snapshot plans** for ZFS datasets and Btrfs subvolumes (below).
-- **[Replication plans](#replication-plans)**, which copy ZFS datasets to another pool on this NAS or to another host with `zfs send` and `zfs receive`.
-- **[restic plans](#restic-plans)**, which copy folders and [stacks](#back-up-stacks) to a repository in a folder, on S3-compatible storage, on Backblaze B2, on any rclone remote or on a restic REST server, encrypted.
+- **[Replication plans](#replication-plans)**, which copy ZFS datasets or [Btrfs subvolumes](#replicate-btrfs-subvolumes) to another pool on this NAS or to another host, with the filesystem's own send and receive.
+- **[restic plans](#restic-plans)**, which copy folders and [stacks](#back-up-stacks) to a repository in a folder, on S3-compatible storage, on Backblaze B2, on any rclone remote or on a restic REST server, encrypted. [Borg](#borg-plans) can do it too, to a folder or to another machine over SSH.
 
 Packrat can also back up [its own settings](#this-nass-settings), for when the system disk fails.
 
 ## The page
 
-**Run now**, **Check** and **Unlock** run what the page shows. If someone edits the plan or its repository before you press the button, nothing starts: Packrat says so and shows the new settings, and you press it again. `pkr snapshot run`, `pkr replication run`, `pkr restic run`, `pkr restic check` and `pkr restic repo unlock` do the same with the plan they print. A script that calls the API sends the `revision` it was shown: from `POST /api/v1/jobs/plan`, or from the plan or repository in `GET /api/v1/snapshots`, `/replication` or `/restic`. Without it the run is refused. Schedules don't need one.
+**Run now**, **Check** and **Unlock** run what the page shows. If someone edits the plan or its repository before you press the button, nothing starts: Packrat says so and shows the new settings, and you press it again. `pkr snapshot run`, `pkr replication run`, `pkr restic run`, `pkr restic check`, `pkr restic test`, `pkr restic copy run` and `pkr restic repo unlock` do the same with the plan they print. A script that calls the API sends the `revision` it was shown: from `POST /api/v1/jobs/plan`, or from the plan or repository in `GET /api/v1/snapshots`, `/replication` or `/restic`. Without it the run is refused. Schedules don't need one.
 
 A queued snapshot stops if its datasets, subvolumes, recursion or retention changed. Review the new selection before running the plan again. Jobs queued by older versions without a recorded revision also need a new run.
 
 An unreadable backup or sync configuration raises a scheduling alert. Other schedules continue. After repair, Packrat checks missed slots within its [catch-up period](maintenance.md#one-job-per-disk).
 
-The list on the left has every plan under **Backup plans**, the ones that failed or need a look first, then the rest by name, and your [sync jobs](sync.md) (rsync and rclone) under **Sync jobs**, since they're copies of your data as well. Each shows its status, kind, when it last ran and its schedule. The filters show **All**, **Snapshots**, **Replication**, **restic**, **Sync jobs** or **Needs attention**, and the search box finds a plan by name, dataset, folder or kind.
+The list on the left has every plan under **Backup plans**, the ones that failed or need a look first, then the rest by name, and your [sync jobs](sync.md) (rsync and rclone) under **Sync jobs**, since they're copies of your data as well. Each shows its status, kind, when it last ran and its schedule. The filters show **All**, **Snapshots**, **Replication**, **Backups** (restic and Borg), **Repositories**, **Sync jobs** or **Needs attention**, and the search box finds a plan by name, dataset, folder or kind.
 
 Nothing is opened at first: the right side shows a summary (how many plans and sync jobs, how many are OK, need attention, or are off or not run yet), the ones that need attention with their last result, what runs in the next 24 hours, and [other snapshots on this system](#another-tool-already-takes-snapshots). Times are in the NAS's time zone, as on [Jobs](jobs.md). Click a plan, on the left or in the summary, to see it on the right with its restore points; click it again to go back to the summary. A sync job shows a short summary there and **Open on Sync jobs**, where it's edited. Links from other pages open a plan with `/backups?plan=NAME`.
 
@@ -24,7 +24,7 @@ Nothing is opened at first: the right side shows a summary (how many plans and s
 
 **A repository or target that doesn't answer** never holds the page. A restic plan's restore points come from its repository, and a replication plan's from its target, which may be in the cloud or on another machine. Packrat keeps the last list it read and shows that; it waits about three seconds for a first answer (25 after **Refresh**), then shows the page without it. The plan says "The repository hasn't answered yet" (or the target), and the page asks again every few seconds and fills it in. Packrat gives up on a repository after 90 seconds: the plan then shows **Repository?** with "the repository didn't answer within 90 seconds: is it running and reachable from this NAS?", and it's tried again about two minutes later, and each time after that. In [Files](files.md), a repository that hasn't answered within two seconds is left out of **View as of** that time, so the share's own snapshots aren't held up. From a terminal, `pkr restic list` and `pkr replication list` show `? (the repository hasn't answered yet: ask again in a moment)`.
 
-**New plan** asks which kind: a snapshot plan, a replication plan or a restic plan. Its form opens on the right.
+**New plan** asks which kind: a snapshot plan, a replication plan or a backup plan (with [restic](#restic-plans) or [Borg](#borg-plans)). Its form opens on the right. [Other computers](#other-computers) that back up to this NAS are set up there too.
 
 All three kinds are saved in `/etc/packrat/backups.toml`. Saving one plan never drops another saved at the same moment (from another browser, `pkr`, or a pool or dataset change that updated the plans). If plans of the same kind changed after you reviewed your change, nothing is saved and Packrat asks you to review it again: `the plans changed since you reviewed this change; nothing was saved: review it again`.
 
@@ -210,6 +210,8 @@ Other snapshots (not Packrat's), by name:
 
 ## Replication plans
 
+This part is about ZFS datasets. For Btrfs, see [Replicate Btrfs subvolumes](#replicate-btrfs-subvolumes).
+
 A **replication plan** sends ZFS datasets to a dataset on another pool here, on a [linked system](#send-copies-to-a-linked-system), or on another host over SSH, with `zfs send` and `zfs receive`. Each dataset arrives under the target's dataset with its own last name part: `NASPool/photos` sent to `backup/vault01` becomes `backup/vault01/photos`. Tick **With every dataset inside them** to send the datasets inside too (`zfs send -R`).
 
 ### How a run works
@@ -261,6 +263,55 @@ backup-02's host keys:
 …
 Does backup-02's key match what that machine shows? Type its fingerprint's first 8 characters after SHA256: to trust it:
 ```
+
+### Replicate Btrfs subvolumes
+
+![The New replication plan form with Btrfs subvolumes picked: shelf/photos and shelf/apps go to a folder on backup-02](images/backups-btrfs-new.png)
+
+A replication plan can send [Btrfs subvolumes](subvolumes.md) instead, with `btrfs send` and `btrfs receive`, to a folder on another Btrfs pool here or on another host over SSH. In the form, pick **Btrfs subvolumes** under **What to replicate**. A plan sends one kind or the other: make two plans for both.
+
+The schedule, the keep rules, the jobs and the host keys work as they do for ZFS. Each run takes a read-only snapshot of every subvolume, in `<pool>/.snapshots/<subvolume>/`, and sends what changed since the previous run. A copy arrives as `<folder>/<the subvolume's name>/packrat-repl-<plan>-<date>-<time>`: a read-only subvolume with all the files in it, which you can open like any folder.
+
+What's different from ZFS:
+
+- **The folder must exist.** Packrat makes only the folders inside it. If the folder is missing, or isn't on Btrfs, the run stops before it writes anything: its disk may not be mounted.
+- **A subvolume inside another one isn't part of its copy.** The form says which ones there are: pick those too if you need them.
+- **A run that breaks off starts again from the beginning** the next time, not from where it stopped. What had arrived is removed first, and the older copies stay whole. The same goes for a target that was full: make room, and the next run sends it again.
+- **There's no encryption.** Whoever runs the target can read the copies.
+- **Over SSH, the user is `root`:** `btrfs receive` works for no other. The other host needs `btrfs-progs`, but not Packrat.
+- **Linked systems store ZFS copies only.** To send Btrfs to a NAS that runs Packrat, use **Another host (SSH)**.
+
+The sizes in the form are measured in the background, because Btrfs has to look at every file, so on a large pool they take a while to appear. You don't have to wait for them.
+
+While a copy is arriving, an empty folder with the copy's name and `.unfinished` stands next to it. Packrat removes it once the target has written everything to its disk. A copy that still has one may have missing or empty files, for example after a power cut: don't use it. The next run replaces it.
+
+```console
+$ sudo pkr replication create media-copy --subvolumes shelf/photos,shelf/apps \
+    --to root@backup-02:/mnt/btrfs-cold/vault-01 --every daily --at 02:00 --keep daily=14,monthly=6
+…
+Note: Daily 02:00: sends shelf/photos, shelf/apps to backup-02, into /mnt/btrfs-cold/vault-01/photos, /mnt/btrfs-cold/vault-01/apps. The first run sends 790.0 MiB, so keep both sides on until it's done; each later run only what changed since the previous one. The target keeps 14 daily · 6 monthly of this plan's snapshots; here only the newest of each stays, for the next run to start from.
+…
+Warning: Not part of shelf/apps's copy: shelf/apps/db. A Btrfs snapshot stops at the subvolumes inside it. Add them to the plan if you need them.
+…
+$ sudo pkr replication run media-copy --wait
+  17:40:52  waiting
+  17:40:57  running · Replicating
+  17:41:12  done · Replicated 2 subvolumes to root@backup-02:/mnt/btrfs-cold/vault-01: 30.0 MiB sent (snapshot packrat-repl-media-copy-20261229-174052)
+```
+
+![A Btrfs replication plan: what it sends, where to, its last run and the restore points on the target](images/backups-btrfs.png)
+
+**To get files back,** copy them out of a copy with any tool, here or there. To get a whole subvolume back, send the copy the other way, then make a writable subvolume of it:
+
+```sh
+ssh root@backup-02 btrfs send /mnt/btrfs-cold/vault-01/photos/packrat-repl-media-copy-20261229-174052 | sudo btrfs receive /mnt/btrfs
+sudo btrfs subvolume snapshot /mnt/btrfs/packrat-repl-media-copy-20261229-174052 /mnt/btrfs/photos-restored
+sudo btrfs subvolume delete /mnt/btrfs/packrat-repl-media-copy-20261229-174052
+```
+
+**Don't make a copy itself writable.** Packrat then treats it as yours: it never deletes it, and can't send changes on top of it. If it was the newest one, the next run stops and says that the copies come from none of the snapshots here. Take a writable snapshot of the copy instead, as above.
+
+The same goes for the snapshots this NAS keeps under `.snapshots`: Packrat only deletes, or sends changes on top of, ones that are still read-only. On the target, a writable subvolume counts as a broken transfer only when Packrat's own marker (`<name>.unfinished`) stands beside it. Anything else with a matching name is left alone, and the run's log names it.
 
 ### Send copies to a linked system
 
@@ -393,7 +444,7 @@ vault-dev  NASPool/replicas/vault-dev  ok     2 min ago  516 MiB  8G     7 daily
 
 ```console
 $ sudo pkr replication list
-PLAN   DATASETS                           TARGET                      SCHEDULE     COPIES THERE  LAST RUN
+PLAN   SENDS                              TARGET                      SCHEDULE     COPIES THERE  LAST RUN
 vault  NASPool/photos, NASPool/documents  NASPool/backups (this NAS)  Daily 02:00  1             7 Dec 23:23 · done
 
 $ sudo pkr replication run vault --wait
@@ -412,7 +463,7 @@ A **restic plan** backs folders up with [restic](https://restic.net) to a **rest
 
 ### Repositories
 
-**restic repositories** are listed under the plans. Selecting one shows where it is, which plans use it, when it was last checked and pruned, when it's checked next, and its [locks](#locks), read when you open it. **Check now…** checks it, quickly (restic reads 5% of the data) or in full (see [Runs, retention and checks](#runs-retention-and-checks)). **Unlock…** removes stale locks. **Edit** changes where it is, its keys or its password. **Remove…** stops using it, but only when no plan uses it any more: the repository, its snapshots, its password and keys stay where they are.
+Repositories are listed under the plans. [**Copy to another repository…**](#a-second-copy) keeps a second copy of it. Selecting one shows where it is, which plans use it, when it was last checked and pruned, when it's checked next, and its [locks](#locks), read when you open it. **Check now…** checks it, quickly (restic reads 5% of the data) or in full (see [Runs, retention and checks](#runs-retention-and-checks)). **Unlock…** removes stale locks. **Edit** changes where it is, its keys or its password. **Remove…** stops using it, but only when no plan uses it any more: the repository, its snapshots, its password and keys stay where they are.
 
 ![The repository local, shared by the plans local and drive](images/backups-repo.png)
 
@@ -469,11 +520,11 @@ Repositories are written the way restic writes them: a folder (`/mnt/backup-disk
 
 ### Create a plan
 
-**New plan** › **restic plan** asks for the folders, the [stacks](#back-up-stacks), what to **leave out** (patterns; `--exclude` from `pkr`), **Where it goes** (a repository), how often and how many snapshots to keep. **Add a folder…** opens a folder picker on the pools: pick a pool, open folders, and press **Back up this folder**; or type a path and press **Add**. Keep counts go from 0 to 10000 each.
+**New plan** › **Backup plan** asks for the **Backup program** (restic, or [Borg](#borg-plans)), the folders, the [stacks](#back-up-stacks), what to **leave out** (patterns; `--exclude` from `pkr`), **Where it goes** (a repository), how often and how many snapshots to keep. **Add a folder…** opens a folder picker on the pools: pick a pool, open folders, and press **Back up this folder**; or type a path and press **Add**. Keep counts go from 0 to 10000 each. **Test a restore every month** is ticked for a new plan ([Test restores](#test-restores)).
 
 ![Picking a folder to back up: the pools, then the folders in NASPool](images/backups-restic-picker.png)
 
-![The New restic plan form, with the repository cloud picked](images/backups-restic-new.png)
+![The New backup plan form, with the repository cloud picked](images/backups-restic-new.png)
 
 ```console
 $ sudo pkr restic create photos-usb --sources /NASPool/photos --repository local --every daily --at 05:00 --keep daily=7,weekly=4 --dry-run
@@ -632,6 +683,8 @@ To remove a lock that's still live, from a restic you know has stopped for good 
 
 ### When a check finds problems
 
+(For a Borg repository, see [Repair a Borg repository](#repair-a-borg-repository).)
+
 A failed check means restic found damage in the repository: a pack file that can't be read, a snapshot that points at missing data, an index that doesn't match. The check's log on the [Jobs](jobs.md) page says which, and restic suggests the commands that fix it. The repository's details say so, with the command line to start from.
 
 Packrat doesn't repair a repository. `restic repair` rewrites the index or the snapshots, and `repair snapshots --forget` removes broken snapshots for good: the right step depends on what the check found, and a wrong one loses backups. Run it by hand on the NAS:
@@ -673,6 +726,70 @@ $ sudo pkr restic check damaged --full --wait
 ```
 
 The repaired snapshot keeps its plan's tag, so it stays under that plan's restore points. For a repository in the cloud, add the line `set -a; . /etc/packrat/secrets/restic-<repository>.env; set +a;` before `restic`, as `pkr restic repo show` prints it.
+
+### A second copy
+
+**Copy to another repository…** on a repository copies its snapshots to a second one with `restic copy`. The folders aren't read again: what goes to the second repository comes from the first. If the first one breaks or is lost, the second restores without it.
+
+![Copying the repository main to usb](images/backups-second-new.png)
+
+- **Copy it to** a repository you have set up, or **A new repository…**, set up right there. A new one is made to match the first, so what two snapshots share is stored once there too (`pkr restic repo add offsite --repo … --match main`). One that wasn't made to match works as well, but the first copy can take up to twice the space of files it has already.
+- **Its own password.** The second repository doesn't share the first one's password or keys. Keep its password away from the NAS too.
+- **Which snapshots:** those of every plan on the repository, also plans you add later, or only the plans you pick. Only plans' snapshots made by this NAS are copied, not another restic client's.
+- **Not inside what it copies.** A second repository on this NAS can't be in a folder those plans back up, or each backup would hold the copies of the ones before. Packrat checks this when you set up the copy and when you change a plan or add one. If the settings say so anyway, the copy's run fails and copies nothing.
+- **When:** after each backup to the first repository, every hour, daily, or only by hand. A copy waits for backups and checks of either repository.
+- **Keep** is the copy's own rule, so it can keep more or fewer than the first. Snapshots the first has already removed stay until this rule removes them, and it only ever removes copies. On an append-only server nothing is removed.
+
+A repository takes copies of one other repository. The one that gets the copy says so (**second copy**), with the last copy's result and, for each restore point, whether it's **also in** the first repository. **Copy now** runs it, **Edit the copy** changes it, and **Stop copying…** ends it: what was copied stays. The second repository is checked weekly and pruned like any other, and [browsing and restoring](#restore) work the same. Neither repository can be removed while the copy exists.
+
+![The repository offsite, a second copy of main: two restore points are no longer in main](images/backups-second.png)
+
+If the first repository is damaged, a copy stops at the first part it can't read, removes nothing from the second, and an [alert](notifications.md) says so.
+
+From S3 to another S3 account, and from B2 to another B2 account, restic can only hold one set of keys, so Packrat reads the first repository through rclone, which has to be installed. Nothing is saved for that: rclone gets the keys only while the copy runs.
+
+```console
+$ sudo pkr restic repo add offsite --repo rclone:cloud:/srv/cloud/restic-offsite --match main
+$ sudo pkr restic copy create main-offsite --from main --to offsite --after-backups --keep daily=7,weekly=8,monthly=12,yearly=2
+$ sudo pkr restic copy
+COPY          FROM  TO       PLANS             WHEN                       LAST RUN
+main-offsite  main  offsite  all (docs, apps)  After each backup to main  29 Dec 16:29 · done
+$ sudo pkr restic copy show main-offsite
+Copy      main-offsite
+From      main · /mnt/media/restic-main
+To        offsite · rclone remote · cloud:srv/cloud/restic-offsite
+Plans     all (docs, apps)
+When      After each backup to main
+Keep      7 daily · 8 weekly · 12 monthly · 2 yearly
+Last run  29 Dec 16:29 · done
+
+Copied 12 snapshots to offsite; pruned offsite
+$ sudo pkr restic copy run main-offsite --wait
+…
+  16:30:31  done · Nothing new to copy: offsite has everything it keeps
+```
+
+### Test restores
+
+A backup that ran isn't yet a backup that restores. With **Test a restore every month**, Packrat restores a part of the plan's newest snapshot on the 1st of each month at 04:10: up to 1 GB and 250 files, picked at random, so it's a different part each time. The files go to a scratch folder only root can read, restic checks each one against the snapshot, and the folder is deleted. Nothing of yours is touched. **Test a restore now** (`pkr restic test`) does it at once, also for a plan without the monthly test.
+
+![The plan docs with its test restores](images/backups-test.png)
+
+New plans made on the page have it ticked; plans you had before, and plans made with `pkr`, don't, until you turn it on (**Edit plan**, or `--test monthly`). From a cloud repository, a test downloads what it restores, which may cost a little.
+
+A test that can't restore every file fails, and sends an [alert](notifications.md). The plan then says **Test restore failed** and lists the files. The backups themselves can go through for months in that state, because restic doesn't read old data again. Then:
+
+1. run a full check (**Check all of…**), and follow [When a check finds problems](#when-a-check-finds-problems);
+2. if you need those files, try them from the [second copy](#a-second-copy), if you have one (**Restore from…**).
+
+A test covers a sample, so one that passes makes damage less likely but doesn't rule it out. The weekly check and a full check look at the repository itself.
+
+```console
+$ sudo pkr restic set docs --test monthly
+$ sudo pkr restic test docs --wait
+…
+  16:30:51  done · Restored 66 files, 21.1 MB, from snapshot 9ea2df7a: every one is as it was backed up
+```
 
 ### Restore
 
@@ -768,6 +885,211 @@ Started job 150. Follow it with: pkr job show 150
 ```
 
 All commands are in the [command line reference](cli.md#pkr-restic).
+
+## Borg plans
+
+A backup plan can use [Borg](https://www.borgbackup.org) in place of restic. Pick **Borg** under **Backup program**. Everything around it is the same: folders and [stacks](#back-up-stacks), schedules, what to keep, weekly checks, [test restores](#test-restores), browsing and [restoring](#restore), and [What's covered](#whats-covered).
+
+**Which one?** If you have no backups yet, take restic: it can store in more places. Take Borg if you have Borg repositories already, or a backup host that offers Borg over SSH. The program can't be changed later, because one can't read the other's repository. A new plan can use the other one, and both can run side by side.
+
+| | restic | Borg |
+|---|---|---|
+| Where to | Folder, S3, B2, rclone remote, REST server | Folder, another machine with Borg over SSH |
+| [A second copy](#a-second-copy) made from the repository | Yes | No: make a second plan to another repository |
+| [This NAS's settings](#this-nass-settings) | Yes | No |
+| Backups are called | Snapshots | Archives |
+
+![The plan papers, which backs up with Borg to another machine](images/backups-borg.png)
+
+![A new backup plan with Borg picked](images/backups-borg-new.png)
+
+Borg isn't on a NAS until you want it: setting up the first Borg repository installs it (from EPEL on AlmaLinux and Rocky, from the distribution on Debian and Fedora), and the review says so. **System › Storage tools** lists it as **Not installed**, which isn't counted as a missing tool.
+
+### Borg repositories
+
+**New plan** › **Borg repository** sets one up, or **Add a repository…** in a new plan's form. Say where it is:
+
+- **Folder:** on a pool, or another disk mounted on this NAS.
+- **Another machine (SSH):** `ssh://USER@HOST:PORT/PATH`. `/./nas` is the folder `nas` in the user's home there, and `/srv/borg/nas` a full path. That machine needs Borg installed.
+
+and whether it's there already:
+
+- **Make a new one:** Packrat makes a passphrase and shows it **once**, or takes yours. Keep a copy away from the NAS: without it, nothing can be restored. It's encrypted (`repokey-blake2`).
+- **It already exists:** give its passphrase. Nothing is made if the address is wrong. Archives that other Borg clients made there stay as they are: they're listed under **Other**, can be browsed and restored, and no plan ever removes them.
+
+![Opening a Borg repository that's already there, on another machine](images/backups-borg-repo-new.png)
+
+**SSH.** Packrat signs in with its own key, the one its [sync jobs](sync.md) use. The first time, it shows that machine's host keys: compare one with what the machine itself shows, and confirm it. Add Packrat's public key, which the form shows, to the user's `~/.ssh/authorized_keys` there. If the key isn't there yet, the change fails, says so and shows the key: add it, then press the button again.
+
+```console
+$ sudo pkr borg repo add borg-host --repo ssh://borg@vault-02.lan:22/./nas
+$ sudo pkr borg repo add old-nas --repo ssh://borg@vault-02.lan:22/./old --existing --password
+$ sudo pkr borg repo
+REPOSITORY  WHERE                          PLANS    LAST CHECK  PRUNED
+borg-attic  /mnt/media/borg-attic          letters  -           29 Dec 18:52
+borg-host   SSH · borg@vault-02.lan:./nas  papers   -           29 Dec 18:53
+$ sudo pkr borg create photos --sources /NASPool/photos --repository borg-host --every daily --at 05:00 --keep daily=7,weekly=4 --dry-run
+Create Borg plan photos
+
+Note: Daily 05:00: backs up /NASPool/photos to borg-host (SSH · borg@vault-02.lan:./nas), in archives called packrat-photos.<this NAS>.<date>-<time>. Keeps 7 daily · 4 weekly; borg prune removes the rest, of this plan only.
+
+Note: The space they took is freed once a day, after the last plan that uses the repository (borg compact).
+
+Note: The repository borg-host is shared with the plan papers: plans on the same repository run one at a time.
+
+(dry run: nothing was changed)
+```
+
+![The repository borg-host: its restore points, one of them another computer's](images/backups-borg-repo.png)
+
+**Not every repository can be opened:** Packrat refuses one without encryption, and one whose key is in a file on the machine that made it (`keyfile`), and says which it is.
+
+### Append-only
+
+On the other machine, a line like this in `authorized_keys` lets the NAS's key into one folder only, and keeps it from really deleting anything:
+
+```
+command="borg serve --append-only --restrict-to-path /home/borg/nas",restrict ssh-ed25519 AAAA… packrat-sync
+```
+
+Tick **The server is append-only** (`--append-only`) for such a repository. Packrat then keeps every archive and removes none: "…; old archives stay: the server is append-only".
+
+This is weaker than a restic REST server's append-only mode. Borg **accepts** a delete there and only marks the archive as deleted. Someone with a stolen key could make the archives vanish from the list, and Borg says nothing. The data is still there until something writes to the repository without that limit. So if archives are missing, first stop every `borg` that uses that repository on that machine without the limit, `borg compact` above all, then follow "Append-only mode" in [Borg's manual](https://borgbackup.readthedocs.io/en/stable/usage/notes.html#append-only-mode-forbid-compaction).
+
+### Runs, checks and locks with Borg
+
+- **A run** is `borg create`, then `borg prune` for this plan's own archives, and once a day `borg compact`, which frees the space.
+- **Files that couldn't be read, or changed while they were read,** make the run a warning. If any couldn't be read, no old archives are removed. A folder that's missing is a failure before Borg starts, as with restic.
+- **What's kept:** Borg counts a bit differently from restic. An archive that one rule keeps isn't counted again by the next, so 7 daily and 4 weekly reach back 7 days and then 4 more weeks.
+- **The weekly check** reads for up to an hour and goes on next week from where it stopped, so a large repository is read bit by bit. **Full** reads and decrypts everything (`borg check --verify-data`). A backup doesn't notice old damage and still says OK: only a check or a test restore finds it.
+- **Locks:** a run waits up to 10 minutes for another Borg to finish, then fails with "the repository is locked by another borg". A lock that a killed run on this NAS left is removed by the next run. One that another machine left stays. There's no **Unlock** for Borg: when you're sure that no Borg uses the repository, remove it by hand with `borg break-lock` (the command line is below).
+
+### Repair a Borg repository
+
+When a check finds damage, Packrat says so and changes nothing. `pkr borg repo show` prints a command line with the repository's passphrase:
+
+```console
+$ sudo pkr borg repo show borg-host
+Repository  borg-host
+Where       SSH · borg@vault-02.lan:./nas
+borg        ssh://borg@vault-02.lan:22/./nas
+Used by     papers
+Last check  -
+Next check  Sun 3 Jan 05:00
+Compacted   Tue 29 Dec 18:53
+
+Borg by hand (repairs: see the guide, Backups › When a check finds problems):
+  sudo bash -c 'set -a; . /etc/packrat/secrets/borg-borg-host.env; set +a; borg <command> ssh://borg@vault-02.lan:22/./nas'
+```
+
+1. Turn off the plans on the repository (`pkr borg set <plan> --off`), wait for running jobs, and check the disk it's on: damage often means a failing disk.
+2. If you can, copy the repository's folder first. `borg check --repair` can lose data, and asks you to type `YES`.
+3. Run `borg check --repair` with that command line. A file that lost a part stays in its archive, with zeros in place of that part, and Borg names it.
+4. Turn the plans on again and run them. If the original file hasn't changed, the backup stores the lost part again, and a second `borg check --repair` puts it back into the older archives too.
+5. Run a **Full** check.
+
+### From the command line: Borg
+
+`pkr borg` has the commands of `pkr restic`, for Borg's plans and repositories: `list`, `show`, `create`, `set`, `delete`, `run`, `check`, `test`, `snapshots`, `ls`, `get`, `restore` and `repo`. See the [command line reference](cli.md#pkr-borg).
+
+```console
+$ sudo pkr borg snapshots borg-host
+ARCHIVE   TAKEN              PLAN                             FOLDERS
+09d0a977  29 Dec 2026 18:57  papers                           /NASPool/documents/papers
+e5f9f9b0  29 Dec 2026 18:51  other (robin-laptop-2026-12-28)  /NASPool/documents/letters
+2a15786d  28 Dec 2026 03:30  papers                           /NASPool/documents/papers
+…
+$ sudo pkr borg ls borg-host 09d0a977 /NASPool/documents/papers/taxes
+MODE        OWNER      SIZE     MODIFIED           NOW   NAME
+-rw-r--r--  root:root  684 KiB  29 Dec 2026 18:51  same  2024.pdf
+-rw-r--r--  root:root  684 KiB  29 Dec 2026 18:51  same  2025.pdf
+-rw-r--r--  root:root  684 KiB  29 Dec 2026 18:51  same  2026.pdf
+$ sudo pkr borg test papers --wait
+…
+  18:53:54  done · Restored 49 files, 21.1 MB, from archive d496d79a: every one is as it was backed up
+```
+
+## Other computers
+
+Laptops and servers can back up **to** this NAS, with their own [restic](https://restic.net). Each gets a login and space of its own. A computer can add backups and restore them, but never delete any, so one that's broken into can't take its old backups with it. It can't see other computers' backups either.
+
+The backups are encrypted on the computer, with a password that never comes here. This NAS can't read them, and nobody can restore them if that password is lost.
+
+![Other computers on Backups: robin-laptop is overdue, studio-mac almost full](images/backups-computers.png)
+
+### Turn it on for other computers
+
+You need a ZFS pool (each computer gets a dataset with a limit) and rclone, which runs the server: install it under [Storage tools](getting-started.md) if it isn't there. Press **New plan** › **Other computers**, and pick:
+
+- **Pool** and **Dataset**: where the backups go. The dataset is new, in no share.
+- **Port**: 8210 unless something else uses it.
+- **Certificate**: **This NAS's own** is one Packrat makes for this server only, and each computer needs a copy of it. **From the reverse proxy** uses the certificate of a name [proved with DNS](network.md#proving-names-with-dns), which computers trust already.
+- **Name or address**: where the computers reach this NAS. The certificate is made for it.
+
+**Review the plan** shows the commands. The server runs as a user of its own that can reach nothing but these backups. The firewall lets in this NAS's own networks and Tailscale, or the networks you picked for the file services ([Firewall](network.md#firewall)); never everyone.
+
+![The settings of the restic server, reviewed](images/backups-computers-setup.png)
+
+### Add a computer
+
+Press **New plan** › **Another computer** (or **Add a computer**), and give it a name, the most **space** its backups may take (1 GiB or more), and after how many days without a backup Packrat should warn.
+
+**The login is shown once.** Copy the commands, download the certificate, and run them on the computer:
+
+![A new computer's address, login and commands](images/backups-computer-add.png)
+
+`restic init` asks for a second password: that one encrypts the backups. Write it down somewhere other than that computer. Then have the computer run `restic backup` on a schedule (cron, a systemd timer, or Task Scheduler on Windows).
+
+To restore, on that computer or on a new one with the same login and password:
+
+```sh
+restic --cacert vault-01.crt restore latest --target ~/restored
+```
+
+Lost the login? **New login…** makes another, and the old one stops working. The backups stay, and so does the time Packrat counts from while no backup has arrived.
+
+### What Packrat watches
+
+| State | Meaning |
+|---|---|
+| **No backup yet** | It was added, and nothing has arrived |
+| **OK** | A backup arrived within the days you gave |
+| **Overdue** | None did. This raises a [notification](notifications.md) |
+| **Almost full** | Over 90% of its space is used. This raises one too |
+| **Can't be read** | Its dataset isn't mounted, is gone, or has another mount point, so it can't back up. This raises one too, and a warning about its space stays |
+
+Packrat counts restic's snapshot files and their dates: it can't look inside. **Last seen** is the day and time of its last backup or restore, without the address it came from.
+
+**Every backup is kept.** `restic forget` and `prune` fail on the computer with "403 Forbidden", and Packrat can't choose old ones as it can't read them. When the space is full, the next backups fail and the old ones stay. Give it more space (**Edit**), or remove the computer and add it again to start empty.
+
+**Remove…** deletes a computer's backups here for good, after you type its name. **Settings** › **Turn the server off…** closes the port and keeps the backups and logins.
+
+Packrat changes or removes a computer only while its dataset is mounted where the server keeps its backups. If someone gave the dataset another mount point, or made datasets of their own inside it, Packrat says so and changes nothing.
+
+A dataset or its parent can't be destroyed or renamed while it holds these backups. Destroying the whole pool lists the computers first.
+
+After a reinstall, turn the server on again with the same pool and dataset, then add each computer under its old name: it finds its backups there, and gets a new login. Skip `restic init` then.
+
+### From a terminal: other computers
+
+```console
+$ sudo pkr computers on --pool tank --host vault-01.lan
+$ sudo pkr computers add robin-laptop --space 500G --overdue 3d
+$ sudo pkr computers
+Server        on, https://vault-01.lan:8210/
+Dataset       tank/computers, 1.5 GiB used
+Reached from  LAN only
+Certificate   its own (pkr computers certificate > vault-01.crt)
+
+COMPUTER      STATE        NEWEST BACKUP  SNAPSHOTS  USED     SPACE
+robin-laptop  overdue      20 Dec 14:04   32         424 MiB  2G
+studio-mac    almost full  14:04          12         944 MiB  1G
+web-server    ok           06:04          20         192 MiB  1G
+```
+
+Every command is in the [CLI reference](cli.md#pkr-computers).
+
+![Other computers on a phone](images/backups-computers-phone.png)
 
 ## This NAS's settings
 
@@ -891,6 +1213,7 @@ It lists each [share](shares.md) and each [stack](docker.md) Packrat manages, an
 - A copy on another pool of this NAS counts as another device, never as offsite.
 - A copy counts only if the plan's last good run had that folder, and went where the plan goes now. A folder you added to a plan this morning has no copy until it runs.
 - A job that brings files here from another place (a pull, or rclone from a remote) shows as **Comes from**: the other place has them too.
+- A [second copy](#a-second-copy) of a restic repository counts as a copy of its own, as old as the newest backup in it: a new backup here doesn't count until it's copied. It's overdue when the copying stops, and also when the backups it copies stop. A daily copy gets a day more for that, as the backup it takes can be a day old already.
 - Two copies in one place count once. So do two on one cloud account, also when one goes there through an encrypted (crypt) or alias remote.
 - A job that mirrors without keeping versions counts, with a note: a file deleted here is deleted there too.
 - A stack needs all its parts copied: its compose folder, its folders and its volumes. Folders several stacks share, or that it only reads, aren't asked for. What you left out of the plan that backs it up is noted.
@@ -932,7 +1255,7 @@ $ sudo pkr backup coverage offsite nas-parents.example.net yes
 
 ### What it doesn't know
 
-- **Whether a copy can be restored.** It sees that one was made. Open a file from it now and then.
+- **Whether a copy can be restored,** except a restic plan's with [test restores](#test-restores): it says when one last went well ("restores tested"), or that the last one failed. For the other copies it only sees that they were made: open a file from them now and then.
 - **Backups made by other programs,** and what a computer on your network copies from a share.
 - **Patterns a plan leaves out** (`*.tmp`): the copy counts as whole, with a note.
 - **Btrfs subvolumes, and folders on pools without ZFS,** that are in no share and no stack aren't listed.
@@ -942,8 +1265,10 @@ $ sudo pkr backup coverage offsite nas-parents.example.net yes
 
 - Making a dataset that was brought back writable, or swapping it with the old one, from the web UI: use `zfs set readonly=off`, and rename the two under Storage.
 - Handing copies to a system linked under another name than the one that sent them.
+- Btrfs subvolumes to a linked system, and bringing a Btrfs copy back from the web UI: [use the commands](#replicate-btrfs-subvolumes).
 - Not yet: replicating to a host that only takes `sudo zfs`, pulling a replica from another host, and Time Machine status.
-- Restoring a restic backup over what's there now (a restore never overwrites: compare and replace by hand), restoring to another computer, and downloading several items from a backup as one `.zip`.
+- Borg: a second copy made from the repository, the backup of this NAS's settings, repositories without encryption or with a key file, and removing a lock from Packrat.
+- Restoring a restic or Borg backup over what's there now (a restore never overwrites: compare and replace by hand), restoring to another computer, and downloading several items from a backup as one `.zip`.
 - Deleting a plan's snapshots together with the plan (remove them afterward: [Remove snapshots](#remove-snapshots)), and removing a group of snapshots as a background job: a removal runs while the page waits, so keep it open until it answers.
 
 ## Screenshots
@@ -953,6 +1278,14 @@ The screenshots come from the dev VM after `dev/vm/scenarios/docs-sync.sh`, `dev
 ```sh
 make docs-screenshots SHOTS="backups-remove-snapshots datasets-remove-snapshots backups backups-summary backups-choose backups-new backups-restic backups-restic-new backups-repo backups-repo-new backups-restic-picker backups-restic-remote backups-restic-after-new backups-restic-after backups-replication backups-replication-new backups-phone"
 ```
+
+`backups-borg*` need Borg installed (`pkr system tools install borg`) and `dev/vm/scenarios/docs-borg.sh`:
+
+```sh
+make docs-screenshots SHOTS="backups-borg backups-borg-new backups-borg-repo backups-borg-repo-new"
+```
+
+`backups-btrfs` and `backups-btrfs-new` need a second dev VM, and `DISTRO=el10 BACKUP=debian dev/vm/scenarios/docs-btrfs-replication.sh` run first (its first lines say what both VMs need).
 
 `backups-linked` and `backups-linked-new` also need the Debian dev VM linked as `vault-deb` and allowing copies, and the `photos-backup` plan to it, run once. `backups-copies` and `systems-copies` are taken there: set `PACKRAT_URL` to that VM.
 
@@ -966,6 +1299,18 @@ make docs-screenshots SHOTS="backups-settings-setup backups-settings backups-set
 
 ```sh
 make docs-screenshots SHOTS="backups-coverage backups-coverage-phone"
+```
+
+`backups-second-new`, `backups-second` and `backups-test` are taken on a VM without the plans above, after `dev/vm/scenarios/docs-second-copy.sh`:
+
+```sh
+make docs-screenshots SHOTS="backups-second-new backups-second backups-test"
+```
+
+`backups-computers*` and `backups-computer-add` are taken after `dev/vm/scenarios/docs-computers.sh`. The last one adds `alex-laptop` and shows a made-up password; take it last, and remove the computer afterward:
+
+```sh
+make docs-screenshots SHOTS="backups-computers backups-computers-setup backups-computers-phone backups-computer-add"
 ```
 
 `backups-locks` needs the locks from `dev/vm/scenarios/restic-locks.sh` (run `restic-locks.sh clear` before the others, so `backups-repo` shows none):

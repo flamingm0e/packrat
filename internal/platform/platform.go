@@ -109,7 +109,7 @@ func classify(kv map[string]string) Info {
 }
 
 // Fedora: the EL family, with Fedora's differences (Phase 9): dnf5, no
-// EPEL (restic, rclone and btrfs-progs are in its own repositories),
+// EPEL (restic, borgbackup, rclone and btrfs-progs are in its own repositories),
 // OpenZFS's Fedora repository, Docker CE's Fedora repository.
 func (i Info) Fedora() bool { return i.ID == "fedora" }
 
@@ -225,7 +225,7 @@ func (i Info) InstallCmd(pkg string) []string {
 // InstallSteps installs one package, enabling EPEL first on EL for the
 // packages that only EPEL has (restic: a fresh system has no EPEL).
 func (i Info) InstallSteps(pkg string) [][]string {
-	if i.Family == FamilyEL && !i.Fedora() && slices.Contains([]string{"restic", "rclone", "btrfs-progs"}, pkg) {
+	if i.Family == FamilyEL && !i.Fedora() && slices.Contains([]string{"restic", "borgbackup", "rclone", "btrfs-progs"}, pkg) {
 		return [][]string{i.InstallCmd("epel-release"), i.InstallCmd(pkg)}
 	}
 	return [][]string{i.InstallCmd(pkg)}

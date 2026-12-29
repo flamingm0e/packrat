@@ -68,7 +68,12 @@ func StackFile(p string) bool {
 		"compose.override.yaml", "compose.override.yml", "docker-compose.override.yaml", "docker-compose.override.yml", ".env"}, b) && ShareDir(path.Dir(p)) && p == path.Clean(p)
 }
 
-var stackBackup = regexp.MustCompile(`^/etc/packrat/backup/stack-[a-z0-9][a-z0-9_-]*-(compose|docker-compose)\.ya?ml\.[0-9]{8}-[0-9]{6}$`)
+var stackBackup = regexp.MustCompile(`^/etc/packrat/backup/stack-[a-z0-9][a-z0-9_-]*-((compose|docker-compose)\.ya?ml|\.env)\.[0-9]{8}-[0-9]{6}$`)
+
+// stackEnvBackup: a kept version of a stack's .env, which has passwords.
+func stackEnvBackup(p string) bool {
+	return stackBackup.MatchString(p) && strings.Contains(p, "-.env.")
+}
 
 // StackBackupRemove: rm -f of an edited stack's oldest kept version.
 func StackBackupRemove(args []string) bool {

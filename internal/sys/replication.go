@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ZFS replication (owner, 2026-12-07): a plan sends its datasets with zfs
@@ -209,6 +210,9 @@ func replJobCommand(inner []string) bool {
 
 // replWrite is AllowedWrite's part for replication.
 func replWrite(name string, args []string) bool {
+	if btrfsReplAllowed(name, args, true) {
+		return true
+	}
 	switch name {
 	case "zfs":
 		return replZfsWrite(args)
@@ -216,19 +220,21 @@ func replWrite(name string, args []string) bool {
 		return replSSHWrite(args)
 	case "systemd-run":
 		inner, ok := jobUnit(args)
-		return ok && (replJobCommand(inner) || backJobCommand(inner) || reachJobCommand(inner))
+		return ok && (replJobCommand(inner) || backJobCommand(inner) || reachJobCommand(inner) || resticRunCommand(inner))
 	}
 	return false
 }
 
 // replRead is Allowed's part for replication: reading the other host.
 func replRead(name string, args []string) bool {
-	return name == "ssh" && replSSHRead(args)
+	return name == "ssh" && replSSHRead(args) || btrfsReplAllowed(name, args, false)
 }
 
 // Pipe runs from with its output piped into to: zfs send into zfs receive
-// (here or over ssh). Both must be allowed. Each line from writes to its
-// stderr (zfs send -P -v's size and progress) goes to progress. Only ctx
+// (here or over ssh), or btrfs's. Both must be allowed. Each line from
+// writes to its stderr (zfs send -P -v's size and progress) goes to
+// progress; btrfs send says nothing of the kind, so its bytes are counted
+// on their way, as lines "sent <bytes>". Only ctx
 // limits how long it runs.
 func (h Host) Pipe(ctx context.Context, from, to []string, progress func(string)) error {
 	for _, c := range [][]string{from, to} {
@@ -273,6 +279,23 @@ func pipe(ctx context.Context, send, recv *exec.Cmd, from, to []string, progress
 		return err
 	}
 	send.Stdout, recv.Stdin = w, r
+	var counted chan struct{}
+	if from[0] == "btrfs" {
+		cr, cw, err := os.Pipe()
+		if err != nil {
+			r.Close()
+			w.Close()
+			return err
+		}
+		counted = make(chan struct{})
+		through := r // what send writes, passed on to recv
+		r = cr
+		recv.Stdin = cr
+		go func() {
+			defer close(counted)
+			count(cw, through, progress)
+		}()
+	}
 	sendErr, recvErr := &tailBuffer{}, &tailBuffer{}
 	pr, pw := io.Pipe()
 	send.Stderr = io.MultiWriter(pw, sendErr)
@@ -307,6 +330,9 @@ func pipe(ctx context.Context, send, recv *exec.Cmd, from, to []string, progress
 	w.Close() // and send's the only writer: its end is recv's end of input
 	se := send.Wait()
 	re := recv.Wait()
+	if counted != nil {
+		<-counted
+	}
 	pw.Close()
 	wg.Wait()
 	exitErr := func(name string, err error, b *tailBuffer) error {
@@ -322,30 +348,75 @@ func pipe(ctx context.Context, send, recv *exec.Cmd, from, to []string, progress
 	if ctx.Err() != nil {
 		return ctx.Err() // stopped (Cancel): the exit codes say nothing more
 	}
+	tool := "zfs"
+	if from[0] == "btrfs" {
+		tool = "btrfs"
+	}
 	if on := zfsHost(from); on != "" && se != nil && (re == nil || cutRE.MatchString(recvErr.String())) {
 		return exitErr("zfs send on "+on, se, sendErr)
 	}
+	if tool == "btrfs" && se != nil && re != nil && shortRE.MatchString(recvErr.String()) && !strings.Contains(sendErr.String(), "Broken pipe") {
+		return exitErr("btrfs send", se, sendErr) // it stopped first
+	}
 	if re != nil {
-		name := "zfs receive"
+		name := tool + " receive"
 		if on := zfsHost(to); on != "" {
 			name += " on " + on
 		}
 		return exitErr(name, re, recvErr)
 	}
 	if se != nil {
-		return exitErr("zfs send", se, sendErr)
+		return exitErr(tool+" send", se, sendErr)
 	}
 	return nil
+}
+
+// count passes from's bytes on to to and reports how many, every few
+// seconds and at the end. When either side ends, so does the other: their
+// ends of the pipes are closed.
+func count(to, from *os.File, progress func(string)) {
+	defer to.Close()
+	defer from.Close()
+	say := func(n int64) {
+		if progress != nil {
+			progress("sent " + strconv.FormatInt(n, 10))
+		}
+	}
+	buf := make([]byte, 1<<20)
+	var n int64
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	for {
+		k, err := from.Read(buf)
+		if k > 0 {
+			if _, werr := to.Write(buf[:k]); werr != nil {
+				break
+			}
+			n += int64(k)
+		}
+		if err != nil {
+			break
+		}
+		select {
+		case <-tick.C:
+			say(n)
+		default:
+		}
+	}
+	say(n)
 }
 
 // cutRE: what zfs receive says of a stream that stopped before its end.
 var cutRE = regexp.MustCompile(`incomplete stream|failed to read from stream`)
 
-// zfsHost is the host a command runs zfs on over ssh ("": here).
+// shortRE: what btrfs receive says of one.
+var shortRE = regexp.MustCompile(`short read from stream|empty stream`)
+
+// zfsHost is the host a command runs zfs or btrfs on over ssh ("": here).
 func zfsHost(c []string) string {
 	if c[0] == "ssh" {
 		for i, a := range c {
-			if u, h, ok := strings.Cut(a, "@"); ok && u != "" && i+1 < len(c) && c[i+1] == "zfs" {
+			if u, h, ok := strings.Cut(a, "@"); ok && u != "" && i+1 < len(c) && (c[i+1] == "zfs" || c[i+1] == "btrfs") {
 				return h
 			}
 		}

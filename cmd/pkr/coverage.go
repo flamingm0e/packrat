@@ -145,7 +145,7 @@ func coverageList(out *printer, v coverage.View) {
 	for _, p := range v.Problems {
 		fmt.Println("\nWarning: " + p)
 	}
-	fmt.Println("\nSnapshots and a pool's redundancy aren't counted: they are on the same disks. Packrat sees that\na copy was made, not that it can be restored. Backups made by other programs aren't known here.")
+	fmt.Println("\nSnapshots and a pool's redundancy aren't counted: they are on the same disks. Packrat sees that\na copy was made; only a test restore shows that it can be restored. Backups made by other programs aren't known here.")
 }
 
 func coverageShow(i coverage.Item) {
@@ -154,6 +154,9 @@ func coverageShow(i coverage.Item) {
 		var more []string
 		if c.Last != nil {
 			more = append(more, c.Last.Format("2 Jan 2006 15:04"))
+		}
+		if c.Tested != nil {
+			more = append(more, "restores tested "+c.Tested.Local().Format("2 Jan 2006"))
 		}
 		if c.Note != "" {
 			more = append(more, c.Note)

@@ -112,6 +112,35 @@ func (s *Server) applyResticRepo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// planResticCopy works in read-only mode: plans change nothing (Phase 24).
+func (s *Server) planResticCopy(w http.ResponseWriter, r *http.Request) {
+	var q restic.CopyRequest
+	if err := decode(r, &q); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	pl, err := s.Restic.PlanCopy(r.Context(), q)
+	if err != nil {
+		writeResticError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, pl)
+}
+
+func (s *Server) applyResticCopy(w http.ResponseWriter, r *http.Request) {
+	var q restic.CopyRequest
+	if err := decode(r, &q); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	res, err := s.Restic.ApplyCopy(r.Context(), q)
+	if err != nil {
+		writeResticError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 // ---- Restore points (Phase 13) ------------------------------------------------
 // Admins only (the guard: share users reach Files and /me), Q25. Reads
 // work in read-only mode; a restore is a change (s.changes).
@@ -122,6 +151,7 @@ func (s *Server) resticRepoSnapshots(w http.ResponseWriter, r *http.Request) {
 		writeResticError(w, err)
 		return
 	}
+	snaps = s.Restic.InSource(r.Context(), r.PathValue("name"), snaps)
 	writeJSON(w, http.StatusOK, map[string]any{"repository": r.PathValue("name"), "snapshots": snaps})
 }
 

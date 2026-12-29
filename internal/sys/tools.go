@@ -13,7 +13,7 @@ import (
 // pinned URLs (they must match platform's constants: the test checks).
 
 var toolPackages = map[string]bool{"epel-release": true, "zfs": true, "mdadm": true, "smartmontools": true, "fuse3": true, "rclone": true, "btrfs-progs": true, "iptables-nft": true,
-	"gdisk": true, "xfsprogs": true, "e2fsprogs": true, "attr": true, "ledmon": true, "rsync": true, "rsync-rrsync": true, "restic": true}
+	"gdisk": true, "xfsprogs": true, "e2fsprogs": true, "attr": true, "ledmon": true, "rsync": true, "rsync-rrsync": true, "restic": true, "borgbackup": true}
 
 // ToolURLs are the only remote RPMs Packrat installs by exact URL; SnapRAID
 // and mergerfs come from their GitHub releases, any version (the tested one
@@ -47,7 +47,7 @@ const DebianContribFile = "/etc/apt/sources.list.d/packrat-contrib.sources"
 
 // debToolPackages are the Debian packages Storage tools installs.
 var debToolPackages = map[string]bool{"zfs-dkms": true, "zfsutils-linux": true, "mdadm": true, "btrfs-progs": true, "smartmontools": true,
-	"gdisk": true, "xfsprogs": true, "e2fsprogs": true, "attr": true, "ledmon": true, "rsync": true, "restic": true, "rclone": true,
+	"gdisk": true, "xfsprogs": true, "e2fsprogs": true, "attr": true, "ledmon": true, "rsync": true, "restic": true, "borgbackup": true, "rclone": true,
 	"docker-ce": true, "docker-ce-cli": true, "containerd.io": true, "docker-compose-plugin": true,
 	"curl": true, "ca-certificates": true} // curl downloads Docker's key and upstream .debs: a minimal Debian has none
 
@@ -209,7 +209,7 @@ func toolsRead(name string, args []string) bool {
 	}
 	switch args[0] {
 	case "--version":
-		return slices.Contains([]string{"smartctl", "docker", "iptables", "rclone", "sgdisk", "setfattr", "ledctl", "rsync", "wipefs", "udevadm", "mkfs.btrfs", "tar", "curl"}, name)
+		return slices.Contains([]string{"smartctl", "docker", "iptables", "rclone", "sgdisk", "setfattr", "ledctl", "rsync", "wipefs", "udevadm", "mkfs.btrfs", "tar", "curl", "borg"}, name)
 	case "-V":
 		return name == "mkfs.xfs" || name == "mkfs.ext4" || name == "mkfs.exfat"
 	case "version":

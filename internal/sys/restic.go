@@ -3,7 +3,6 @@ package sys
 import (
 	"path"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -50,8 +49,12 @@ func ResticEnvPath(name string) string      { return SecretsDir + "/restic-" + n
 // ResticCACertPath is a REST server plan's certificate (owner, 2026-12-10).
 func ResticCACertPath(name string) string { return SecretsDir + "/restic-" + name + ".cacert" }
 
-// ResticEnvFile reports whether p is a restic plan's credentials file.
+// ResticEnvFile reports whether p is a repository's credentials file
+// (restic's, or Borg's settings).
 func ResticEnvFile(p string) bool {
+	if _, ok := borgEnvName(p); ok {
+		return true
+	}
 	n, ok := strings.CutPrefix(p, SecretsDir+"/restic-")
 	n, ok2 := strings.CutSuffix(n, ".env")
 	return ok && ok2 && SyncName(n)
@@ -163,7 +166,7 @@ func ResticPath(p string) bool {
 
 func resticWrite(args []string) bool {
 	_, rest, ok := resticCommon(args)
-	return ok && len(rest) == 1 && rest[0] == "init"
+	return ok && ((len(rest) == 1 && (rest[0] == "init" || rest[0] == "unlock" || rest[0] == "prune")) || resticCopyWrite(rest) || resticTestRestore(rest))
 }
 
 // BackupSource is a folder (or file) restic may back up: in a pool, on a
@@ -260,20 +263,7 @@ func ResticJob(args []string) bool {
 		default:
 			return false
 		}
-		if len(kv) == 0 || len(kv)%2 != 0 {
-			return false
-		}
-		for i := 0; i < len(kv); i += 2 {
-			switch kv[i] {
-			case "--keep-last", "--keep-hourly", "--keep-daily", "--keep-weekly", "--keep-monthly", "--keep-yearly":
-			default:
-				return false
-			}
-			if n, err := strconv.Atoi(kv[i+1]); err != nil || n < 1 || n > 10000 {
-				return false
-			}
-		}
-		return true
+		return keepArgs(kv)
 	case "check":
 		return len(rest) == 1 || (len(rest) == 2 && (subset.MatchString(rest[1]) || rest[1] == "--read-data"))
 	case "unlock":

@@ -22,7 +22,8 @@ On **Storage › Pools**, press **Destroy…** at the bottom of the pool's card 
   | A stack that only mounts a folder on the pool | Stopped (`docker compose stop`). Its compose file isn't changed, so it won't start again until you edit that volume. |
   | A [snapshot plan](backups.md) | Removed. A plan that also covers other pools keeps them and only loses this one. |
   | A [restic plan](backups.md) | Removed when all its folders are on the pool (or its repository is). A plan with folders elsewhere keeps those. A repository somewhere else (S3, B2, another pool) is kept, with its snapshots and its password file. |
-  | A [replication plan](backups.md#replication-plans) | Removed when its copies are on the pool, or all its datasets are. A plan that also sends datasets on other pools keeps those. Copies on another pool or host stay. |
+  | A [replication plan](backups.md#replication-plans) | Removed when its copies are on the pool, or all its datasets or subvolumes are. A plan that also sends others, on other pools, keeps those. Copies on another pool or host stay. |
+  | [Another computer's backups](backups.md#other-computers) | Destroyed with the pool. The restic server is turned off first. |
   | A [sync job](sync.md) to or from the pool | Removed. |
   | The pool's [maintenance](maintenance.md) | The schedule is removed. |
 

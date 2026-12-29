@@ -30,6 +30,7 @@ const (
 	replProgress = "progress "
 	replResult   = "result "
 	replWarning  = "warning "
+	replSent     = "sofar "
 )
 
 // newReplJob is a replication run: one unit running packratd -replicate,
@@ -139,7 +140,7 @@ func (r *Runner) replPoll(ctx context.Context, j *Job) error {
 	}
 	lines := r.unitOutput(ctx, j.Unit, false)
 	var kept, warnings []string
-	result := ""
+	result, sent := "", ""
 	pct := -1.0
 	for _, l := range lines {
 		switch {
@@ -147,6 +148,9 @@ func (r *Runner) replPoll(ctx context.Context, j *Job) error {
 			if v, err := strconv.ParseFloat(strings.TrimPrefix(l, replProgress), 64); err == nil {
 				pct = v
 			}
+			continue
+		case strings.HasPrefix(l, replSent):
+			sent, pct = strings.TrimPrefix(l, replSent), -1
 			continue
 		case strings.HasPrefix(l, replResult):
 			result = strings.TrimPrefix(l, replResult)
@@ -160,6 +164,8 @@ func (r *Runner) replPoll(ctx context.Context, j *Job) error {
 		if pct >= 0 {
 			j.Progress = pct
 			j.ProgressText = fmt.Sprintf("%s · %.0f%%", map[bool]string{true: "Bringing back", false: "Replicating"}[j.Task == BringBack], pct)
+		} else if sent != "" {
+			j.Progress, j.ProgressText = -1, "Replicating · "+sent+" sent"
 		}
 		return nil
 	}

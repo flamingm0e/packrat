@@ -51,6 +51,7 @@
 	// A version newer than the tested one isn't here: installing it was the
 	// user's choice, made at the warning (owner, 2026-12-22). Going back is
 	// offered among the installed tools.
+	const toolMissing = (t) => !t.installed && !t.unavailable && !t.optional;
 	const toolAttention = (t) => (!t.installed && !t.unavailable) || toolProblem(t) || t.newer;
 	// upstream's newest release, marked untested (owner, 2026-12-06)
 	async function reviewTested(key) {
@@ -273,7 +274,7 @@
 	});
 	const toolsRow = $derived.by(() => {
 		if (!tl) return null;
-		const missing = tl.tools.filter((t) => !t.installed && !t.unavailable);
+		const missing = tl.tools.filter(toolMissing);
 		const problem = tl.tools.some((t) => t.installed && toolProblem(t));
 		const newer = tl.tools.filter((t) => t.installed && t.newer);
 		const st = tl.job ? ['Installing', 'ok'] : missing.length ? [`${missing.length} missing`, 'warn'] : problem ? ['Needs attention', 'warn'] : newer.length ? [newer.length === 1 ? `${newer[0].name} ${newer[0].latest} available` : `${newer.length} newer versions available`, 'idle'] : ['All installed', 'ok'];
@@ -577,13 +578,13 @@
 						<div class="dhead"><div><div class="kind">Packages</div><h2 id="tl-h">Storage tools</h2></div><span class="pill {toolsRow?.st[1] ?? 'ok'}">{toolsRow?.st[0] ?? ''}</span></div>
 						<p class="small" style="margin: 0; color: var(--t2); line-height: 1.5; font-size: 13px">Every program Packrat uses that a fresh install may lack: for each kind of pool, preparing disks, disk health, backups, sync jobs and Docker. Packrat installs the ones you pick. Samba and NFS come with their services (Services, above).</p>
 						{#if tl.secure_boot && tl.tools.some((t) => t.key === 'zfs' && !t.installed)}<p class="note info" style="margin: 0">Secure Boot is on. ZFS installs like the rest, but the kernel loads its module only once DKMS's signing key is enrolled: after the install, use <strong>Enroll the key</strong> under ZFS (then restart and confirm it at the console), or turn Secure Boot off in the firmware.</p>{/if}
-						{#if tl.supported && !tl.job && tl.tools.some((t) => !t.installed && t.can_install)}<div><button class="btn" disabled={readOnly} onclick={() => { pick = Object.fromEntries(tl.tools.filter((t) => !t.installed && t.can_install).map((t) => [t.key, true])); }}>Select all missing</button></div>{/if}
+						{#if tl.supported && !tl.job && tl.tools.some((t) => toolMissing(t) && t.can_install)}<div><button class="btn" disabled={readOnly} onclick={() => { pick = Object.fromEntries(tl.tools.filter((t) => toolMissing(t) && t.can_install).map((t) => [t.key, true])); }}>Select all missing</button></div>{/if}
 						<div>
 							{#each tl.tools.filter((t) => showInstalled || toolAttention(t)) as t (t.key)}
 								<div class="krow">
 									{#if !t.installed && t.can_install && tl.supported}<input type="checkbox" id="tool-{t.key}" bind:checked={pick[t.key]} disabled={readOnly || !!tl.job} style="width: 18px; height: 18px; margin: 0; accent-color: var(--ac)" />{/if}
 									<label for="tool-{t.key}" style="flex: 1 1 200px; min-width: 0"><span style="font-weight: 500">{t.name}</span><span class="hint">{t.for}{t.installed && t.version ? ` · ${t.version}` : ''}</span></label>
-									<span class="pill {t.unavailable ? 'idle' : t.installed ? 'ok' : t.missing ? 'warn' : 'idle'}">{t.unavailable ? 'Not available' : t.installed ? 'Installed' : t.missing ? 'Incomplete' : 'Missing'}</span>
+									<span class="pill {t.unavailable ? 'idle' : t.installed ? 'ok' : t.missing ? 'warn' : 'idle'}">{t.unavailable ? 'Not available' : t.installed ? 'Installed' : t.missing ? 'Incomplete' : t.optional ? 'Not installed' : 'Missing'}</span>
 								</div>
 								{#if t.unavailable}<p class="note info" style="margin: 0 0 8px">{t.unavailable}</p>{/if}
 								{#if t.missing}<p class="note warn" style="margin: 0 0 8px">{t.missing}</p>{/if}
@@ -639,7 +640,7 @@
 							<div><strong>{v.supported ? (v.check ? pkgs.length : '—') : '—'}</strong><span class="small muted">{pkgs.length === 1 ? 'Update' : 'Updates'} waiting{v.check?.security ? ` · ${v.check.security} security` : ''}</span></div>
 							<div><strong>{shownVersion}</strong><span class="small muted">Packrat · {rel?.channel === 'beta' ? 'Beta' : 'Stable'}</span></div>
 							<div><strong>{kg ? kg.pill[0] : '—'}</strong><span class="small muted">Kernel and ZFS</span></div>
-							<div><strong>{tl ? tl.tools.filter((t) => !t.installed).length : '—'}</strong><span class="small muted">Tools missing</span></div>
+							<div><strong>{tl ? tl.tools.filter(toolMissing).length : '—'}</strong><span class="small muted">Tools missing</span></div>
 						</div>
 						{#if items.some(attention)}
 							<div>

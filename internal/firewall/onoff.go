@@ -48,9 +48,9 @@ const (
 // RollbackSeconds is how long a turned-on firewall waits to be kept.
 const RollbackSeconds = 60
 
-// localNets lists the NAS's own networks (IPv4, and IPv6 other than
+// LocalNets lists the NAS's own networks (IPv4, and IPv6 other than
 // link-local), not the container and VPN bridges.
-func localNets(ctx context.Context, h sys.Runner) []LocalNet {
+func LocalNets(ctx context.Context, h sys.Runner) []LocalNet {
 	out, err := h.Run(ctx, "ip", "-j", "addr", "show")
 	if err != nil {
 		return []LocalNet{}
@@ -342,7 +342,27 @@ func turnOn(ctx context.Context, h sys.Runner, p platform.Info, store *config.St
 		files = append(files, svc)
 	}
 	slices.Sort(files)
+	own := LocalNets(ctx, h)
 	for _, svc := range files {
+		if _, port := sys.FirewallPort(svc); port {
+			nets := lan.Networks
+			if !lan.On {
+				nets = nil
+				for _, n := range own {
+					nets = append(nets, n.Network)
+				}
+			}
+			if len(nets) == 0 {
+				c.Warnings = append(c.Warnings, "The firewall will be closed for "+show(svc)+" ("+want[svc]+"): this NAS's own networks couldn't be read.")
+				continue
+			}
+			for _, nw := range nets {
+				both("--add-rich-rule=" + sys.RichRule(nw, svc))
+				rules = upsert(rules, config.FirewallRule{Service: svc, Zone: zone, Source: nw, Runtime: true, Permanent: true})
+			}
+			c.Notes = append(c.Notes, "Allows "+show(svc)+" from "+list(nets)+" only, for "+want[svc]+".")
+			continue
+		}
 		if lan.On && fileService(svc) {
 			for _, nw := range lan.Networks {
 				both("--add-rich-rule=" + sys.RichRule(nw, svc))
@@ -365,6 +385,9 @@ func turnOn(ctx context.Context, h sys.Runner, p platform.Info, store *config.St
 		}
 		var names []string
 		for _, f := range files {
+			if _, port := sys.FirewallPort(f); port {
+				continue // its own note
+			}
 			n := map[string]string{"samba": "SMB", "nfs": "NFS", "mountd": "NFS", "rpc-bind": "NFS", "mdns": "Bonjour"}[f]
 			if n == "" {
 				n = f
@@ -373,7 +396,9 @@ func turnOn(ctx context.Context, h sys.Runner, p platform.Info, store *config.St
 				names = append(names, n)
 			}
 		}
-		allowed += "; " + list(names) + " " + who
+		if len(names) > 0 {
+			allowed += "; " + list(names) + " " + who
+		}
 	}
 	c.Notes = append(c.Notes,
 		"Adds rules to allow "+allowed+". Existing rules from other programs stay in effect.",
