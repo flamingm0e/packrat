@@ -60,6 +60,7 @@ func cmdNotify(c *client, out *printer) error {
 		q = ov.Quiet.Start + "–" + ov.Quiet.End + ": Info and Warning wait until they end; Critical always sends"
 	}
 	fmt.Println("\nQuiet hours: " + q)
+	fmt.Println("Heartbeat: " + strings.Join(heartbeatLines(ov.Heartbeat), "\n           "))
 	if ov.PausedUntil != nil {
 		fmt.Println("Paused until " + ov.PausedUntil.Local().Format("15:04") + ": only Critical alerts are sent")
 	}
@@ -312,6 +313,80 @@ func cmdNotifyPause(c *client, out *printer, spec string) error {
 		msg = fmt.Sprintf("Paused for %d minutes: only Critical alerts are sent.", m)
 	}
 	return cmdNotifyPost(c, out, "/api/v1/notifications/pause", map[string]int{"minutes": m}, msg)
+}
+
+// heartbeatLines tell how the heartbeat does.
+func heartbeatLines(h notify.Heartbeat) []string {
+	if !h.On {
+		return []string{"off. Turn it on with: pkr notify heartbeat set"}
+	}
+	at := func(t time.Time) string { return t.Local().Format("2 Jan 15:04:05") }
+	out := []string{"on, " + h.Address + ", every 5 minutes"}
+	switch {
+	case h.Last == nil:
+		out = append(out, "no call yet: the first is made within a minute")
+	case h.Last.OK:
+		out = append(out, "last call "+at(h.Last.At)+": "+beatLine(*h.Last))
+	default:
+		out = append(out, "last try "+at(h.Last.At)+": "+h.Last.Error)
+		if h.Answered != nil {
+			out = append(out, "last answer "+at(*h.Answered))
+		}
+	}
+	if h.Stalled {
+		out = append(out, "no calls now: Packrat's alert check doesn't finish (pkr logs --service packratd)")
+	}
+	return out
+}
+
+func beatLine(b notify.Beat) string { return fmt.Sprintf("answered %d in %d ms", b.Status, b.MS) }
+
+func cmdNotifyHeartbeat(c *client, out *printer, what string) error {
+	const path = "/api/v1/notifications/heartbeat"
+	switch what {
+	case "", "show":
+		var ov notify.Overview
+		if _, err := c.get("/api/v1/notifications", &ov); err != nil {
+			return err
+		}
+		if out.json {
+			b, _ := json.MarshalIndent(ov.Heartbeat, "", "  ")
+			fmt.Println(string(b))
+			return nil
+		}
+		s := strings.Join(heartbeatLines(ov.Heartbeat), "\n")
+		fmt.Println(strings.ToUpper(s[:1]) + s[1:])
+		return nil
+	case "off":
+		return cmdNotifyPost(c, out, path+"/off", struct{}{}, "Heartbeat off: no more calls, and its address was removed.")
+	case "set":
+		a, err := readSecret("The address to call (https://…): ")
+		if err != nil {
+			return err
+		}
+		if a == "" {
+			return fmt.Errorf("no address given")
+		}
+		if _, err := c.postRaw(path, map[string]string{"address": a}, nil); err != nil {
+			return err
+		}
+		if !out.json {
+			fmt.Println("Heartbeat on: a call every 5 minutes. Let the service wait at least 15 minutes, so a restart raises no alarm.")
+		}
+	case "test":
+	default:
+		return fmt.Errorf("usage: pkr notify heartbeat [set|test|off]")
+	}
+	var b notify.Beat
+	raw, err := c.postRaw(path+"/test", struct{}{}, &b)
+	if err != nil || out.raw(raw) {
+		return err
+	}
+	if !b.OK {
+		return fmt.Errorf("the call didn't get through: %s", b.Error)
+	}
+	fmt.Println("Called now: " + beatLine(b) + ".")
+	return nil
 }
 
 // cmdAlertDismiss takes an open alert off the open alerts.

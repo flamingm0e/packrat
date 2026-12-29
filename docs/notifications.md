@@ -2,10 +2,11 @@
 
 Packrat tells you when something needs attention: by email, or as a push message with ntfy, Telegram or Gotify. Open **Notifications** in the side menu, or use `pkr notify`.
 
-The page is laid out like Backups, Jobs and Network: a list on the left in four groups, and what you pick on the right.
+The page is laid out like Backups, Jobs and Network: a list on the left in five groups, and what you pick on the right.
 
 - **Open alerts:** each alert that's open now is its own row (a condition such as a degraded pool or a WireGuard connection that's down; it closes by itself when the condition clears).
 - **Channels:** the ones you set up, with where they send and their last delivery.
+- **If this NAS goes silent:** the [heartbeat](#heartbeat).
 - **Rules:** **Where alerts go** and **Quiet hours**.
 - **History:** the alert history.
 
@@ -60,6 +61,7 @@ Turning a channel off keeps its settings; it simply gets nothing until you turn 
 | A WireGuard connection to another site is down | Warning | A kept connection isn't running, or has had no handshake with the other side for 10 minutes ([Connect to another site](network.md#remote-access-connect-to-another-site)) |
 | The Pangolin tunnel is down for 10 minutes | Warning | Newt hasn't reached the Pangolin server for 10 minutes, so apps published through the site don't answer ([Pangolin](network.md#pangolin)); resolves when the tunnel is up again |
 | A linked system isn't answering | Warning | A [linked system](systems.md) hasn't answered for 10 minutes, presents another certificate, or revoked this NAS's link |
+| The heartbeat gets no answer | Warning | No call of the [heartbeat](#heartbeat) has got through for 30 minutes, while the NAS runs |
 | Disk errors in the kernel's log | Warning | Reads or writes that failed, a disk that stopped answering, or a link or controller reset three times in an hour ([From the system's log](#from-the-systems-log)) |
 | Filesystem errors | Critical | ext4, XFS or Btrfs reported damage, or stopped accepting changes ([From the system's log](#from-the-systems-log)) |
 | Out of memory | Warning | The kernel ended a program to free memory; names the program, and the container or service it was in ([From the system's log](#from-the-systems-log)) |
@@ -110,6 +112,45 @@ $ pkr alerts
 - Filesystems of a pool whose alerts are turned off.
 
 Log lines have no fixed form: they change with the kernel, so this short list will miss things. The alerts that check pools and disks directly remain the main ones. ZFS doesn't report its errors in the kernel's log; its pool's own alert has them. To be told about a text of your own choice isn't possible yet.
+
+## Heartbeat
+
+When this NAS loses power or its internet connection, its own alerts can't get out. The heartbeat covers that from outside: Packrat calls a web address every 5 minutes, and the service behind it tells you when the calls stop. It's off until you set it up.
+
+![The heartbeat, on, with its last call](images/heartbeat.png)
+
+**Set it up:**
+
+1. Get an address from a service that waits for calls. If you run it yourself, put it on another machine: on this NAS it would go silent too.
+   - [Healthchecks](https://healthchecks.io), theirs or your own: add a check with a **period** of 5 minutes and a **grace time** of 15 minutes or more, and copy its ping URL.
+   - [Uptime Kuma](https://uptime.kuma.pet): add a monitor of the type **Push** with a heartbeat interval of 300 seconds and some retries, and copy its push URL.
+   - Anything else that takes a plain web request (GET).
+2. Set up there how it reaches you. Packrat's channels play no part in it.
+3. In Packrat, open **Notifications › Heartbeat**, paste the address, and press **Send one now** to see what the service answers. Then **Turn on**.
+
+The time the service waits decides how soon you hear of it, and how many false alarms you get. A restart of the NAS takes a few minutes, so let it wait at least 15.
+
+**What it proves:** the NAS has power and gets out to the internet, Packrat runs, and its alert check still works. A call is made only after an alert check that finished well, so when that check hangs or fails, the calls stop too. It says nothing about pools or disks: those problems go out through your channels.
+
+**What the service learns:** that a call came, and the public address it came from, as any website does. Packrat sends no name, no state and no alerts.
+
+**The address is kept like a password**, since whoever has it could make the calls too. It's in `/etc/packrat/notifications.toml`, which only root can read, and the page shows only its end. **Change…** replaces it. **Turn off** ends the calls and removes the address.
+
+**When the calls don't get through** while the NAS runs, the row turns amber and says why: no connection, a wrong address, an error at the service. After 30 minutes there's the alert **The heartbeat gets no answer** (Warning). It can still reach you through a channel on your own network. It ends when a call gets through.
+
+```console
+$ sudo pkr notify heartbeat set
+The address to call (https://…):
+Heartbeat on: a call every 5 minutes. Let the service wait at least 15 minutes, so a restart raises no alarm.
+Called now: answered 200 in 180 ms.
+$ pkr notify heartbeat
+On, https://hc-ping.com/••••41c7, every 5 minutes
+last call 28 Dec 14:30:04: answered 200 in 180 ms
+$ sudo pkr notify heartbeat off
+Heartbeat off: no more calls, and its address was removed.
+```
+
+If you have two NAS systems at different places, a [link](systems.md) between them does much the same: each raises an alert when the other hasn't answered for 10 minutes.
 
 ## Where alerts go
 
@@ -179,6 +220,12 @@ From the dev VM after `dev/vm/scenarios/wg-site.sh` (the connection `offsite`, c
 
 ```sh
 make docs-screenshots SHOTS="notifications notifications-edit phone-notifications"
+```
+
+The heartbeat: after `dev/vm/scenarios/heartbeat.sh on`, which calls a stand-in for Healthchecks inside the VM:
+
+```sh
+make docs-screenshots SHOTS="heartbeat phone-heartbeat"
 ```
 
 The alerts from the system's log: after `docs-notifications.sh`, run `dev/vm/scenarios/docs-log-alerts.sh`, and two minutes later:

@@ -385,6 +385,28 @@ paths:
         "200": { description: The test alert, content: { application/json: { schema: { $ref: "#/components/schemas/Alert" } } } }
         "400": { description: The draft's settings are invalid, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "404": { description: No such channel, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/notifications/heartbeat:
+    post:
+      summary: "Turn the heartbeat on, or change its address: a web address Packrat calls (GET, nothing else sent) every 5 minutes, after an alert check that finished well; the service behind it tells when the calls stop. Kept as a secret; an address that is empty or still masked (••••) keeps the saved one. Works in read-only mode."
+      operationId: setHeartbeat
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { address: { type: string, example: "https://hc-ping.com/…" } } } } } }
+      responses:
+        "200": { description: Overview, content: { application/json: { schema: { $ref: "#/components/schemas/Notifications" } } } }
+        "400": { description: Not an address that can be called, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/notifications/heartbeat/off:
+    post:
+      summary: End the heartbeat's calls and forget its address
+      operationId: heartbeatOff
+      responses:
+        "200": { description: Overview, content: { application/json: { schema: { $ref: "#/components/schemas/Notifications" } } } }
+  /api/v1/notifications/heartbeat/test:
+    post:
+      summary: "Make one call now, and say what came of it: 200 even when the call failed. Without an address (or with the masked one), to the saved address, as one of its calls; with one, to that address, which isn't saved."
+      operationId: testHeartbeat
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { address: { type: string } } } } } }
+      responses:
+        "200": { description: The call, content: { application/json: { schema: { $ref: "#/components/schemas/Beat" } } } }
+        "400": { description: "The heartbeat is off and no address was given, or it can't be called", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/notifications/rule:
     post:
       summary: Set where an event goes and its level
@@ -2988,6 +3010,26 @@ components:
         channel_last: { type: object, description: "each set-up channel's newest delivery (channel, what, status, at, error), from the whole history", additionalProperties: { type: object } }
         stats: { type: object, properties: { open: { type: integer, description: "open alerts not dismissed" }, dismissed: { type: integer }, open_warning: { type: integer }, open_critical: { type: integer }, sent_week: { type: integer }, failed_week: { type: integer }, last_sent: { type: string, format: date-time }, last_via: { type: string } } }
         history: { type: array, items: { $ref: "#/components/schemas/Alert" } }
+        heartbeat:
+          type: object
+          properties:
+            on: { type: boolean }
+            address: { type: string, description: masked, example: "https://hc-ping.com/••••41c7" }
+            server: { type: string, example: hc-ping.com }
+            last: { $ref: "#/components/schemas/Beat" }
+            answered: { type: string, format: date-time, description: the last call that got through }
+            failing: { type: string, format: date-time, description: "no call got through since then" }
+            next: { type: string, format: date-time }
+            stalled: { type: boolean, description: "no call is made, because the alert check doesn't finish" }
+    Beat:
+      type: object
+      description: One call of the heartbeat
+      properties:
+        at: { type: string, format: date-time }
+        ok: { type: boolean, description: "it answered, and knows the address" }
+        status: { type: integer, description: HTTP status, when it answered }
+        ms: { type: integer }
+        error: { type: string }
     UpdateWindow:
       type: object
       properties:

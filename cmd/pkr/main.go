@@ -200,6 +200,9 @@ Commands:
   notify route <event> <channel,…|none> [--level critical|warning|info]
   notify quiet HH:MM-HH:MM|off   Quiet hours: Info and Warning wait; Critical sends
   notify pause [MINUTES|off]     Mute all but Critical (default 60 minutes)
+  notify heartbeat [set|test|off]
+                       A call every 5 minutes to a service that tells you when they
+                       stop. set: asks for its web address, then makes a call
   alerts [--all]       Alert history with what was sent where (an open alert shows its #number)
   alerts dismiss <id>  Take an open alert off the open alerts (it stays open until it clears)
   dataset list <pool>  A ZFS pool's datasets and volumes with their main properties
@@ -832,6 +835,8 @@ func main() {
 		err = cmdNotifyTest(c, out, at(args, 2))
 	case "notify route":
 		err = cmdNotifyRoute(c, out, at(args, 2), at(args, 3), nf)
+	case "notify heartbeat":
+		err = cmdNotifyHeartbeat(c, out, at(args, 2))
 	case "notify quiet":
 		err = cmdNotifyQuiet(c, out, at(args, 2))
 	case "notify pause":
@@ -2287,6 +2292,10 @@ func noDryRun(args []string, probe bool) string {
 	case "user webdav":
 		if a := at(args, 2); a == "add" || a == "remove" {
 			return "user webdav " + a
+		}
+	case "notify heartbeat":
+		if a := at(args, 2); a != "" {
+			return "notify heartbeat " + a
 		}
 	case "pool scan":
 		if probe {

@@ -97,6 +97,39 @@ func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a)
 }
 
+type heartbeatRequest struct {
+	Address string `json:"address"`
+}
+
+// setHeartbeat turns the heartbeat on, or changes its address.
+func (s *Server) setHeartbeat(w http.ResponseWriter, r *http.Request) {
+	var b heartbeatRequest
+	if err := decode(r, &b); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	s.notifyDone(w, r, s.Notify.SetHeartbeat(b.Address))
+}
+
+func (s *Server) heartbeatOff(w http.ResponseWriter, r *http.Request) {
+	s.notifyDone(w, r, s.Notify.HeartbeatOff())
+}
+
+// testHeartbeat makes a call now and answers with what came of it.
+func (s *Server) testHeartbeat(w http.ResponseWriter, r *http.Request) {
+	var b heartbeatRequest
+	if err := decode(r, &b); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	call, err := s.Notify.TestHeartbeat(r.Context(), b.Address)
+	if err != nil {
+		writeNotifyError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, call)
+}
+
 func (s *Server) setRule(w http.ResponseWriter, r *http.Request) {
 	var rule config.Rule
 	if err := decode(r, &rule); err != nil {

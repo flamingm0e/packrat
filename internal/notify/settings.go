@@ -31,6 +31,7 @@ type Overview struct {
 	// ChannelLast: each set-up channel's newest delivery, from the whole
 	// history.
 	ChannelLast map[string]Delivery `json:"channel_last"`
+	Heartbeat   Heartbeat           `json:"heartbeat"`
 }
 
 // RuleView is one row of the routing table.
@@ -47,7 +48,7 @@ func (n *Notifier) Overview() (*Overview, error) {
 	if err != nil {
 		return nil, err
 	}
-	ov := &Overview{Kinds: config.ChannelKinds, Quiet: cfg.Quiet, Channels: []config.Channel{}, Rules: []RuleView{}}
+	ov := &Overview{Kinds: config.ChannelKinds, Quiet: cfg.Quiet, Channels: []config.Channel{}, Rules: []RuleView{}, Heartbeat: n.heartbeatView(cfg)}
 	for _, k := range config.ChannelKinds { // always email, ntfy, telegram, gotify
 		if c, ok := cfg.Channel(k); ok {
 			ov.Channels = append(ov.Channels, c.Masked())

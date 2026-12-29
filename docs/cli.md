@@ -855,11 +855,14 @@ pkr notify on|off|remove|test <channel>
 pkr notify route <event> <channel,…|none> [--level critical|warning|info]
 pkr notify quiet HH:MM-HH:MM|off
 pkr notify pause [MINUTES|off]               default 60
+pkr notify heartbeat [set|test|off]          a call every 5 minutes to an outside service
 ```
 
 Passwords and tokens are always asked for at a prompt (no echo), never taken as arguments: the SMTP password when `--user` is given, the Telegram bot token, the Gotify application token. A channel that has one keeps it; add `--secret` to enter a new one (and to give ntfy an access token; an empty answer removes an ntfy token). `--security none` drops a saved SMTP password, and a change of `--security` moves the port to the new default when it was the old one's. `set` changes only the settings you pass.
 
 `<event>` is one of `pool_degraded`, `disk_failing`, `disk_watch`, `disk_hot`, `pool_full`, `sync_overdue`, `settings_overdue`, `coverage_lost`, `maintenance_problem`, `datasets_locked`, `kernel_zfs`, `kernel_waiting`, `log_disk`, `log_filesystem`, `log_memory`, `log_service` and the others `pkr notify` lists. These commands work in read-only mode. See [Notifications](notifications.md).
+
+`pkr notify heartbeat` shows the [heartbeat](notifications.md#heartbeat) and its last call. `set` asks for the web address at a prompt, turns the heartbeat on and makes a call; `test` makes one now, and fails when it doesn't get through; `off` ends the calls and removes the address.
 
 ```console
 $ sudo pkr notify
@@ -874,6 +877,7 @@ Where alerts go
   pool_degraded        critical  ntfy, gotify, email
   …
 Quiet hours: 22:30–07:30: Info and Warning wait until they end; Critical always sends
+Heartbeat: off. Turn it on with: pkr notify heartbeat set
 
 Open alerts: 0 · sent this week: 12 · failed: 0
   4 Dec 16:06  warning           Sync + scrub 8% · mediaPool was skipped  [ntfy sent, gotify sent, email sent]

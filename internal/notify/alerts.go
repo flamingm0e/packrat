@@ -57,6 +57,7 @@ var Events = []EventInfo{
 	{"pangolin_down", "The Pangolin tunnel is down for 10 minutes", "warning", ""},
 	{"system_unreachable", "A linked system isn't answering", "warning", ""},
 	{"copies_overdue", "A linked system's copies here are overdue", "warning", ""},
+	{BeatFailed, "The heartbeat gets no answer", "warning", "No call has got through for 30 minutes"},
 	// from the system's log (Phase 23): internal/logalerts
 	{"log_disk", "Disk errors in the kernel's log", "warning", "Reads or writes that failed, or a link that keeps resetting"},
 	{"log_filesystem", "Filesystem errors", "critical", "ext4, XFS or Btrfs reports damage, or went read-only"},
@@ -169,6 +170,8 @@ type Notifier struct {
 	Extra func(ctx context.Context) map[string]Condition
 	// Log adds the alerts from the system's log (Phase 23).
 	Log LogWatcher
+	// KV keeps the heartbeat's last call across restarts (nil: in memory).
+	KV inventory.KV
 
 	mu sync.Mutex
 	// offlineSince: when each managed pool was first seen not running, for
@@ -177,8 +180,14 @@ type Notifier struct {
 	// cfgMu holds a settings change from loading notifications.toml to
 	// saving it, so two quick changes can't lose one (#48).
 	cfgMu sync.Mutex
-	init  sync.Once
-	err   error
+	// beatMu guards the heartbeat's: what is known of its calls, when the
+	// last one was made since packratd started, and when that was
+	beatMu  sync.Mutex
+	beat    *beatState
+	beatAt  time.Time
+	running time.Time
+	init    sync.Once
+	err     error
 }
 
 // OfflineGrace is how long a managed pool must stay not running before
@@ -360,13 +369,19 @@ func (n *Notifier) Dismiss(id int64, by string) (*Alert, error) {
 	return a, nil
 }
 
-// Run checks every minute.
+// Run checks every minute. The heartbeat's calls hang on the check: none is
+// made while it doesn't finish.
 func (n *Notifier) Run(ctx context.Context) {
+	n.beatMu.Lock()
+	n.running = n.now()
+	n.beatMu.Unlock()
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
 		if err := n.Check(ctx); err != nil {
 			slog.Warn("alerts", "err", err)
+		} else {
+			n.beatIfDue(ctx)
 		}
 		if n.now().Hour() == 4 && n.now().Minute() == 0 {
 			n.Prune() //nolint:errcheck
@@ -567,6 +582,9 @@ func (n *Notifier) conditions(ctx context.Context, open map[string]*Alert) (cond
 		for k, c := range n.Extra(ctx) {
 			out[k] = condition{c.Event, c.Title, c.Detail, link(c.Link)}
 		}
+	}
+	if c, ok := n.beatCondition(open[BeatFailed] != nil); ok {
+		out[BeatFailed] = condition{c.Event, c.Title, c.Detail, link(c.Link)}
 	}
 	if n.LastSync != nil {
 		m, _ := n.Config.Maintenance()

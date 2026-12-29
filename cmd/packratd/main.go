@@ -200,7 +200,7 @@ func main() {
 		runner.DiffLog = sys.SnapDiffLog
 	}
 	notifier := &notify.Notifier{DB: jobStore.DB(), Config: store, Inventory: invSvc.Get, Host: host, BaseURL: url,
-		LastSync: jobStore.LastSynced}
+		LastSync: jobStore.LastSynced, KV: jobStore}
 	var dockerMgr *docker.Manager // set below, before any job runs
 	runner.OnFinish = func(j *jobs.Job) {
 		if j.Kind == "disk" || j.Task == jobs.BringBack {

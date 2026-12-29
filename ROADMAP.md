@@ -9,7 +9,7 @@ What Packrat does is in the [user guide](https://packrat.jmf.tech/docs/latest/),
 - **Backups:** snapshots, ZFS replication, restic repositories and restores, Packrat's own settings, and a 3-2-1 check
 - **Apps:** Docker Compose stacks, with updates, going back, and backups of their data
 - **Network:** interfaces with rollback, firewall, a reverse proxy, WireGuard, Tailscale, ZeroTier, NetBird and Pangolin
-- **System:** updates, a kernel and ZFS guard, notifications, monitoring, the system's logs and alerts from them, several NAS systems in one place
+- **System:** updates, a kernel and ZFS guard, notifications, monitoring, the system's logs and alerts from them, a heartbeat to an outside service, several NAS systems in one place
 - **Distributions:** AlmaLinux 10, Rocky Linux 10, Fedora 45 and Debian 13
 
 ## May come later

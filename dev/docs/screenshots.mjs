@@ -695,6 +695,9 @@ const SHOTS = [
 	{ name: 'alert-disk', extra: true, path: '/notifications', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 2000))', `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('read errors'))?.click()`, 'new Promise((r) => setTimeout(r, 500))'] },
 	{ name: 'alert-service', extra: true, path: '/notifications', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 2000))', `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('nut-monitor'))?.click()`, 'new Promise((r) => setTimeout(r, 500))'] },
 	{ name: 'phone-alert', extra: true, path: '/notifications', size: phone, theme: 'aurora', steps: ['new Promise((r) => setTimeout(r, 2000))', `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('read errors'))?.click()`, 'new Promise((r) => setTimeout(r, 1200))'] },
+	// heartbeat*: after dev/vm/scenarios/heartbeat.sh on
+	{ name: 'heartbeat', extra: true, path: '/notifications?show=heartbeat', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 2000))'] },
+	{ name: 'phone-heartbeat', extra: true, path: '/notifications?show=heartbeat', size: phone, theme: 'aurora', steps: ['new Promise((r) => setTimeout(r, 2000))', `document.querySelector('#hb-h')?.scrollIntoView({ block: 'center' })`, 'new Promise((r) => setTimeout(r, 500))'] },
 	{ name: 'notifications-rules', extra: true, path: '/notifications?show=rules', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 2000))'] },
 	// The system monitor (issue #74): run some load on the VM first.
 	{ name: 'monitor', path: '/monitor', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 8000))'] },

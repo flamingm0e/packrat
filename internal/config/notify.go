@@ -20,6 +20,7 @@ type Notify struct {
 	Rules       []Rule     `toml:"rule" json:"rules"`
 	Quiet       QuietHours `toml:"quiet" json:"quiet"`
 	PausedUntil time.Time  `toml:"paused_until,omitempty" json:"paused_until,omitempty"`
+	Heartbeat   *Heartbeat `toml:"heartbeat,omitempty" json:"-"` // nil: off
 }
 
 // Channel kinds (owner decision 2026-12-04: Packrat's own code, no library).
@@ -77,6 +78,11 @@ func (s *Store) Notify() (Notify, error) {
 func (s *Store) SaveNotify(n Notify) error {
 	for _, c := range n.Channels {
 		if err := c.Valid(); err != nil {
+			return err
+		}
+	}
+	if n.Heartbeat != nil {
+		if err := n.Heartbeat.Valid(); err != nil {
 			return err
 		}
 	}

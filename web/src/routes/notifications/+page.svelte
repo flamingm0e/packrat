@@ -8,6 +8,7 @@
 	import { page } from '$app/state';
 	import { api, linked } from '#lib/api.js';
 	import { around } from '#lib/logs.js';
+	import { ANSWERED, beatRow, beatState } from '#lib/heartbeat.js';
 	import { LEAD, logRows, endsAtOnce } from '#lib/alertlog.js';
 
 	let ov = $state(null), error = $state(''), note = $state(''), tz = $state('UTC');
@@ -15,7 +16,7 @@
 	let tests = $state({}), edit = $state(null), editErr = $state(''), saving = $state(false);
 	let quietEdit = $state(null), showAll = $state(false), allAlerts = $state(null);
 	// what's picked: '' (the summary), alert:<id>, ch:<kind>, new:<kind>, add,
-	// rules, quiet, history
+	// heartbeat, rules, quiet, history
 	let show = $state(page.url.searchParams.get('show') ?? ''), filter = $state('all'), q = $state(''), detailEl = $state(null);
 
 	async function load() {
@@ -179,6 +180,38 @@
 		await act(() => api.setQuiet($state.snapshot(quietEdit)), 'Quiet hours saved.');
 		if (!note || note === 'Quiet hours saved.') quietEdit = { ...ov.quiet };
 	}
+	// The heartbeat: its form (beat: the address typed, null when it isn't
+	// open) and what a call made now said
+	let beat = $state(null), beatSaid = $state(null), beatBusy = $state('');
+	const hb = $derived(ov?.heartbeat);
+	const beatForm = $derived(!!hb && (!hb.on || beat !== null));
+	async function callNow() {
+		beatBusy = 'call'; beatSaid = null;
+		try {
+			const b = await api.testHeartbeat(beatForm ? beat ?? '' : '');
+			beatSaid = b.ok ? ['info', `The call got through: ${ANSWERED(b)}.`] : ['err', `The call didn't get through: ${b.error}.`];
+			if (!beatForm) await load();
+		} catch (e) { beatSaid = ['err', e.message]; }
+		beatBusy = '';
+	}
+	async function saveBeat(e) {
+		e.preventDefault();
+		beatBusy = 'save'; beatSaid = null;
+		try { ov = sorted(await api.setHeartbeat(beat ?? '')); beat = null; note = 'Heartbeat saved. The first call is made within a minute.'; } catch (err) { beatSaid = ['err', err.message]; }
+		beatBusy = '';
+	}
+	async function beatOff() {
+		beatBusy = 'off'; beatSaid = null;
+		try { ov = sorted(await api.heartbeatOff()); beat = null; note = 'Heartbeat off: its address was removed.'; } catch (e) { beatSaid = ['err', e.message]; }
+		beatBusy = '';
+	}
+	const moment = (t) => {
+		const day = (d) => fmt(d, { year: 'numeric', month: 'short', day: 'numeric' });
+		const hms = fmt(t, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+		return day(t) === day(Date.now()) ? `Today ${hms}` : `${fmt(t, { month: 'short', day: 'numeric' })} ${hms}`;
+	};
+	const beatAlert = $derived((ov?.open ?? []).find((a) => a.event === 'heartbeat_failed'));
+
 	// Show older pages back 200 at a time, as far as the history goes (#241)
 	let allDone = $state(false);
 	async function viewAll(e) {
@@ -211,14 +244,16 @@
 			r.push({ id: 'ch:' + c.kind, g: 'Channels', name: NAMES[c.kind], kind: KINDS[c.kind], line: [target(c), !c.enabled ? 'off' : d ? (d.status === 'failed' ? `last delivery failed ${ago(d.at)}` : `last sent ${ago(d.at)}`) : 'nothing sent yet'].filter(Boolean).join(' · '), st: !c.enabled ? ['Off', 'idle'] : failing ? ['Failing', 'warn'] : ['On', 'ok'], why: failing ? `The last delivery failed: ${d.error}` : '', find: `${c.kind} ${target(c)}` });
 		}
 		const used = ov.channels.filter((c) => ov.rules.some((x) => x.channels.includes(c.kind))).map((c) => NAMES[c.kind]);
+		if (ov.heartbeat) r.push({ id: 'heartbeat', g: SILENT, name: 'Heartbeat', kind: ov.heartbeat.on ? 'Every 5 minutes' : 'Off', ...beatRow(ov.heartbeat, hm), why: ov.heartbeat.last?.error ? `No answer: ${ov.heartbeat.last.error}` : '', find: 'heartbeat silent healthchecks uptime kuma' });
 		r.push({ id: 'rules', g: 'Rules', name: 'Where alerts go', kind: `${ov.rules.length} events`, line: ov.channels.length ? (used.length ? `To ${used.join(' and ')}` : 'No event goes anywhere yet') : 'Add a channel first', st: ov.channels.length && !used.length ? ['Nothing sent', 'warn'] : ['Set', 'ok'], find: ov.rules.map((x) => x.name).join(' ') });
 		r.push({ id: 'quiet', g: 'Rules', name: 'Quiet hours', kind: 'Every day', line: ov.quiet.enabled ? `${ov.quiet.start}–${ov.quiet.end} · Critical always sends${ov.quiet_now ? ' · now' : ''}` : 'Off: every alert sends right away', st: ov.quiet.enabled ? ['On', 'ok'] : ['Off', 'idle'], find: 'quiet hours' });
 		r.push({ id: 'history', g: 'History', name: 'Alert history', kind: 'A year', line: `${ov.stats.sent_week} sent this week · ${ov.stats.failed_week} failed${ov.history[0] ? ' · last ' + ago(ov.history[0].opened) : ''}`, st: ['', 'ok'], find: 'history' });
 		return r;
 	});
 	const attention = (r) => r.st[1] === 'err' || r.st[1] === 'warn';
-	const GROUPS = ['Open alerts', 'Channels', 'Rules', 'History'];
-	const FILTERS = [['all', 'All', () => true], ...GROUPS.map((g) => [g, g, (r) => r.g === g]), ['attention', 'Needs attention', attention]];
+	const SILENT = 'If this NAS goes silent';
+	const GROUPS = ['Open alerts', 'Channels', SILENT, 'Rules', 'History'];
+	const FILTERS = [['all', 'All', () => true], ...GROUPS.filter((g) => g !== SILENT).map((g) => [g, g, (r) => r.g === g]), ['attention', 'Needs attention', attention]];
 	const shown = $derived.by(() => {
 		const f = FILTERS.find(([k]) => k === filter)?.[2] ?? (() => true);
 		const words = q.trim().toLowerCase();
@@ -226,7 +261,7 @@
 	});
 	async function choose(id) {
 		show = id === show && id !== 'add' ? '' : id;
-		editErr = ''; tests = {};
+		editErr = ''; tests = {}; beat = null; beatSaid = null;
 		if (show.startsWith('ch:') || show.startsWith('new:')) openEdit(show.split(':')[1]);
 		else edit = null;
 		if (show === 'quiet' && ov) quietEdit = { ...ov.quiet };
@@ -244,7 +279,7 @@
 		await act(() => api.dismissAlert(a.id), endsAtOnce(a) ? `Dismissed: ${a.title}. It has ended; a new line in the log opens a new one.` : `Dismissed: ${a.title}. It stays open until it clears; if it starts again, it shows again.`);
 		choose('');
 	}
-	const linkText = (l) => (l.includes('/jobs') ? 'Open the job' : l.includes('/storage/disk') ? 'Open the disk' : l.includes('/sync') ? 'Open on Sync jobs' : l.includes('/backups') ? 'Open on Backups' : l.includes('/storage') ? 'Open on Storage' : l.includes('/system') ? 'Open on System' : l.includes('/network') ? 'Open on Network' : 'Open');
+	const linkText = (l) => (l.includes('/jobs') ? 'Open the job' : l.includes('/storage/disk') ? 'Open the disk' : l.includes('/sync') ? 'Open on Sync jobs' : l.includes('/backups') ? 'Open on Backups' : l.includes('/storage') ? 'Open on Storage' : l.includes('/system') ? 'Open on System' : l.includes('/network') ? 'Open on Network' : l.includes('show=heartbeat') ? 'Open the heartbeat' : 'Open');
 	const at = (t) => fmt(t, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 	const linkPath = (l) => { try { const u = new URL(l); return u.pathname + u.search + u.hash; } catch { return l; } };
 </script>
@@ -401,9 +436,56 @@
 							<span class="spacer"></span>
 							{#if a.state === 'open' && !a.dismissed}<button class="btn" onclick={() => dismiss(a)}>Dismiss</button>{/if}
 							{#if a.log?.lines?.length}<a class={a.link?.includes('/system/logs') ? 'primary' : 'btn'} href={around(a.log.lines[a.log.lines.length - 1])}>Open the log</a>{/if}
-							{#if a.link && !(a.log && a.link.includes('/system/logs'))}<a class="primary" href={linkPath(a.link)}>{linkText(a.link)}</a>{/if}
+							{#if a.link && !(a.log && a.link.includes('/system/logs'))}<a class="primary" href={linkPath(a.link)} onclick={(e) => { if (a.event === 'heartbeat_failed') { e.preventDefault(); choose('heartbeat'); } }}>{linkText(a.link)}</a>{/if}
 						</div>
 					</section>
+				{:else if show === 'heartbeat' && hb}
+					{@const st = beatState(hb)}
+					<form class="card stack pad" aria-labelledby="hb-h" onsubmit={saveBeat}>
+						<div class="dhead">
+							<div><div class="kind">{SILENT}</div><h2 id="hb-h">Heartbeat</h2></div>
+							<span class="pill {beatRow(hb, hm).st[1]}">{beatRow(hb, hm).st[0]}</span>
+						</div>
+						<p class="lead">{hb.on ? 'Packrat calls this address every 5 minutes, while it runs and its alert check works. The service behind it tells you when the calls stop.' : 'When this NAS loses power or its connection, its own alerts can’t get out. With a heartbeat, Packrat calls a web address every 5 minutes, and the service behind it tells you when the calls stop.'}</p>
+						{#if st === 'failing'}<p class="note warn" role="status">No call has got through since {hm(hb.failing ?? hb.last.at)}: {hb.last.error}. The service will report this NAS as down, although it’s running. Check the internet connection, or the service itself. Packrat keeps trying.</p>{/if}
+						{#if st === 'stalled'}<p class="note warn" role="status">Packrat makes no calls now, because its alert check doesn’t finish. The service will report this NAS as down. <a href="/system/logs?level=all&service=packratd">Packrat’s log</a> may say why.</p>{/if}
+						{#if hb.on}
+							<dl class="kv">
+								<dt>Address</dt><dd class="mono">{hb.address}</dd>
+								{#if hb.last?.ok}
+									<dt>Last call</dt><dd>{moment(hb.last.at)} · {ANSWERED(hb.last)}</dd>
+								{:else if hb.last}
+									<dt>Last answer</dt><dd>{hb.answered ? moment(hb.answered) : 'none yet'}</dd>
+									<dt>Last try</dt><dd>{moment(hb.last.at)} · {hb.last.error}</dd>
+								{:else}
+									<dt>Last call</dt><dd>none yet: the first is made within a minute</dd>
+								{/if}
+								{#if beatAlert}<dt>Alert</dt><dd>{lvlName[beatAlert.level]}, {hm(beatAlert.opened)} · {sentLine(beatAlert)}</dd>{/if}
+								{#if hb.next && st === 'ok'}<dt>Next</dt><dd>{hm(hb.next)}</dd>{/if}
+							</dl>
+						{/if}
+						{#if beatForm}
+							<label>{hb.on ? 'The new address to call' : 'The address to call'}
+								<input class="mono" value={beat ?? ''} oninput={(e) => { beat = e.currentTarget.value; beatSaid = null; }} placeholder="https://hc-ping.com/…" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" aria-describedby="hb-from" />
+								<span id="hb-from" class="small muted" style="font-weight: 400; line-height: 1.5">From a check in Healthchecks, or a Push monitor in Uptime Kuma. It’s kept like a password: only its end is shown later.</span>
+							</label>
+							<p class="note info">The service gets the call and nothing else: no name, no state, no alerts. It does see this NAS’s public address. There, set the period to 5 minutes and the grace time to at least 15, so a restart doesn’t raise an alarm. If it runs at home, put it on another machine.</p>
+						{/if}
+						{#if beatSaid}<p class="note {beatSaid[0]}" role={beatSaid[0] === 'err' ? 'alert' : 'status'} style="overflow-wrap: anywhere">{beatSaid[1]}</p>{/if}
+						<div class="row" style="gap: 8px">
+							<span class="mono small muted">pkr notify heartbeat{hb.on && !beatForm ? '' : ' set'}</span>
+							<span class="spacer"></span>
+							{#if beatForm}
+								{#if hb.on}<button type="button" class="btn" onclick={() => { beat = null; beatSaid = null; }}>Cancel</button>{/if}
+								<button type="button" class="btn" disabled={!beat?.trim() || !!beatBusy} onclick={callNow}>{beatBusy === 'call' ? 'Calling…' : 'Send one now'}</button>
+								<button type="submit" class="primary" disabled={!beat?.trim() || !!beatBusy}>{beatBusy === 'save' ? 'Saving…' : hb.on ? 'Save' : 'Turn on'}</button>
+							{:else}
+								<button type="button" class="btn danger" disabled={!!beatBusy} onclick={beatOff}>Turn off</button>
+								<button type="button" class="btn" disabled={!!beatBusy} onclick={() => { beat = ''; beatSaid = null; }}>Change…</button>
+								<button type="button" class={st === 'failing' ? 'primary' : 'btn'} disabled={!!beatBusy} onclick={callNow}>{beatBusy === 'call' ? 'Calling…' : 'Send one now'}</button>
+							{/if}
+						</div>
+					</form>
 				{:else if show === 'rules'}
 					<section class="card stack pad" aria-labelledby="ru-h">
 						<div class="dhead"><div><div class="kind">{ov.rules.length} events</div><h2 id="ru-h">Where alerts go</h2></div></div>
