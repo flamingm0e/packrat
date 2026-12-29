@@ -27,6 +27,7 @@ Packrat is free software under the GNU General Public License, version 3 or late
 | [Linked systems](systems.md) | Open your other Packrat systems from this one's desktop: link codes and fingerprints, full control or watch only, windows in each system's color, alerts from all of them, `pkr systems` and `pkr --system` |
 | [The desktop](desktop.md) | A desktop beside the classic view: icons, the dashboard, windows, the dock, wallpapers; saved on the NAS for each person, share users too; the default desktop; `pkr desktop` |
 | [Apps on the Overview](apps.md) | Tiles for the Docker containers you pick and for shortcuts, with each app's icon; groups, Edit layout, `pkr apps` |
+| [System logs](logs.md) | What the system and its services wrote: filters, following, downloading, and keeping logs across restarts; `pkr logs` |
 | [System monitor](monitor.md) | CPU, memory, disks and network, and what's using them by service, container and job; `pkr top` |
 | [The Beszel agent](beszel.md) | Report the NAS to your Beszel hub: connect, pools and containers, when it isn't connected, `pkr beszel` |
 | [Maintenance](maintenance.md) | Scrubs, checks, syncs and SMART tests: schedules, run now, the sync guard |

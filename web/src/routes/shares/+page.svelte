@@ -4,6 +4,7 @@
 	// Every change is a plan first; apply sends the reviewed revision.
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
+	import LogLink from '#lib/LogLink.svelte';
 	import { api } from '#lib/api.js';
 	import { bytes } from '#lib/format.js';
 	// found in Samba's registry or an /etc/exports.d file (Cockpit File Sharing)
@@ -184,6 +185,7 @@
 								</div>
 								<p class="lead">{desc[tab]}</p>
 								<div class="mono code">{cur.connect[tab].replace('    ', '\n')}</div>
+								{#if tab === 'smb' || tab === 'nfs'}<p style="margin: 8px 0 0"><LogLink service={tab}>{tab === 'smb' ? 'Samba’s log' : 'The NFS server’s log'}</LogLink></p>{/if}
 								{#if tab === 'smb' && cur.smb.as_written && !cur.smb.custom}<p class="small muted">Adopted as it was written. Changing a setting here lets Packrat write the section, keeping options it doesn't know.</p>{/if}
 							</div>
 							<dl class="half">

@@ -1,0 +1,33 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// #423: the command the Logs page shows for Follow must be one pkr takes.
+func TestLogsFollow(t *testing.T) {
+	asked := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.RawQuery
+		w.WriteHeader(http.StatusTeapot) // ends it
+	}))
+	defer srv.Close()
+	c := &client{base: srv.URL, http: srv.Client()}
+	for _, x := range []struct {
+		boot, until string
+		ok          bool
+	}{{"", "", true}, {"0", "", true}, {"all", "", true}, {"-1", "", false}, {"all", "1h", false}} {
+		asked = ""
+		none, level, yes, no, n := "", "warning", true, false, 0
+		err := cmdLogs(c, &printer{}, "", logFlags{boot: &x.boot, since: &none, until: &x.until, level: &level, search: &none, follow: &yes, kernel: &no, tail: &n})
+		if err == nil || (asked != "") != x.ok || !x.ok && !strings.Contains(err.Error(), "--follow") {
+			t.Errorf("%+v: asked %q, %v", x, asked, err)
+		}
+		if x.boot == "all" && x.ok && !strings.Contains(asked, "boot=all") {
+			t.Errorf("asked %q", asked)
+		}
+	}
+}

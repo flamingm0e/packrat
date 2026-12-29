@@ -6,7 +6,7 @@ export const GROUPS = [
 	['Storage', 'Pools, disks and datasets.', ['create-pool', 'single-disk', 'disks', 'pool-disks', 'spin-down', 'datasets', 'subvolumes', 'import-and-adopt', 'destroy-pool']],
 	['Protect your data', 'Snapshots, backups, copies and checks.', ['backups', 'restore-settings', 'sync', 'remotes', 'maintenance', 'jobs']],
 	['Share and use files', 'Who can reach what, and how.', ['shares', 'files', 'users']],
-	['Apps and monitoring', 'What runs on the box, and how it is doing.', ['apps', 'docker', 'monitor', 'beszel', 'notifications', 'systems']],
+	['Apps and monitoring', 'What runs on the box, and how it is doing.', ['apps', 'docker', 'monitor', 'logs', 'beszel', 'notifications', 'systems']],
 	['System and reference', 'The box itself, the command line and the files.', ['network', 'updates', 'kernel-guard', 'cli', 'configuration']]
 ];
 

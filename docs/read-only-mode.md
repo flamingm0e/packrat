@@ -8,6 +8,7 @@ In read-only mode:
 - Packrat starts no new jobs (nothing scheduled runs, and the **… now** buttons are refused) and leaves existing cron jobs and timers alone. It continues following jobs that were already running. Files' recycle bins aren't emptied either: deleted files stay there until Packrat manages the NAS again.
 - **Alerts still work.** Packrat watches for failing disks, degraded pools and the rest, and its [notification settings](notifications.md) can be changed in read-only mode: they are Packrat's own and change nothing on the system.
 - **Plans still work.** You can open any import or adopt and see exactly what Packrat *would* run, and `pkr … --dry-run` prints the same plan.
+- **Logs still work** ([System logs](logs.md)): reading, following and downloading them changes nothing. Keeping them across restarts is a change, so it's refused.
 - **Checking for updates still works** ([Updates](updates.md)), and so it refreshes the system's package lists: `dnf check-update --refresh` updates dnf's metadata cache, and `apt-get update` rewrites `/var/lib/apt/lists` (holding apt's lock while it runs). Checking refreshes package metadata without installing packages.
 - A banner across the top of every page says so.
 

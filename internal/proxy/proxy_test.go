@@ -152,6 +152,10 @@ jellyfin.home.example.org {
 	if got := f.Written[sys.CaddyFile]; !strings.HasSuffix(got, want) {
 		t.Errorf("Caddyfile =\n%s", got)
 	}
+	// Caddy leaves the system's trusted certificates alone
+	if g := caddyGlobal([]byte(f.Written[sys.CaddyFile])); !strings.Contains(g, "\n\tskip_install_trust\n") {
+		t.Errorf("global options: %q", g)
+	}
 	for _, bad := range []Request{
 		{Action: "add", Name: "jellyfin.home.example.org", To: "127.0.0.1:8096"},       // twice
 		{Action: "add", Name: "nas.lan", To: "127.0.0.1:8096"},                         // public, not a public name
@@ -377,7 +381,7 @@ func TestCaddyfileUpdatedAfterUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := Caddyfile(c, nil)
-	if !strings.Contains(next, "{\n\tservers {\n\t\tprotocols h1 h2\n\t}\n}\n") {
+	if !strings.Contains(next, "{\n\tskip_install_trust\n\tservers {\n\t\tprotocols h1 h2\n\t}\n}\n") {
 		t.Fatalf("no protocols:\n%s", next)
 	}
 	reload := "caddy reload --config " + sys.CaddyFile + " --force"

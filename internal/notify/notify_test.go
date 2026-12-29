@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"packrat/internal/disks"
 	"packrat/internal/inventory"
 	"packrat/internal/jobs"
+	"packrat/internal/syslogs"
 
 	_ "modernc.org/sqlite"
 )
@@ -870,5 +872,92 @@ INSERT INTO alerts(id, key, state, opened, data) VALUES(1, ?, 'resolved', ?, ?)`
 	db.QueryRow(`SELECT last_at FROM alerts WHERE id=1`).Scan(&last)
 	if last != sent.Unix() {
 		t.Errorf("last_at = %d, want %d", last, sent.Unix())
+	}
+}
+
+// logStub is a LogWatcher with what a test puts in it.
+type logStub struct {
+	found   LogFindings
+	err     error
+	forgot  []string
+	covered map[string]bool
+}
+
+func (l *logStub) Check(_ context.Context, _ *inventory.Inventory, covered func(string) bool) (LogFindings, error) {
+	l.covered = map[string]bool{"pool_degraded:zfs-tank": covered("pool_degraded:zfs-tank")}
+	return l.found, l.err
+}
+
+func (l *logStub) Forget(k string) (bool, error) {
+	l.forgot = append(l.forgot, k)
+	return !strings.HasPrefix(k, "log_service:"), nil
+}
+
+// An alert from the log opens once, grows without being sent again, keeps
+// its lines off the messages, and ends when it's dismissed (Phase 23).
+func TestAlertsFromTheLog(t *testing.T) {
+	g := setup(t)
+	line := syslogs.Line{ID: "1", Message: "a line only the page shows"}
+	cond := func(count int) Condition {
+		return Condition{Event: "log_disk", Title: "Disk sde: read errors", Detail: "sde", Link: "/storage/disks/sde", Log: &LogPart{Count: count, Lines: []syslogs.Line{line}}}
+	}
+	l := &logStub{found: LogFindings{Conditions: map[string]Condition{"log_disk:x": cond(1)}}}
+	g.n.Log = l
+	send, texts := g.n.Send, ""
+	g.n.Send = func(ctx context.Context, c config.Channel, m Message) error {
+		texts += m.Title + m.Body
+		return send(ctx, c, m)
+	}
+	g.check(t)
+	if len(g.sent) != 1 || strings.Contains(texts, "only the page") || g.sent[0] != "ntfy|warning|Disk sde: read errors" {
+		t.Fatalf("sent %+v", g.sent)
+	}
+	l.found.Conditions["log_disk:x"] = cond(5)
+	g.check(t)
+	open, _ := g.n.Open()
+	if len(open) != 1 || open[0].Log == nil || open[0].Log.Count != 5 || len(open[0].Log.Lines) != 1 || len(g.sent) != 1 {
+		t.Fatalf("open %+v, sent %d", open, len(g.sent))
+	}
+	if w := open[0].WithoutLines(); len(w.Log.Lines) != 0 || !w.Log.Hidden || len(open[0].Log.Lines) != 1 {
+		t.Errorf("without lines: %+v; before: %+v", w.Log, open[0].Log)
+	}
+	// the log can't be judged: it stays
+	l.found, l.err = LogFindings{}, errors.New("no database")
+	g.check(t)
+	if o, _ := g.n.Open(); len(o) != 1 {
+		t.Fatal("resolved by an error")
+	}
+	// dismissed: it ends, and no message says it was solved
+	a, err := g.n.Dismiss(open[0].ID, "admin")
+	if err != nil || a.State != "resolved" || a.Resolved == nil || !slices.Equal(l.forgot, []string{"log_disk:x"}) {
+		t.Fatalf("%+v %v %v", a, err, l.forgot)
+	}
+	l.err = nil
+	g.check(t)
+	if len(g.sent) != 1 {
+		t.Errorf("sent %+v", g.sent[1:])
+	}
+	// a disk's alert that becomes part of its filesystem's says so quietly
+	l.found = LogFindings{Conditions: map[string]Condition{"log_disk:x": cond(1)}}
+	g.check(t)
+	l.found = LogFindings{Conditions: map[string]Condition{"log_filesystem:x": {Event: "log_filesystem", Title: "fs", Log: &LogPart{}}}, Folded: map[string]bool{"log_disk:x": true}}
+	g.check(t)
+	if len(g.sent) != 3 || g.sent[2] != "ntfy|critical|fs" {
+		t.Errorf("sent %+v", g.sent)
+	}
+	// a failed service stays until it runs again
+	l.found = LogFindings{Conditions: map[string]Condition{"log_service:x.service": {Event: "log_service", Title: "x failed", Log: &LogPart{}}}}
+	g.inv.Pools[0].Health = "degraded"
+	g.check(t)
+	if !l.covered["pool_degraded:zfs-tank"] {
+		t.Error("the degraded pool isn't known to the log's alerts")
+	}
+	open, _ = g.n.Open()
+	for _, o := range open {
+		if o.Event == "log_service" {
+			if a, err := g.n.Dismiss(o.ID, "admin"); err != nil || a.State != "open" || a.Dismissed == nil {
+				t.Errorf("%+v %v", a, err)
+			}
+		}
 	}
 }

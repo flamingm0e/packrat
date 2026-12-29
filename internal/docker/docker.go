@@ -1554,3 +1554,19 @@ func (m *Manager) hostListens(ctx context.Context, psLines []string) map[string]
 	}
 	return res
 }
+
+// NameOf is a container's name by its full ID, "" when it's gone or Docker
+// can't say.
+func (m *Manager) NameOf(ctx context.Context, id string) string {
+	out, err := m.Host.Run(ctx, "docker", "ps", "-a", "--no-trunc", "--format", "json")
+	if err != nil {
+		return ""
+	}
+	for _, l := range strings.Split(string(out), "\n") {
+		var c struct{ ID, Names string }
+		if json.Unmarshal([]byte(l), &c) == nil && c.ID == id {
+			return strings.Split(c.Names, ",")[0]
+		}
+	}
+	return ""
+}

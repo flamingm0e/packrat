@@ -2,6 +2,8 @@ package remotes
 
 import (
 	"encoding/csv"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -114,7 +116,7 @@ func leaves(rs []Remote, t target, depth int) []Leaf {
 		if i < 0 {
 			return []Leaf{{Name: t.name, Path: t.path}}
 		}
-		typ, fields = rs[i].Type, rs[i].Fields
+		typ, fields = rs[i].Type, over(rs[i].Fields, t.fields)
 	}
 	next := targets(typ, fields)
 	if len(next) == 0 {
@@ -134,6 +136,48 @@ func leaves(rs []Remote, t target, depth int) []Leaf {
 	for _, n := range next {
 		n.path = join(n.path, t.path)
 		out = append(out, leaves(rs, n, depth+1)...)
+	}
+	return out
+}
+
+// over is a remote's settings with those written where it's used
+// (base,host=nas-02:dir) in place of its own.
+func over(own, here map[string]string) map[string]string {
+	if len(here) == 0 {
+		return own
+	}
+	out := maps.Clone(own)
+	maps.Copy(out, here)
+	return out
+}
+
+// Needs is the remote name and every other one it is built on, each once:
+// what rclone.conf must have to use it.
+func Needs(rs []Remote, name string) []string {
+	var out []string
+	seen := map[string]bool{}
+	todo := []target{{name: name}}
+	for len(todo) > 0 {
+		t := todo[0]
+		todo = todo[1:]
+		// the same remote with other settings may be built on others
+		if k := fmt.Sprintf("%q %q %q", t.name, t.typ, t.fields); seen[k] {
+			continue
+		} else {
+			seen[k] = true
+		}
+		typ, fields := t.typ, t.fields
+		if t.name != "" {
+			i := slices.IndexFunc(rs, func(r Remote) bool { return r.Name == t.name })
+			if i < 0 {
+				continue
+			}
+			if !slices.Contains(out, t.name) {
+				out = append(out, t.name)
+			}
+			typ, fields = rs[i].Type, over(rs[i].Fields, t.fields)
+		}
+		todo = append(todo, targets(typ, fields)...)
 	}
 	return out
 }

@@ -22,7 +22,7 @@ func writeNotifyError(w http.ResponseWriter, err error) {
 }
 
 // notifyDone answers a settings change with the new overview.
-func (s *Server) notifyDone(w http.ResponseWriter, err error) {
+func (s *Server) notifyDone(w http.ResponseWriter, r *http.Request, err error) {
 	if err != nil {
 		writeNotifyError(w, err)
 		return
@@ -32,10 +32,22 @@ func (s *Server) notifyDone(w http.ResponseWriter, err error) {
 		writeNotifyError(w, err)
 		return
 	}
+	seenBy(r, ov.Open)
+	seenBy(r, ov.History)
 	writeJSON(w, http.StatusOK, ov)
 }
 
-func (s *Server) notifications(w http.ResponseWriter, r *http.Request) { s.notifyDone(w, nil) }
+// seenBy takes the log's lines out of the alerts for a system that may only
+// watch this one (Q70).
+func seenBy(r *http.Request, as []*notify.Alert) {
+	if watching(r.Context()) {
+		for i, a := range as {
+			as[i] = a.WithoutLines()
+		}
+	}
+}
+
+func (s *Server) notifications(w http.ResponseWriter, r *http.Request) { s.notifyDone(w, r, nil) }
 
 func (s *Server) saveChannel(w http.ResponseWriter, r *http.Request) {
 	var c config.Channel
@@ -43,7 +55,7 @@ func (s *Server) saveChannel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	s.notifyDone(w, s.Notify.SaveChannel(c))
+	s.notifyDone(w, r, s.Notify.SaveChannel(c))
 }
 
 func (s *Server) enableChannel(w http.ResponseWriter, r *http.Request) {
@@ -54,11 +66,11 @@ func (s *Server) enableChannel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	s.notifyDone(w, s.Notify.SetEnabled(r.PathValue("kind"), b.Enabled))
+	s.notifyDone(w, r, s.Notify.SetEnabled(r.PathValue("kind"), b.Enabled))
 }
 
 func (s *Server) removeChannel(w http.ResponseWriter, r *http.Request) {
-	s.notifyDone(w, s.Notify.RemoveChannel(r.PathValue("kind")))
+	s.notifyDone(w, r, s.Notify.RemoveChannel(r.PathValue("kind")))
 }
 
 func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
@@ -91,7 +103,7 @@ func (s *Server) setRule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	s.notifyDone(w, s.Notify.SetRule(rule))
+	s.notifyDone(w, r, s.Notify.SetRule(rule))
 }
 
 func (s *Server) setQuiet(w http.ResponseWriter, r *http.Request) {
@@ -100,7 +112,7 @@ func (s *Server) setQuiet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	s.notifyDone(w, s.Notify.SetQuiet(q))
+	s.notifyDone(w, r, s.Notify.SetQuiet(q))
 }
 
 func (s *Server) pause(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +123,7 @@ func (s *Server) pause(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	s.notifyDone(w, s.Notify.Pause(b.Minutes))
+	s.notifyDone(w, r, s.Notify.Pause(b.Minutes))
 }
 
 // dismissAlert takes an open alert off the open alerts.
@@ -144,5 +156,6 @@ func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
 		writeNotifyError(w, err)
 		return
 	}
+	seenBy(r, h)
 	writeJSON(w, http.StatusOK, map[string]any{"alerts": h})
 }

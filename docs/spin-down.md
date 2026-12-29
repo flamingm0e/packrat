@@ -73,6 +73,7 @@ The count starts when Packrat first sees the disk asleep, and is kept when Packr
 
 - While a job uses it or its pool: a sync, scrub, check, resilver, rebalance, a disk being replaced.
 - While a SMART self-test runs in it.
+- While its SMART data can't be read.
 - While its pool isn't healthy.
 - In [read-only mode](read-only-mode.md): nothing is spun down, and no time can be changed.
 

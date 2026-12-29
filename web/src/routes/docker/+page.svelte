@@ -6,6 +6,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, tick } from 'svelte';
+	import LogLink from '#lib/LogLink.svelte';
 	import { api } from '#lib/api.js';
 	import { bytes } from '#lib/format.js';
 	import DockerResources from '#lib/DockerResources.svelte';
@@ -221,6 +222,7 @@
 			<h1>Docker</h1>
 			{#if ov?.running}<p class="small muted" style="margin: 6px 0 0">Engine {ov.engine} · Compose {ov.compose} · data root <span class="mono">{ov.data_root}</span> · {ov.stacks.length} {ov.stacks.length === 1 ? 'stack' : 'stacks'} · {ov.containers} {ov.containers === 1 ? 'container' : 'containers'}</p>{/if}
 		</div>
+		{#if ov?.installed}<LogLink service="docker">Docker’s log</LogLink>{/if}
 		{#if ov?.running && ov.stacks.length}<a class="btn primary-link" href="/docker/new">New stack</a>{/if}
 	</header>
 

@@ -18,6 +18,7 @@ import (
 var readOnlyExempt = map[string]string{
 	"/api/v1/docker/updates/check": "asks registries, downloads and changes nothing (roadmap, Phase 17 part 1)",
 	"/api/v1/docker/updates/daily": "Packrat's own setting, like the notification settings",
+	"/api/v1/logs/keep":            "a dry run changes nothing; anything else is refused (TestLogsRoutes)",
 	// spinning disks down (Phase 22): s.spindownChange refuses it itself,
 	// except a dry run (TestSpindownReadOnly)
 	"/api/v1/pools/{pool}/spindown": "a dry run changes nothing; anything else is refused",

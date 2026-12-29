@@ -3,6 +3,7 @@
 	// canvas/network-services/Main.dc.html), a details panel of the Network
 	// page. Set up as a job, connect (sign in from the link NetBird gives,
 	// or with a setup key), connected with its peers, disconnect, remove.
+	import LogLink from '#lib/LogLink.svelte';
 	import { api, applyReviewed, changedNote } from './api.js';
 	import { poll } from './poll.js';
 
@@ -93,6 +94,7 @@
 		<span class="pill" class:ok={connected} class:info={nb.state === 'NeedsLogin' || nb.state === 'Connecting'} class:idle={!connected && nb.state !== 'NeedsLogin' && nb.state !== 'Connecting'}>{pill}</span>
 	</div>
 	<p class="lead">Puts the NAS on your <strong>NetBird</strong> network, a WireGuard mesh with your other devices, without opening ports on your router. The network is run by a management server: NetBird’s cloud, or your own.</p>
+	{#if nb.installed}<LogLink service="netbird">NetBird’s log</LogLink>{/if}
 	{#if err}<p class="note err" role="alert">{err}</p>{/if}
 	{#if !plan && nb.installed && !connected && nb.management_error}<p class="note warn">NetBird says: {nb.management_error}</p>{/if}
 

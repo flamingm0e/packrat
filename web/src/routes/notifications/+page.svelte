@@ -6,7 +6,9 @@
 	// an open alert can be dismissed. Pause and Add channel… in the header.
 	import { tick } from 'svelte';
 	import { page } from '$app/state';
-	import { api } from '#lib/api.js';
+	import { api, linked } from '#lib/api.js';
+	import { around } from '#lib/logs.js';
+	import { LEAD, logRows, endsAtOnce } from '#lib/alertlog.js';
 
 	let ov = $state(null), error = $state(''), note = $state(''), tz = $state('UTC');
 	const ORDER = ['email', 'ntfy', 'telegram', 'gotify'];
@@ -239,10 +241,11 @@
 	const curAlert = $derived(show.startsWith('alert:') ? (ov?.open ?? []).find((a) => 'alert:' + a.id === show) ?? (ov?.history ?? []).find((a) => 'alert:' + a.id === show) : null);
 	const curChan = $derived(show.startsWith('ch:') ? ov?.channels.find((c) => 'ch:' + c.kind === show) : null);
 	async function dismiss(a) {
-		await act(() => api.dismissAlert(a.id), `Dismissed: ${a.title}. It stays open until it clears; if it starts again, it shows again.`);
+		await act(() => api.dismissAlert(a.id), endsAtOnce(a) ? `Dismissed: ${a.title}. It has ended; a new line in the log opens a new one.` : `Dismissed: ${a.title}. It stays open until it clears; if it starts again, it shows again.`);
 		choose('');
 	}
 	const linkText = (l) => (l.includes('/jobs') ? 'Open the job' : l.includes('/storage/disk') ? 'Open the disk' : l.includes('/sync') ? 'Open on Sync jobs' : l.includes('/backups') ? 'Open on Backups' : l.includes('/storage') ? 'Open on Storage' : l.includes('/system') ? 'Open on System' : l.includes('/network') ? 'Open on Network' : 'Open');
+	const at = (t) => fmt(t, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 	const linkPath = (l) => { try { const u = new URL(l); return u.pathname + u.search + u.hash; } catch { return l; } };
 </script>
 
@@ -371,20 +374,34 @@
 							<div><div class="kind">{lvlName[a.level] ?? a.level} · {ruleName(a.event)}</div><h2 id="al-h">{a.title}</h2></div>
 							<span class="pill {a.state === 'open' ? lvlClass[a.level] : 'ok'}">{a.state === 'open' ? (a.dismissed ? 'Open · dismissed' : 'Open') : a.state === 'resolved' ? 'Resolved' : 'Sent'}</span>
 						</div>
-						<p class="lead">{a.state === 'open' ? 'It closes by itself when its condition clears, and each channel gets a "Resolved" message.' : ''}</p>
+						<p class="lead">{LEAD[a.event] ? LEAD[a.event] + (a.state === 'open' && endsAtOnce(a) ? ' This alert ends after 24 hours without a new one.' : '') : a.state === 'open' ? 'It closes by itself when its condition clears, and each channel gets a "Resolved" message.' : ''}</p>
+						{#if a.log?.hidden}<p class="note info">This link is watch only, so the log's lines stay on {linked?.name ?? 'that system'}.</p>{/if}
 						<dl class="kv">
+							{#each a.log?.facts ?? [] as f (f.name)}<dt>{f.name}</dt><dd>{f.value}</dd>{/each}
+							{#if a.log}
+								<dt>First</dt><dd>{at(a.log.first)}</dd>
+								<dt>Latest</dt><dd>{at(a.log.latest)} · {a.log.count} in the log</dd>
+							{/if}
 							<dt>Opened</dt><dd>{fmt(a.opened, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })} ({ago(a.opened)})</dd>
 							{#if a.resolved}<dt>Resolved</dt><dd>{ago(a.resolved)}</dd>{/if}
 							<dt>Sent</dt><dd>{sentLine(a)}</dd>
 							{#if a.dismissed}<dt>Dismissed</dt><dd>{ago(a.dismissed)}{a.dismissed_by ? ` by ${a.dismissed_by}` : ''}</dd>{/if}
 						</dl>
-						{#if a.detail}<p class="note warn" style="overflow-wrap: anywhere">{a.detail}</p>{/if}
+						{#if a.detail && (!a.log || a.event === 'log_service' || a.event === 'log_memory')}<p class="note warn" style="overflow-wrap: anywhere">{a.detail}</p>{/if}
+						{#if a.log?.lines?.length}
+							<div class="stack" style="gap: 6px">
+								<div class="row" style="gap: 8px"><h3 class="loghead">From the system's log</h3><span class="small muted">{a.event === 'log_service' ? 'its last lines' : a.log.dropped ? 'the first and the latest lines' : ''}</span></div>
+								<!-- svelte-ignore a11y_no_noninteractive_tabindex (a long line scrolls: the keyboard must reach it) -->
+								<pre class="mono loglines" tabindex="0" role="region" aria-label="Lines from the system's log">{logRows(a.log, (t) => fmt(t, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })).join('\n')}</pre>
+							</div>
+						{/if}
 						{#each (a.deliveries ?? []).filter((d) => d.error) as d, i (i)}<p class="note err">{NAMES[d.channel]}: {d.error}</p>{/each}
 						<div class="row" style="gap: 8px">
 							<span class="mono small muted">pkr alerts{a.state === 'open' && !a.dismissed ? ` · pkr alerts dismiss ${a.id}` : ''}</span>
 							<span class="spacer"></span>
 							{#if a.state === 'open' && !a.dismissed}<button class="btn" onclick={() => dismiss(a)}>Dismiss</button>{/if}
-							{#if a.link}<a class="primary" href={linkPath(a.link)}>{linkText(a.link)}</a>{/if}
+							{#if a.log?.lines?.length}<a class={a.link?.includes('/system/logs') ? 'primary' : 'btn'} href={around(a.log.lines[a.log.lines.length - 1])}>Open the log</a>{/if}
+							{#if a.link && !(a.log && a.link.includes('/system/logs'))}<a class="primary" href={linkPath(a.link)}>{linkText(a.link)}</a>{/if}
 						</div>
 					</section>
 				{:else if show === 'rules'}
@@ -398,7 +415,7 @@
 						<tbody>
 							{#each ov.rules as r (r.event)}
 								<tr>
-									<td>{r.name}</td>
+									<td>{r.name}{#if r.hint}<div class="small muted">{r.hint}</div>{/if}</td>
 									<td>
 										<select class="lvl {lvlClass[ruleOf(r).level]}" value={ruleOf(r).level} onchange={(e) => setLevel(r, e.currentTarget.value)} aria-label="{r.name}: level">
 											{#each ['critical', 'warning', 'info'] as l (l)}<option value={l}>{lvlName[l]}</option>{/each}
@@ -522,6 +539,9 @@
 	.kinds button:hover { border-color: var(--ac); background: var(--as); }
 	.kinds .small { color: var(--t2); line-height: 1.45; }
 	/* panels */
+	a.btn, a.primary { display: inline-flex; align-items: center; }
+	.loghead { font-size: 13px; font-weight: 600; margin: 0; }
+	.loglines { margin: 0; padding: 12px; border: 1px solid var(--bd); border-radius: 8px; background: var(--bg); color: var(--t2); font-size: 12px; line-height: 1.6; overflow-x: auto; white-space: pre; }
 	.kv { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 13px; }
 	.kv dt { color: var(--mu); }
 	.kv dd { margin: 0; color: var(--t2); overflow-wrap: anywhere; }

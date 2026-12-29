@@ -386,7 +386,11 @@ func Caddyfile(c *config.Proxy, have func(name string) bool) string {
 	// HTTP/1.1 and HTTP/2 only (owner, 2026-12-21): browsers' HTTP/3
 	// (QUIC) connections to Caddy went stale, and pages stopped loading
 	// until Caddy reloaded. Every site shares the one listener.
-	b.WriteString("\n{\n\tservers {\n\t\tprotocols h1 h2\n\t}\n}\n")
+	// skip_install_trust: for a home-only name Caddy would run sudo to add
+	// its root certificate to the system's trusted ones, which its account
+	// may not, so sudo mailed root about it at every start. Devices get the
+	// certificate from RootCA; the system itself doesn't need it.
+	b.WriteString("\n{\n\tskip_install_trust\n\tservers {\n\t\tprotocols h1 h2\n\t}\n}\n")
 	rs := slices.Clone(c.Routes)
 	slices.SortFunc(rs, func(a, b config.ProxyRoute) int { return strings.Compare(a.Name, b.Name) })
 	for _, r := range rs {

@@ -29,6 +29,7 @@ const PAGES = [
 	['/docker', 'docker.md'],
 	['/users', 'users.md'],
 	['/network', 'network.md'],
+	['/system/logs', 'logs.md'],
 	['/system', 'updates.md']
 ];
 

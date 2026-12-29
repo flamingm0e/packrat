@@ -5,6 +5,7 @@
 	// public (Let's Encrypt) or a home-only (Caddy's own) certificate.
 	// Public names can be proved with DNS instead (owner, 2026-12-13):
 	// Packrat gets their certificates itself, no open ports.
+	import LogLink from '#lib/LogLink.svelte';
 	import { api, applyReviewed, changedNote, apiPath } from './api.js';
 	import { poll } from './poll.js';
 
@@ -87,6 +88,7 @@
 		<span class="pill" class:ok={px.on && px.running} class:warn={px.on && !px.running} class:idle={!px.on}>{px.on ? (px.running ? `On · ${px.routes.length} ${px.routes.length === 1 ? 'name' : 'names'}` : 'Caddy stopped') : 'Off'}</span>
 	</div>
 	<p class="lead">Friendly names for your apps, with HTTPS: <span class="mono">jellyfin.home.example.org</span> instead of an address and port. Packrat runs <strong>Caddy</strong> on ports 80 and 443 and keeps its certificates up to date. Off until you turn it on.</p>
+	{#if px.on}<LogLink service="caddy">Caddy’s log</LogLink>{/if}
 	{#if err}<p class="note err" role="alert">{err}</p>{/if}
 
 	{#if holders.length && !plan}

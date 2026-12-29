@@ -6,6 +6,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 
 	"packrat/internal/config"
 	"packrat/internal/notify"
@@ -110,6 +111,34 @@ func alertLine(a *notify.Alert) string {
 		s += "  [" + strings.Join(sent, " · ") + "]"
 	}
 	return s
+}
+
+// alertLog is what an open alert found in the system's log: how often, its
+// first and latest lines, and the command that shows them all.
+func alertLog(a *notify.Alert) []string {
+	if a.Log == nil {
+		return nil
+	}
+	g := a.Log
+	when := g.First.Local().Format("2 Jan 15:04:05")
+	if !g.Latest.Equal(g.First) {
+		when += " to " + g.Latest.Local().Format("2 Jan 15:04:05")
+	}
+	out := []string{fmt.Sprintf("%d in the log, %s", g.Count, when)}
+	if g.Hidden {
+		return append(out, "This link may watch only, so the log's lines stay there.")
+	}
+	for i, l := range g.Lines {
+		if g.Dropped > 0 && i == 2 {
+			out = append(out, fmt.Sprintf("  … %d more", g.Dropped))
+		}
+		out = append(out, "  "+strings.ReplaceAll(l.Text(time.Local), "\n", " "))
+	}
+	service := "--kernel"
+	if a.Event == "log_service" {
+		service = "--service " + strings.TrimPrefix(a.Key, "log_service:")
+	}
+	return append(out, fmt.Sprintf("pkr logs %s --boot all --since '%s'", service, g.First.Local().Format("2006-01-02 15:04")))
 }
 
 func cmdNotifySet(c *client, out *printer, kind string, f notifyFlags) error {
@@ -299,6 +328,10 @@ func cmdAlertDismiss(c *client, out *printer, id string) error {
 		fmt.Println(string(b))
 		return nil
 	}
+	if a.State == "resolved" {
+		fmt.Printf("Dismissed #%d %s. It has ended; a new line in the log opens a new one.\n", a.ID, a.Title)
+		return nil
+	}
 	fmt.Printf("Dismissed #%d %s. It stays open until it clears; if it starts again, it shows again.\n", a.ID, a.Title)
 	return nil
 }
@@ -355,6 +388,11 @@ func cmdAlerts(c *client, out *printer, all bool) error {
 		fmt.Println(alertLine(a))
 		if a.Detail != "" {
 			fmt.Println("                         " + a.Detail)
+		}
+		if a.State == "open" {
+			for _, l := range alertLog(a) {
+				fmt.Println("                         " + l)
+			}
 		}
 		for _, d := range a.Deliveries {
 			if d.Error != "" {

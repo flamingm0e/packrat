@@ -411,7 +411,10 @@ func TestRemoteSurvives(t *testing.T) {
 		"[back]\ntype = crypt\nremote = in:\n\n[in]\ntype = alias\nremote = /var/backups\n": "nothing",
 		"[back]\ntype = alias\nremote = gone:x\n":                                           "unknown",
 		"[back]\ntype = union\nupstreams = d: /NASPool/backups\n\n[d]\ntype = drive\n":      "system",
-		"[other]\ntype = drive\n":                                                           "unknown",
+		// #417: the settings written where it's used count
+		"[back]\ntype = alias\nremote = base,host=127.0.0.1:/srv\n\n[base]\ntype = sftp\nhost = archive.example.com\n": "unknown",
+		"[back]\ntype = alias\nremote = base:/srv\n\n[base]\ntype = sftp\nhost = archive.example.com\n":                "nas",
+		"[other]\ntype = drive\n": "unknown",
 	} {
 		f.Written[sys.RcloneConfig] = conf
 		if got := m.survives(context.Background(), config.Repo{Kind: "rclone", Remote: "back", Path: "restic"}); got != want {

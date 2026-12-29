@@ -686,6 +686,16 @@ const SHOTS = [
 	{ name: 'disk-replace-how', path: '/storage/replace?pool=snapraid-mediaPool&disk={disk:d4}', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 2000))'] },
 	{ name: 'phone-disk-replace', path: '/storage/replace?pool=zfs-NASPool&disk={disk:zfs1}', size: phone, theme: 'aurora', full: true,
 		steps: ['new Promise((r) => setTimeout(r, 2000))', click('Pick the new disk'), 'new Promise((r) => setTimeout(r, 500))', `document.getElementById('nd-{disk:new6}').click()`, 'new Promise((r) => setTimeout(r, 1500))', click('Review the plan'), 'new Promise((r) => setTimeout(r, 800))'] },
+	// System › Logs (Phase 23). dev/vm/scenarios/logs.sh writes the lines just before.
+	{ name: 'system-logs', extra: true, path: '/system/logs?level=all', size: desk, theme: 'aurora', steps: ['new Promise((r) => setTimeout(r, 2500))', `[...document.querySelectorAll('.line .head')].find((b) => b.textContent.includes('medium error')).click()`, 'new Promise((r) => setTimeout(r, 300))'] },
+	// system-logs-lost: before pkr logs keep, on a system that has no /var/log/journal
+	{ name: 'system-logs-lost', extra: true, path: '/system/logs?service=packratd&level=all', size: desk, theme: 'aurora', steps: ['new Promise((r) => setTimeout(r, 2500))', `document.querySelector('.lost .btn').click()`, 'new Promise((r) => setTimeout(r, 800))'] },
+	{ name: 'phone-logs', extra: true, path: '/system/logs?level=all', size: phone, theme: 'aurora', steps: ['new Promise((r) => setTimeout(r, 2500))'] },
+	// alert-*: an alert from the log picked, after dev/vm/scenarios/docs-log-alerts.sh
+	{ name: 'alert-disk', extra: true, path: '/notifications', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 2000))', `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('read errors'))?.click()`, 'new Promise((r) => setTimeout(r, 500))'] },
+	{ name: 'alert-service', extra: true, path: '/notifications', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 2000))', `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('nut-monitor'))?.click()`, 'new Promise((r) => setTimeout(r, 500))'] },
+	{ name: 'phone-alert', extra: true, path: '/notifications', size: phone, theme: 'aurora', steps: ['new Promise((r) => setTimeout(r, 2000))', `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('read errors'))?.click()`, 'new Promise((r) => setTimeout(r, 1200))'] },
+	{ name: 'notifications-rules', extra: true, path: '/notifications?show=rules', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 2000))'] },
 	// The system monitor (issue #74): run some load on the VM first.
 	{ name: 'monitor', path: '/monitor', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 8000))'] },
 	{ name: 'monitor-tree', path: '/monitor', size: desk, theme: 'aurora', clip: '#pr-h', steps: ['new Promise((r) => setTimeout(r, 4000))', `document.querySelector('.chk input').click()`, 'new Promise((r) => setTimeout(r, 500))', `document.querySelectorAll('.chk input')[1].click()`, 'new Promise((r) => setTimeout(r, 5000))'] },

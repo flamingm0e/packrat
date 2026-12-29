@@ -47,6 +47,7 @@ import (
 	"packrat/internal/status"
 	"packrat/internal/subvols"
 	"packrat/internal/syncs"
+	"packrat/internal/syslogs"
 	"packrat/internal/system"
 	"packrat/internal/systems"
 	"packrat/internal/tailscale"
@@ -161,6 +162,8 @@ type Server struct {
 	// Recovery restores a settings backup (nil: not offered).
 	Recovery *recovery.Manager
 	pass     recoveryPass
+	// Logs reads the system's log (nil: not offered).
+	Logs *syslogs.Manager
 	// Spindown spins idle disks down (nil: not offered).
 	Spindown *spindown.Manager
 	// Tools shows and installs storage tools (nil: not offered).
@@ -238,6 +241,12 @@ func (s *Server) Handler() http.Handler {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"at": tz.Now().UTC(), "clients": nonNil(cs)})
 		})
+	}
+	if s.Logs != nil {
+		mux.HandleFunc("GET /api/v1/logs", s.getLogs)
+		mux.HandleFunc("GET /api/v1/logs/about", s.aboutLogs)
+		mux.HandleFunc("GET /api/v1/logs/download", s.downloadLogs)
+		mux.HandleFunc("POST /api/v1/logs/keep", s.keepLogs)
 	}
 	if s.Spindown != nil {
 		mux.HandleFunc("GET /api/v1/spindown", s.getSpindown)

@@ -360,7 +360,13 @@ func (s *Server) sessionStillAdmin(c *http.Cookie, user string) bool {
 
 // ---- a linked system's requests here (its token) ------------------------
 
-const peerKey ctxKey = 4
+const (
+	peerKey  ctxKey = 4
+	watchKey ctxKey = 5
+)
+
+// watching: the request is from a system that may only watch this one.
+func watching(ctx context.Context) bool { return ctx.Value(watchKey) != nil }
 
 func peerOf(ctx context.Context) string {
 	n, _ := ctx.Value(peerKey).(string)
@@ -405,6 +411,11 @@ func (s *Server) servePeer(w http.ResponseWriter, r *http.Request, tok string, n
 		writeError(w, http.StatusForbidden, "not_for_links", "a linked system can't reach this here")
 		return
 	}
+	if p.Access == systems.Watch && logsRoute(r.URL.Path) {
+		// logs can hold names, addresses and more than a status (Q70)
+		writeError(w, http.StatusForbidden, "watch_only", s.Systems.Name()+" lets "+p.Name+" watch only: its logs can't be seen from there")
+		return
+	}
 	if p.Access != systems.Watch || readOnlyMethod(r) || strings.HasPrefix(r.URL.Path, "/api/v1/systems/peer/") {
 		as := r.Header.Get("X-Packrat-As")
 		if !validName(as) {
@@ -413,6 +424,9 @@ func (s *Server) servePeer(w http.ResponseWriter, r *http.Request, tok string, n
 		ctx := context.WithValue(r.Context(), userKey, as+" on "+p.Name)
 		ctx = context.WithValue(ctx, roleKey, "admin")
 		ctx = context.WithValue(ctx, peerKey, p.Name)
+		if p.Access == systems.Watch {
+			ctx = context.WithValue(ctx, watchKey, true)
+		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 		return
 	}

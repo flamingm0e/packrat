@@ -35,6 +35,9 @@ func AllowedWrite(name string, args []string) error {
 	if replWrite(name, args) {
 		return nil // ZFS replication: see replication.go
 	}
+	if journalWrite(name, args) {
+		return nil // keeping the system's log across restarts: see logs.go
+	}
 	if copiesWrite(name, args) {
 		return nil // copies between linked systems: see copies.go
 	}
@@ -971,6 +974,9 @@ func Allowed(name string, args []string) error {
 	}
 	if beszelRead(name, args) {
 		return nil // the Beszel agent's version, service and log: see beszel.go
+	}
+	if journalRead(name, args) || unitState(name, args) {
+		return nil // the system's log: see logs.go
 	}
 	if newtRead(name, args) {
 		return nil // Newt's version, its service and log: see pangolin.go

@@ -5,6 +5,7 @@
 	// (Updates, Platform, Look) beside the picked item or a summary.
 	import { tick } from 'svelte';
 	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
 	import { api, linked } from '#lib/api.js';
 	import { poll } from '#lib/poll.js';
 	import Appearance from '#lib/Appearance.svelte';
@@ -294,6 +295,8 @@
 		r.push({ id: 'history', g: 'Updates', name: 'History', kind: 'Updates and restarts', find: v.history.map((h) => `${h.title} ${h.result}`).join(' '), line: h0 ? `${h0.title} · ${dayHm(h0.finished)} · ${plural(v.history.length, 'entry', 'entries')}` : 'No updates yet', st: h0 ? [histPill(h0)[0], histPill(h0)[1] === 'err' ? 'err' : 'ok'] : ['', 'idle'] });
 		if (kg) r.push({ id: 'kernel', g: 'Platform', name: 'Kernel and ZFS', kind: 'The guard', find: kg.rows.map((k) => k.name).join(' ') + ' zfs', line: `${kg.pill[0]} · ${kg.rows[0]?.name ?? ''} ${kg.rows[0]?.note ?? ''}`.trim(), st: [kg.pill[0], tone(kg.pill[1])] });
 		if (toolsRow) r.push(toolsRow);
+		// not for a watch-only link: it's refused there (Q70)
+		if (linked?.access !== 'watch') r.push({ id: 'logs', href: '/system/logs', g: 'Monitoring', name: 'Logs', kind: 'The journal', line: 'What the system and its services wrote', find: 'log journal kernel errors warnings journalctl', st: ['', 'ok'] });
 		if (bz) {
 			const at = (bz.hub ?? '').replace(/^https?:\/\//, '');
 			const line = bz.job ? `${bz.job.title}…` : !bz.configured && bz.external ? `Runs outside Packrat, as ${bz.external.unit}` : !bz.configured ? 'Send stats to your Beszel hub' : bz.state === 'connected' ? `Connected · ${at}` : bz.state === 'connecting' ? `Connecting to ${at}` : bz.problem === 'unreachable' ? `Can’t reach ${at}` : `Not connected to ${at}`;
@@ -389,7 +392,7 @@
 					{#if rs.length}
 						<h2 class="grp">{g}</h2>
 						{#each rs as r (r.id)}
-							<button class="item" aria-pressed={show === r.id} onclick={() => choose(r.id)}>
+							<button class="item" aria-pressed={show === r.id} onclick={() => (r.href ? goto(r.href) : choose(r.id))}>
 								<span class="dot {r.st[1]}" aria-hidden="true"></span>
 								<span class="it">
 									<span class="il"><span class="name">{r.name}</span><span class="small muted kind">{r.kind}</span></span>

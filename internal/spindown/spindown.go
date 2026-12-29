@@ -613,13 +613,20 @@ func (m *Manager) SleepNow(ctx context.Context, key string, dry bool) (*Result, 
 		res.Message = who + " would be spun down now"
 		return res, nil
 	}
-	awake, err := m.sleep(ctx, ds)
+	awake, unknown, err := m.sleep(ctx, ds)
 	m.Readings.Look() // the disk list says so right away
 	if err != nil {
 		return nil, err
 	}
+	var odd []string
 	if len(awake) > 0 {
-		res.Message = fmt.Sprintf("%s: took the command, but stayed awake", strings.Join(awake, ", "))
+		odd = append(odd, strings.Join(awake, ", ")+": took the command, but stayed awake")
+	}
+	if len(unknown) > 0 {
+		odd = append(odd, strings.Join(unknown, ", ")+": took the command, but can't be read since, so Packrat can't tell whether it sleeps")
+	}
+	if len(odd) > 0 {
+		res.Message = strings.Join(odd, "; ")
 	}
 	return res, nil
 }
@@ -628,8 +635,9 @@ func (m *Manager) SleepNow(ctx context.Context, key string, dry bool) (*Result, 
 
 // sleep reads each disk's SMART while it's still awake, then spins them
 // down. None is, if a self-test runs on one. It names those that took the
-// command and stayed awake. m.op is held.
-func (m *Manager) sleep(ctx context.Context, ds []*disks.Disk) (awake []string, err error) {
+// command and stayed awake, and those that couldn't be asked afterwards.
+// m.op is held.
+func (m *Manager) sleep(ctx context.Context, ds []*disks.Disk) (awake, unknown []string, err error) {
 	todo := []*disks.Disk{}
 	for _, d := range ds {
 		s := disks.ReadSMART(ctx, m.Host, d.ByID)
@@ -637,14 +645,14 @@ func (m *Manager) sleep(ctx context.Context, ds []*disks.Disk) (awake []string, 
 		case s.Standby:
 			m.set(d.ByID, Asleep, false)
 			continue
-		case s.Error != "":
+		case unread(s) != "":
 			m.wait(d.ByID, again)
-			return nil, refused("%s's SMART can't be read: %s", d.Name, s.Error)
+			return nil, nil, refused("%s's SMART can't be read: %s", d.Name, unread(s))
 		case s.Testing:
 			for _, d := range ds {
 				m.wait(d.ByID, againTest)
 			}
-			return nil, refused("can't spin down now: a self-test is running on %s", d.Name)
+			return nil, nil, refused("can't spin down now: a self-test is running on %s", d.Name)
 		}
 		m.Readings.KeepSMART(d.ByID, s)
 		todo = append(todo, d)
@@ -652,11 +660,21 @@ func (m *Manager) sleep(ctx context.Context, ds []*disks.Disk) (awake []string, 
 	for _, d := range todo {
 		if _, err := m.Host.Run(ctx, "smartctl", "-s", "standby,now", d.ByID); err != nil {
 			m.wait(d.ByID, again)
-			return nil, fmt.Errorf("spinning %s down: %w", d.Name, err)
+			return nil, nil, fmt.Errorf("spinning %s down: %w", d.Name, err)
 		}
-		if disks.ReadSMART(ctx, m.Host, d.ByID).Standby {
+		r := disks.ReadSMART(ctx, m.Host, d.ByID)
+		if r.Standby {
 			m.set(d.ByID, Asleep, true)
 			slog.Info("disk spun down", "disk", d.Name, "id", d.ByID)
+			continue
+		}
+		if why := unread(r); why != "" {
+			unknown = append(unknown, d.Name)
+			m.mu.Lock()
+			s := m.at(d.ByID)
+			s.power, s.since, s.changed, s.next = "", time.Time{}, m.now(), m.now().Add(again)
+			m.mu.Unlock()
+			slog.Warn("disk took the spin-down command, and can't be read since", "disk", d.Name, "id", d.ByID, "err", why)
 			continue
 		}
 		awake = append(awake, d.Name)
@@ -666,7 +684,19 @@ func (m *Manager) sleep(ctx context.Context, ds []*disks.Disk) (awake []string, 
 		m.mu.Unlock()
 		slog.Info("disk took the spin-down command and stayed awake", "disk", d.Name, "id", d.ByID)
 	}
-	return awake, nil
+	return awake, unknown, nil
+}
+
+// unread is why a reading says nothing of a disk that isn't in standby, ""
+// when it does. smartctl may fail and still answer, without readings.
+func unread(s *disks.SMART) string {
+	switch {
+	case s.Error != "":
+		return s.Error
+	case !s.Standby && !s.Available:
+		return "smartctl got no readings from it"
+	}
+	return ""
 }
 
 // at is a disk's state. m.mu is held.
@@ -786,7 +816,7 @@ func (m *Manager) Tick(ctx context.Context) error {
 	slept := false
 	if len(set.Pools)+len(set.Disks) > 0 && m.others(ctx).Name == "" {
 		for _, g := range m.idle(inv, pools, set) {
-			if _, err := m.sleep(ctx, g); err != nil && !errors.Is(err, ErrRefused) {
+			if _, _, err := m.sleep(ctx, g); err != nil && !errors.Is(err, ErrRefused) {
 				errs = append(errs, err)
 			}
 			slept = true
@@ -877,9 +907,9 @@ func (m *Manager) refresh(ctx context.Context, inv *inventory.Inventory, pools [
 			continue
 		}
 		r := disks.WakeSMART(ctx, m.Host, d.ByID)
-		if r.Error != "" || r.Standby {
+		if why := unread(r); why != "" || r.Standby {
 			m.wait(d.ByID, 24*time.Hour)
-			slog.Warn("reading a sleeping disk's SMART", "disk", d.Name, "err", r.Error)
+			slog.Warn("reading a sleeping disk's SMART", "disk", d.Name, "err", why)
 			continue
 		}
 		m.Readings.KeepSMART(d.ByID, r)
@@ -965,7 +995,7 @@ func (m *Manager) count(inv *inventory.Inventory) {
 			continue
 		case s.counted && u.done == s.count && !u.now:
 			continue
-		case s.counted:
+		case s.counted || u.now: // one under way tells without a count to compare with
 			s.io, s.lastUse, s.next = now, now, time.Time{}
 			if s.power == Asleep {
 				s.set(now, Awake, false)

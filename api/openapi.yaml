@@ -417,7 +417,7 @@ paths:
         "200": { description: Alerts, content: { application/json: { schema: { type: object, properties: { alerts: { type: array, items: { $ref: "#/components/schemas/Alert" } } } } } } }
   /api/v1/alerts/{id}/dismiss:
     post:
-      summary: "Take an open alert off the open alerts (and their count): it stays open until its condition clears, and one that starts again is new and shows. Packrat's own state: works in read-only mode."
+      summary: "Take an open alert off the open alerts (and their count): it stays open until its condition clears, and one that starts again is new and shows. One from log lines (log_disk, log_filesystem, log_memory) ends at once: a new line opens a new one. Packrat's own state: works in read-only mode."
       operationId: dismissAlert
       parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
       responses:
@@ -1221,6 +1221,50 @@ paths:
       operationId: getBeszel
       responses:
         "200": { description: "{ supported, installed, version, available, update_available, configured, hub, hub_local, containers, running, state, since, problem, detail, unit, pools, job, external }" }
+  /api/v1/logs:
+    get:
+      summary: "The system's log (the systemd journal), newest line first. Admins only; over a link, only one with full control (403 watch_only). Closing the request stops the search. For older lines, ask again with before, the last line's id. Works in read-only mode."
+      operationId: getLogs
+      parameters:
+        - { name: level, in: query, schema: { type: string, enum: [error, warning, all] }, description: "error; warning: and errors; all (the default)" }
+        - { name: service, in: query, schema: { type: string }, description: "smb or smb.service: that service's lines, systemd's about it, and those of programs that log under its name (postfix: also postfix/postdrop); kernel: the kernel's" }
+        - { name: boot, in: query, schema: { type: string }, description: "0 (the default): since the last start; -1: the start before it, and so on; all" }
+        - { name: since, in: query, schema: { type: string }, description: "RFC 3339, or 2026-12-28 14:30 in the NAS's time zone" }
+        - { name: until, in: query, schema: { type: string }, description: "As since; lines of that very moment included" }
+        - { name: search, in: query, schema: { type: string }, description: "Only lines with this text in the message or the program's name, upper or lower case" }
+        - { name: before, in: query, schema: { type: string }, description: "A line's id: only the lines that come after it in this order, so older ones" }
+        - { name: limit, in: query, schema: { type: integer }, description: "Lines, 1 to 1000 (default 200)" }
+      responses:
+        "200": { description: "{ lines: [{ id, time, level (error, warning or info), service, unit, program, pid, message, kernel, disk, pool, bay }], more, note }. disk: the disk a kernel line since the last start names. note: why there is nothing to read" }
+        "400": { description: "invalid: a filter that can't be used" }
+        "409": { description: "refused: the search took longer than a minute" }
+  /api/v1/logs/about:
+    get:
+      summary: "The log itself: whether it's kept across restarts, how far back it goes, its size, and the services and programs in it. Admins only, as /api/v1/logs."
+      operationId: getLogsAbout
+      responses:
+        "200": { description: "{ kept, volatile (the settings file that keeps it in memory), oldest, started, boots, size, services, time_zone }" }
+  /api/v1/logs/download:
+    get:
+      summary: "The lines that match as a text file, oldest first: at most the newest 50,000 lines or 20 MB. Admins only, as /api/v1/logs."
+      operationId: downloadLogs
+      parameters:
+        - { name: level, in: query, schema: { type: string, enum: [error, warning, all] }, description: "error; warning: and errors; all (the default)" }
+        - { name: service, in: query, schema: { type: string }, description: "smb or smb.service: that service's lines and systemd's about it; kernel: the kernel's" }
+        - { name: boot, in: query, schema: { type: string }, description: "0 (the default): since the last start; -1: the start before it, and so on; all" }
+        - { name: since, in: query, schema: { type: string }, description: "RFC 3339, or 2026-12-28 14:30 in the NAS's time zone" }
+        - { name: until, in: query, schema: { type: string }, description: "As since; lines of that very moment included" }
+        - { name: search, in: query, schema: { type: string }, description: "Only lines with this text in the message or the program's name, upper or lower case" }
+      responses:
+        "200": { description: "text/plain" }
+        "400": { description: "invalid: a filter that can't be used" }
+  /api/v1/logs/keep:
+    post:
+      summary: "Keep the log across restarts, on a system that keeps it in memory only: { dry_run }. dry_run true gives the commands and changes nothing (works in read-only mode); anything else is managing mode only. Nothing restarts."
+      operationId: keepLogs
+      responses:
+        "200": { description: "{ message, commands }" }
+        "409": { description: "read_only, or refused: it's kept already, or journald's settings say to keep it in memory" }
   /api/v1/beszel/log:
     get:
       summary: "The Beszel agent's log: the last 200 lines of packrat-beszel-agent.service's journal. Works in read-only mode."
@@ -2910,6 +2954,17 @@ components:
         resolved: { type: string, format: date-time }
         dismissed: { type: string, format: date-time, description: "an open alert someone took off the open alerts" }
         dismissed_by: { type: string }
+        log:
+          type: object
+          description: "an alert from the system's log (events log_disk, log_filesystem, log_memory, log_service): what was found there. A new line adds to the open alert"
+          properties:
+            first: { type: string, format: date-time }
+            latest: { type: string, format: date-time }
+            count: { type: integer, description: "errors, programs ended or failures" }
+            lines: { type: array, items: { type: object }, description: "the first and the latest ones, oldest first, as in /api/v1/logs" }
+            dropped: { type: integer, description: "lines between the first and the latest ones" }
+            facts: { type: array, items: { type: object, properties: { name: { type: string }, value: { type: string } } }, description: "the disk, pool, program or service it's about" }
+            hidden: { type: boolean, description: "the lines were left out: this link may watch only" }
         deliveries:
           type: array
           items:
@@ -2925,7 +2980,7 @@ components:
       properties:
         channels: { type: array, items: { $ref: "#/components/schemas/Channel" } }
         kinds: { type: array, items: { type: string } }
-        rules: { type: array, items: { allOf: [{ $ref: "#/components/schemas/Rule" }, { type: object, properties: { name: { type: string }, default_level: { type: string } } }] } }
+        rules: { type: array, items: { allOf: [{ $ref: "#/components/schemas/Rule" }, { type: object, properties: { name: { type: string }, default_level: { type: string }, hint: { type: string, description: "when it's raised, where the name alone doesn't say" } } }] } }
         quiet: { $ref: "#/components/schemas/QuietHours" }
         quiet_now: { type: boolean }
         paused_until: { type: string, format: date-time }

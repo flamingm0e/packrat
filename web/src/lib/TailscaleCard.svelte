@@ -4,6 +4,7 @@
 	// (NetworkSplit.dc.html). Set up as a job, sign in from the link
 	// Tailscale gives, connected, disconnect, remove. Connected, the NAS can
 	// share networks with the tailnet or be an exit node (owner, 2026-12-26).
+	import LogLink from '#lib/LogLink.svelte';
 	import { api, applyReviewed, changedNote } from './api.js';
 	import { poll } from './poll.js';
 
@@ -87,6 +88,7 @@
 		<span class="pill" class:ok={connected} class:info={ts.state === 'NeedsLogin'} class:idle={!connected && ts.state !== 'NeedsLogin'}>{connected ? 'Connected' : ts.state === 'NeedsLogin' ? 'Waiting for sign-in' : ts.installed ? 'Off' : 'Not set up'}</span>
 	</div>
 	<p class="lead">Reach the NAS from anywhere without opening ports on your router. <strong>Tailscale</strong> connects it to your own private network (a tailnet) with your other devices.</p>
+	{#if ts.installed}<LogLink service="tailscaled">Tailscale’s log</LogLink>{/if}
 	{#if err}<p class="note err" role="alert">{err}</p>{/if}
 	{#if !plan && ts.installed && ts.state !== 'Running'}
 		{#each ts.health as h, i (i)}<p class="note warn">Tailscale says: {h}</p>{/each}

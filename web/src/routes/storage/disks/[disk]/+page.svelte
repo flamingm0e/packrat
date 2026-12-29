@@ -1,5 +1,6 @@
 <script>
 	import { page } from '$app/state';
+	import LogLink from '#lib/LogLink.svelte';
 	import { api } from '#lib/api.js';
 	import { bytes, smartState, years } from '#lib/format.js';
 	import SingleDisk from '#lib/SingleDisk.svelte';
@@ -183,6 +184,7 @@
 							<dt>Partition</dt>
 							<dd class="mono">{p.name} · {p.fstype || 'no filesystem'}{p.label ? ` · LABEL=${p.label}` : ''}{p.mountpoints?.length ? ` · ${p.mountpoints[0]}` : ''}{p.fs_size_bytes ? ` · ${bytes(p.fs_used_bytes)} / ${bytes(p.fs_size_bytes)}` : ''}</dd>
 						{/each}
+						<dt>Log</dt><dd><LogLink service="kernel" search={d.name}>What the kernel wrote about {d.name}</LogLink></dd>
 						<dt>Rotational</dt><dd>{d.rotational ? 'Yes (HDD)' : 'No (SSD/virtual)'}</dd>
 					</dl>
 				</section>

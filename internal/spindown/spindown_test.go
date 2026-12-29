@@ -19,6 +19,8 @@ import (
 // drive is a simulated disk: it sleeps when told to, unless deaf.
 type drive struct {
 	asleep, testing, deaf bool
+	unread, lost          bool // SMART gives no readings; it stops giving them once told to sleep
+	now, gone             bool // a read is under way; not in /proc/diskstats
 	io                    int
 }
 
@@ -67,8 +69,10 @@ func (n *nas) Run(_ context.Context, name string, args ...string) ([]byte, error
 	switch {
 	case args[0] == "-s":
 		n.sent = append(n.sent, n.names[id])
-		d.asleep = !d.deaf
+		d.asleep, d.unread = !d.deaf, d.unread || d.lost
 		return nil, nil
+	case d.unread:
+		return []byte(`{"smartctl":{"exit_status":2},"device":{"protocol":"ATA"},"smart_support":{"available":false}}`), &sys.ExitError{Cmd: name, Code: 2}
 	case d.asleep && slices.Contains(args, "standby,0"):
 		return os.ReadFile("../disks/testdata/synthetic-smartctl-standby.json")
 	case d.asleep:
@@ -86,7 +90,13 @@ func (n *nas) ReadFile(p string) ([]byte, error) {
 	if p == "/proc/diskstats" {
 		var b strings.Builder
 		for id, d := range n.drives {
-			fmt.Fprintf(&b, "   8  0 %s %d 0 8 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n", n.names[id], d.io)
+			now := 0
+			if d.gone {
+				continue
+			} else if d.now {
+				now = 1
+			}
+			fmt.Fprintf(&b, "   8  0 %s %d 0 8 0 0 0 0 0 %d 0 0 0 0 0 0 0 0\n", n.names[id], d.io, now)
 		}
 		return []byte(b.String()), nil
 	}
@@ -476,5 +486,56 @@ func TestWakesTogether(t *testing.T) {
 		if p.Name == "vault" && p.Wakes != 1 {
 			t.Errorf("vault woke %d times, want once", p.Wakes)
 		}
+	}
+}
+
+// #421: a read under way counts without an earlier look to compare with.
+func TestReadUnderWay(t *testing.T) {
+	refused := func(n *nas, disk string) {
+		t.Helper()
+		for _, dry := range []bool{true, false} {
+			if _, err := n.m.SleepNow(context.Background(), disk, dry); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "in use") {
+				t.Errorf("%s, dry %v: %v", disk, dry, err)
+			}
+		}
+		n.want("a disk in use")
+	}
+	n := newNAS(t)
+	n.drive("sdg").now = true
+	refused(n, "sdg")
+
+	n = newNAS(t)
+	n.drive("sdf").now = true
+	refused(n, "sde") // its mirror's other disk
+
+	n = newNAS(t)
+	n.pass(time.Minute)
+	n.drive("sdg").gone = true
+	n.pass(time.Minute)
+	n.drive("sdg").gone, n.drive("sdg").now = false, true
+	refused(n, "sdg")
+}
+
+// #422: smartctl failed and still answered, without readings.
+func TestNoReadings(t *testing.T) {
+	n := newNAS(t)
+	n.pass(time.Minute)
+	n.drive("sdf").unread = true
+	if _, err := n.m.SleepNow(context.Background(), "sde", false); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "sdf's SMART can't be read") {
+		t.Errorf("by hand: %v", err)
+	}
+	n.want("neither of the mirror")
+	n.set("vault", 20)
+	n.pass(time.Hour)
+	n.want("nor by itself")
+
+	// not known afterwards isn't awake
+	n.drive("sdg").lost = true
+	res, err := n.m.SleepNow(context.Background(), "sdg", false)
+	if err != nil || !strings.Contains(res.Message, "can't tell") || strings.Contains(res.Message, "stayed awake") {
+		t.Errorf("after the command: %+v %v", res, err)
+	}
+	if s := n.m.state["/dev/disk/by-id/ata-EXAMPLE_SDG"]; s.power != "" || s.ignored {
+		t.Errorf("state = %+v", s)
 	}
 }

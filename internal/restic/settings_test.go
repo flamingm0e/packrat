@@ -272,17 +272,48 @@ func TestSettingsOverdue(t *testing.T) {
 
 func TestRcloneSections(t *testing.T) {
 	conf := "[drive]\ntype = drive\ntoken = {\"access_token\":\"a\"}\n\n[other]\ntype = sftp\n\n[secret]\ntype = crypt\nremote = drive:nas\npassword = x\n"
-	s := rcloneSections(conf, "secret")
+	sections := func(conf, name string) string {
+		t.Helper()
+		s, err := rcloneSections(conf, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := sections(conf, "secret")
 	if !strings.Contains(s, "[secret]") || !strings.Contains(s, "[drive]") || strings.Contains(s, "[other]") {
 		t.Errorf("sections = %s", s)
 	}
 	sheet := func(c string) string {
-		return sheetHash([]SheetRepo{{Name: "x", Lines: []SheetLine{{"rclone settings", rcloneSections(c, "secret")}}}})
+		return sheetHash([]SheetRepo{{Name: "x", Lines: []SheetLine{{"rclone settings", sections(c, "secret")}}}})
 	}
 	if sheet(conf) != sheet(strings.Replace(conf, `"a"`, `"b"`, 1)) {
 		t.Error("a renewed token doesn't make the sheet wrong")
 	}
 	if sheet(conf) == sheet(strings.Replace(conf, "password = x", "password = y", 1)) {
 		t.Error("another password does")
+	}
+
+	// #416: every remote it needs, once, however it names them
+	for _, wrap := range []string{
+		"type = combine\nupstreams = cloud=base:c more=base:d",
+		"type = alias\nremote = base,shared_with_me=true:x",
+		"type = union\nupstreams = \"base:with space:nc\" /tank/u",
+		"type = alias\nremote = :crypt,remote=\"base:x\":y",
+	} {
+		conf := "[base]\ntype = drive\nscope = a\n\n[other]\ntype = sftp\n\n[secret]\n" + wrap + "\n"
+		s := sections(conf, "secret")
+		if strings.Count(s, "[base]") != 1 || strings.Count(s, "[secret]") != 1 || strings.Contains(s, "[other]") {
+			t.Errorf("%s: sections = %s", wrap, s)
+		}
+		if sheet(conf) == sheet(strings.Replace(conf, "scope = a", "scope = b", 1)) {
+			t.Errorf("%s: a change under it leaves the sheet as good", wrap)
+		}
+	}
+	if s := sections("[secret]\ntype = alias\nremote = secret:x\n", "secret"); strings.Count(s, "[secret]") != 1 {
+		t.Errorf("a circle = %s", s)
+	}
+	if _, err := rcloneSections("not a config", "secret"); err == nil {
+		t.Error("a config that can't be read gives half a sheet")
 	}
 }

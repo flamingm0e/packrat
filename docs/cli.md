@@ -33,6 +33,8 @@ pkr [flags] <noun> <verb> [arguments] [flags]
 | Command | What it does |
 |---|---|
 | [`pkr status`](#pkr-status) | Summary of this Packrat system |
+| [`pkr logs [service]`](#pkr-logs) | The system's log: everything, a service's lines or the kernel's |
+| [`pkr logs keep`](#pkr-logs) | Keep the log across restarts |
 | [`pkr top`](#pkr-top) | CPU, memory, GPUs, disks and network now, and what's using them |
 | [`pkr systems …`](#pkr-systems) | Linked systems: the links both ways, a link code, link, change, remove, allow, revoke, the copies they store here; `--system NAME` on any command |
 | [`pkr desktop …`](#pkr-desktop) | The desktop: who has one, one person's, reset one, the default desktop |
@@ -127,6 +129,48 @@ Certificate  SHA-256 9A:87:7D:77:E7:57:F1:B8:CB:9C:11:C8:90:07:8B:2F:56:09:6E:A9
 ```
 
 Use the certificate fingerprint to check the browser warning the first time you open the web UI.
+
+### pkr logs
+
+The [system's log](logs.md), the newest line last. Without filters: the last 200 lines since the last start.
+
+| Flag | What it does |
+|---|---|
+| `--service smb` | One service's lines, systemd's about it, and those of its programs that something else ran (`postfix` finds `postfix/postdrop`, run by cron). Also a program that isn't a service, such as `sudo`. `pkr logs smb` is the same. `smb`, `nfs` and `ssh` work on every system, whatever the service is called there |
+| `--kernel` | Only the kernel's lines |
+| `--level error\|warning` | Only errors, or warnings and errors |
+| `--search TEXT` | Only lines with this text in the message or the program's name, upper or lower case |
+| `--boot -1\|all` | From the start before the last one (`-2`: the one before that), or from all of them |
+| `--since`, `--until` | A time in the NAS's time zone (`"2026-12-28 14:30"`), or how long ago (`90m`, `24h`, `7d`); looks at every start unless `--boot` says otherwise |
+| `--tail N` | How many lines (default 200, at most 1000) |
+| `--follow` | Keep showing new lines, until Ctrl+C. Not with `--until`, or a `--boot` other than `all` |
+| `--json` | As the API returns it, newest first; with `--follow`, a line of JSON for each |
+
+```console
+$ sudo pkr logs --level warning --tail 5
+The newest 5 lines; older ones match too: --tail N shows more (at most 1000).
+2026-12-28 20:39:19 WARNING chronyd[7550]: Source 203.0.113.9 replaced with 198.51.100.4
+2026-12-28 20:39:19 WARNING nut-monitor[7552]: Poll UPS [office@localhost] failed - Driver not connected
+2026-12-28 20:39:19 ERROR nut-monitor[7553]: Communications with UPS office@localhost lost
+2026-12-28 20:39:19 ERROR kernel: critical medium error, dev sda, sector 781422768 op 0x0:(READ) flags 0x80700 phys_seg 4 prio class 2
+2026-12-28 20:39:19 WARNING smbd[7546]: Denied connection from 192.0.2.77 (192.0.2.77)
+$ sudo pkr logs --boot -1 --tail 50
+There's no log from before the last start: this system keeps its log in memory only.
+```
+
+`pkr logs keep` keeps the log across restarts, on a system that loses it. It shows the plan and asks first; `--dry-run` only shows it, `--yes` doesn't ask. Managing mode only.
+
+```console
+$ sudo pkr logs keep --dry-run
+Keep the system's log across restarts. Nothing restarts, and the log so far is kept too.
+It takes at most a tenth of the system disk, never more than 4 GB; the oldest lines go first.
+
+  $ mkdir -p /var/log/journal
+  $ systemd-tmpfiles --create --prefix /var/log/journal
+  $ journalctl --flush
+
+Dry run: nothing was changed.
+```
 
 ### pkr top
 
@@ -815,7 +859,7 @@ pkr notify pause [MINUTES|off]               default 60
 
 Passwords and tokens are always asked for at a prompt (no echo), never taken as arguments: the SMTP password when `--user` is given, the Telegram bot token, the Gotify application token. A channel that has one keeps it; add `--secret` to enter a new one (and to give ntfy an access token; an empty answer removes an ntfy token). `--security none` drops a saved SMTP password, and a change of `--security` moves the port to the new default when it was the old one's. `set` changes only the settings you pass.
 
-`<event>` is one of `pool_degraded`, `disk_failing`, `disk_watch`, `disk_hot`, `pool_full`, `sync_overdue`, `settings_overdue`, `coverage_lost`, `maintenance_problem`, `datasets_locked`, `kernel_zfs`, `kernel_waiting`. These commands work in read-only mode. See [Notifications](notifications.md).
+`<event>` is one of `pool_degraded`, `disk_failing`, `disk_watch`, `disk_hot`, `pool_full`, `sync_overdue`, `settings_overdue`, `coverage_lost`, `maintenance_problem`, `datasets_locked`, `kernel_zfs`, `kernel_waiting`, `log_disk`, `log_filesystem`, `log_memory`, `log_service` and the others `pkr notify` lists. These commands work in read-only mode. See [Notifications](notifications.md).
 
 ```console
 $ sudo pkr notify
@@ -843,7 +887,7 @@ pkr alerts [--all]
 pkr alerts dismiss <id>
 ```
 
-The latest 50 alerts (`--all`: the whole history, a year), newest first, with what was sent on each channel and any delivery error. Open alerts older than that come first, so every open alert is listed. An open alert shows its number (`#12`), as `pkr notify` does for each one. `pkr alerts dismiss 12` takes it off the open alerts and their count, as **Dismiss** does on the Notifications page: it stays open until its condition clears, and if it starts again later, that's a new alert and it shows.
+The latest 50 alerts (`--all`: the whole history, a year), newest first, with what was sent on each channel and any delivery error. Open alerts older than that come first, so every open alert is listed. An open alert shows its number (`#12`), as `pkr notify` does for each one. `pkr alerts dismiss 12` takes it off the open alerts and their count, as **Dismiss** does on the Notifications page: it stays open until its condition clears, and if it starts again later, that's a new alert and it shows. An open alert [from the system's log](notifications.md#from-the-systems-log) also has its lines and the `pkr logs` command that shows them all; about a disk, a filesystem or memory, dismissing ends it.
 
 ### pkr dataset
 

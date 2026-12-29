@@ -129,6 +129,10 @@ The theme picker sits at the bottom of the side nav. There are ten themes:
 
 Each browser remembers its own choice. Until a browser picks one, and on the login page, Packrat uses the default theme.
 
+### System › Logs
+
+Under **Monitoring** in the System list, **Logs** opens its own page (`/system/logs`): what the kernel and the services wrote, with filters by level, service, time and text. See [System logs](logs.md).
+
 ### System › Appearance
 
 Admins set the default theme and the fonts on the **System** page: pick **Appearance** in its list (`/system?show=appearance`). Pick a theme and a font pair, check them in the preview of the login page, then **Save**. Browsers that picked their own theme keep it; the fonts change for everyone. There are four font pairs: **Inter + JetBrains Mono** (the default), **IBM Plex Sans + Mono**, **Atkinson Hyperlegible + JetBrains Mono** (made to be easy to read) and **Source Sans 3 + Source Code Pro**. All of them come with Packrat, so nothing is downloaded from the internet.

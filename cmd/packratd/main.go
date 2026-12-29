@@ -44,6 +44,7 @@ import (
 	"packrat/internal/inventory"
 	"packrat/internal/jobs"
 	"packrat/internal/kernelguard"
+	"packrat/internal/logalerts"
 	"packrat/internal/manage"
 	"packrat/internal/monitor"
 	"packrat/internal/netbird"
@@ -64,6 +65,7 @@ import (
 	"packrat/internal/subvols"
 	"packrat/internal/syncs"
 	"packrat/internal/sys"
+	"packrat/internal/syslogs"
 	"packrat/internal/system"
 	"packrat/internal/systems"
 	"packrat/internal/tailscale"
@@ -733,6 +735,13 @@ func main() {
 	srv.Spindown = &spindown.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: time.Minute}, Store: store, Inventory: invSvc.Get, Readings: invSvc,
 		KV: jobStore, Using: runner.Using, Managing: func() bool { return !readOnlyNow() }, Window: upd.Window}
 	mgr.SpinsDown = srv.Spindown.Other
+	srv.Logs = &syslogs.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: time.Minute}}
+	notifier.Log = &logalerts.Watcher{Logs: srv.Logs, Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 20 * time.Second}, KV: jobStore,
+		Bays: store.Bays, Container: dockerMgr.NameOf,
+		PoolMuted: func(p inventory.Pool) bool {
+			recs, _ := store.Pools()
+			return slices.ContainsFunc(recs, func(r config.ManagedPool) bool { return r.Is(p.ID, p.Engine, p.UUID) && !r.Alerts })
+		}}
 	// First-run setup: with no admin yet, the web wizard needs this code.
 	// It is shown here (the journal) and by `sudo pkr setup code`.
 	if code, err := srv.Setup.Code(); err != nil {

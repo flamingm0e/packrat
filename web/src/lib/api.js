@@ -56,8 +56,8 @@ async function handle(r) {
 	return body;
 }
 
-async function get(path) {
-	return handle(await fetch(apiPath(path), { headers: { Accept: 'application/json' } }));
+async function get(path, signal) {
+	return handle(await fetch(apiPath(path), { signal, headers: { Accept: 'application/json' } }));
 }
 
 // Every state-changing request carries X-Packrat (CSRF protection).
@@ -74,6 +74,7 @@ const qs = (o) => Object.entries(o).flatMap(([k, v]) => (Array.isArray(v) ? v.ma
 // Files (#114): a download is a plain link (GET, the session cookie).
 export const filesDownloadURL = (o) => apiPath('/api/v1/files/download?' + qs(o));
 // a file from a restic snapshot, or a folder as a .zip (Phase 13)
+export const logsDownloadURL = (o) => apiPath('/api/v1/logs/download?' + qs(o));
 export const resticDumpURL = (repo, snapshot, path) => apiPath(`/api/v1/restic/repos/${encodeURIComponent(repo)}/dump?` + qs({ snapshot, path }));
 
 // filesUpload sends one file with progress (XMLHttpRequest: fetch has no
@@ -306,6 +307,10 @@ export const api = {
 	netbirdPlan: (q) => post('/api/v1/netbird/plan', q),
 	netbirdApply: (q) => post('/api/v1/netbird/apply', q),
 	beszel: () => get('/api/v1/beszel'),
+	// the system's log (Phase 23); signal stops a search
+	logs: (o, signal) => get('/api/v1/logs?' + qs(o), signal),
+	logsAbout: () => get('/api/v1/logs/about'),
+	keepLogs: (dry_run) => post('/api/v1/logs/keep', { dry_run }),
 	beszelLog: () => get('/api/v1/beszel/log'),
 	beszelPlan: (q) => post('/api/v1/beszel/plan', q),
 	beszelApply: (q) => post('/api/v1/beszel/apply', q),

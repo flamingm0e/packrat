@@ -38,6 +38,7 @@ type RuleView struct {
 	config.Rule
 	Name         string `json:"name"`
 	DefaultLevel string `json:"default_level"`
+	Hint         string `json:"hint,omitempty"`
 }
 
 // Overview builds the Notifications page.
@@ -53,7 +54,7 @@ func (n *Notifier) Overview() (*Overview, error) {
 		}
 	}
 	for _, e := range Events {
-		ov.Rules = append(ov.Rules, RuleView{Rule: Route(cfg, e.Event), Name: e.Name, DefaultLevel: e.Level})
+		ov.Rules = append(ov.Rules, RuleView{Rule: Route(cfg, e.Event), Name: e.Name, DefaultLevel: e.Level, Hint: e.Hint})
 	}
 	now := n.now()
 	ov.QuietNow, _ = cfg.Quiet.QuietAt(now)

@@ -1084,7 +1084,11 @@ func (m *Manager) sheetRepos(ctx context.Context, cfg config.Backups) ([]SheetRe
 			if err != nil {
 				return nil, fmt.Errorf("reading the rclone remote of %s: %w", n, err)
 			}
-			add("rclone settings", rcloneSections(string(b), r.Repo.Remote))
+			conf, err := rcloneSections(string(b), r.Repo.Remote)
+			if err != nil {
+				return nil, fmt.Errorf("reading the rclone remote of %s: %w", n, err)
+			}
+			add("rclone settings", conf)
 		case "linked":
 			for _, l := range m.linkedSheet(ctx, r.Repo.System) {
 				add(l.Label, l.Value)
@@ -1102,40 +1106,26 @@ func (m *Manager) sheetRepos(ctx context.Context, cfg config.Backups) ([]SheetRe
 
 // rcloneSections is a remote's part of rclone.conf, and the parts of the
 // remotes it is made of (an encrypted remote on another).
-func rcloneSections(conf, remote string) string {
+func rcloneSections(conf, remote string) (string, error) {
+	rs, err := remotes.Read(conf)
+	if err != nil {
+		return "", err
+	}
 	sections, name := map[string][]string{}, ""
 	for _, l := range strings.Split(conf, "\n") {
 		l = strings.TrimSpace(l)
 		if strings.HasPrefix(l, "[") && strings.HasSuffix(l, "]") {
-			name = l[1 : len(l)-1]
+			name = strings.TrimSpace(l[1 : len(l)-1])
 			sections[name] = []string{l}
 		} else if l != "" && name != "" {
 			sections[name] = append(sections[name], l)
 		}
 	}
 	var out []string
-	seen := map[string]bool{}
-	todo := []string{remote}
-	for len(todo) > 0 {
-		n := todo[0]
-		todo = todo[1:]
-		if seen[n] || sections[n] == nil {
-			continue
-		}
-		seen[n] = true
+	for _, n := range remotes.Needs(rs, remote) {
 		out = append(out, strings.Join(sections[n], "\n"))
-		for _, l := range sections[n] {
-			k, v, _ := strings.Cut(l, "=")
-			if k = strings.TrimSpace(k); k == "remote" || k == "upstreams" {
-				for _, f := range strings.Fields(v) {
-					if at, _, ok := strings.Cut(f, ":"); ok {
-						todo = append(todo, at)
-					}
-				}
-			}
-		}
 	}
-	return strings.Join(out, "\n\n")
+	return strings.Join(out, "\n\n"), nil
 }
 
 // SheetSaved records that someone saved or printed the sheet with this

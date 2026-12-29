@@ -217,3 +217,19 @@ func (s *Store) RemoveEnclosure() error {
 	}
 	return nil
 }
+
+// Bays is each disk's place in the enclosure, by the disk's stable name;
+// empty when there's no enclosure.
+func (s *Store) Bays() map[string]string {
+	out := map[string]string{}
+	if e, ok, err := s.Enclosure(); err == nil && ok {
+		for _, g := range e.Groups {
+			for _, sl := range g.Slots {
+				if sl.Disk != "" {
+					out[sl.Disk] = sl.Label
+				}
+			}
+		}
+	}
+	return out
+}

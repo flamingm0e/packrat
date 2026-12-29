@@ -4,6 +4,7 @@
 	// (NetworkSplit.dc.html). Set up as a job (then join the network given),
 	// join networks by ID, wait for the controller's approval, each
 	// network's routes and DNS, the peers, leave, remove.
+	import LogLink from '#lib/LogLink.svelte';
 	import { api, applyReviewed, changedNote } from './api.js';
 	import { poll } from './poll.js';
 
@@ -95,6 +96,7 @@
 		<span class="pill {pill[1]}">{pill[0]}</span>
 	</div>
 	<p class="lead">Puts the NAS on your ZeroTier networks, beside your other devices, without opening ports on your router. Networks are run by a controller: ZeroTier Central, or your own.</p>
+	{#if zt.installed}<LogLink service="zerotier-one">ZeroTier’s log</LogLink>{/if}
 	{#if err}<p class="note err" role="alert">{err}</p>{/if}
 
 	{#if plan}

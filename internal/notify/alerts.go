@@ -16,6 +16,7 @@ import (
 	"packrat/internal/config"
 	"packrat/internal/disks"
 	"packrat/internal/inventory"
+	"packrat/internal/syslogs"
 	"packrat/internal/tz"
 )
 
@@ -24,36 +25,43 @@ type EventInfo struct {
 	Event string `json:"event"`
 	Name  string `json:"name"`
 	Level string `json:"level"`
+	// Hint says when it's raised, where the name alone doesn't.
+	Hint string `json:"hint,omitempty"`
 }
 
 // Events Packrat raises today. More come with later features (backups,
 // UPS, containers, updates).
 var Events = []EventInfo{
-	{"pool_degraded", "Pool degraded or failed", "critical"},
-	{"disk_failing", "Disk SMART failure", "critical"},
-	{"disk_watch", "Disk SMART warning", "warning"},
-	{"disk_hot", "Disk over 50 °C", "warning"},
-	{"pool_full", "Pool over 90% full", "warning"},
-	{"pool_errors", "Btrfs device or scrub errors", "warning"},
-	{"sync_overdue", "SnapRAID sync overdue", "warning"},
-	{"maintenance_problem", "Maintenance failed, skipped or found errors", "warning"},
-	{"settings_overdue", "Backup of the NAS's settings overdue", "warning"},
-	{"coverage_lost", "A backup copy overdue, or gone", "warning"},
-	{"datasets_locked", "Encrypted datasets locked", "warning"},
-	{"kernel_zfs", "Boot kernel without a working ZFS module", "critical"},
-	{"kernel_waiting", "New kernel waiting for its ZFS module", "warning"},
-	{"update_done", "Updates installed (or a restart needed)", "info"},
-	{"update_failed", "Update or restart failed", "warning"},
-	{"release_available", "Packrat release available", "info"},
-	{"stack_updates", "Newer images for Docker stacks", "info"},
-	{"stacks_updated", "Docker stacks updated by themselves", "info"},
-	{"stack_update_failed", "A Docker stack's automatic update failed", "warning"},
-	{"ddns_failed", "Dynamic DNS can't update its name", "warning"},
-	{"proxy_cert_failed", "The reverse proxy can't get a certificate", "warning"},
-	{"wireguard_down", "A WireGuard connection to another site is down", "warning"},
-	{"pangolin_down", "The Pangolin tunnel is down for 10 minutes", "warning"},
-	{"system_unreachable", "A linked system isn't answering", "warning"},
-	{"copies_overdue", "A linked system's copies here are overdue", "warning"},
+	{"pool_degraded", "Pool degraded or failed", "critical", "A pool's health is degraded or failed"},
+	{"disk_failing", "Disk SMART failure", "critical", ""},
+	{"disk_watch", "Disk SMART warning", "warning", "Values worth watching, such as pending sectors"},
+	{"disk_hot", "Disk over 50 °C", "warning", ""},
+	{"pool_full", "Pool over 90% full", "warning", ""},
+	{"pool_errors", "Btrfs device or scrub errors", "warning", ""},
+	{"sync_overdue", "SnapRAID sync overdue", "warning", ""},
+	{"maintenance_problem", "Maintenance failed, skipped or found errors", "warning", ""},
+	{"settings_overdue", "Backup of the NAS's settings overdue", "warning", ""},
+	{"coverage_lost", "A backup copy overdue, or gone", "warning", ""},
+	{"datasets_locked", "Encrypted datasets locked", "warning", ""},
+	{"kernel_zfs", "Boot kernel without a working ZFS module", "critical", ""},
+	{"kernel_waiting", "New kernel waiting for its ZFS module", "warning", ""},
+	{"update_done", "Updates installed (or a restart needed)", "info", ""},
+	{"update_failed", "Update or restart failed", "warning", ""},
+	{"release_available", "Packrat release available", "info", ""},
+	{"stack_updates", "Newer images for Docker stacks", "info", ""},
+	{"stacks_updated", "Docker stacks updated by themselves", "info", ""},
+	{"stack_update_failed", "A Docker stack's automatic update failed", "warning", ""},
+	{"ddns_failed", "Dynamic DNS can't update its name", "warning", ""},
+	{"proxy_cert_failed", "The reverse proxy can't get a certificate", "warning", ""},
+	{"wireguard_down", "A WireGuard connection to another site is down", "warning", ""},
+	{"pangolin_down", "The Pangolin tunnel is down for 10 minutes", "warning", ""},
+	{"system_unreachable", "A linked system isn't answering", "warning", ""},
+	{"copies_overdue", "A linked system's copies here are overdue", "warning", ""},
+	// from the system's log (Phase 23): internal/logalerts
+	{"log_disk", "Disk errors in the kernel's log", "warning", "Reads or writes that failed, or a link that keeps resetting"},
+	{"log_filesystem", "Filesystem errors", "critical", "ext4, XFS or Btrfs reports damage, or went read-only"},
+	{"log_memory", "Out of memory", "warning", "The kernel ended a program to free memory"},
+	{"log_service", "A service failed", "warning", "A service failed, or keeps restarting"},
 }
 
 func eventInfo(e string) EventInfo {
@@ -84,6 +92,56 @@ type Alert struct {
 	Dismissed   *time.Time `json:"dismissed,omitempty"`
 	DismissedBy string     `json:"dismissed_by,omitempty"`
 	Deliveries  []Delivery `json:"deliveries"`
+	// Log is what an alert from the system's log found there.
+	Log *LogPart `json:"log,omitempty"`
+}
+
+// LogPart is the part of an alert that comes from the system's log.
+type LogPart struct {
+	First  time.Time `json:"first"`
+	Latest time.Time `json:"latest"`
+	Count  int       `json:"count"` // how many errors, kills or failures
+	// Lines are the first and the latest lines, Dropped how many were
+	// between them. They stay on the page: no message has them.
+	Lines   []syslogs.Line `json:"lines"`
+	Dropped int            `json:"dropped,omitempty"`
+	Facts   []Fact         `json:"facts"`
+	// Hidden: the lines were left out, for a system that may only watch.
+	Hidden bool `json:"hidden,omitempty"`
+}
+
+// Fact is a named detail: Disk, sde · Bay 4 · 8 TB.
+type Fact struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// WithoutLines is the alert as a watch-only link may see it: a log can hold
+// names, addresses and more than a status (Q70).
+func (a *Alert) WithoutLines() *Alert {
+	if a.Log == nil {
+		return a
+	}
+	b, l := *a, *a.Log
+	l.Lines, l.Dropped, l.Hidden = []syslogs.Line{}, 0, true
+	b.Log = &l
+	return &b
+}
+
+// LogWatcher finds what's wrong in the system's log (logalerts.Watcher).
+type LogWatcher interface {
+	// Check: covered tells whether an alert with this key is open or about
+	// to be. After an error, the open alerts from the log stay as they are.
+	Check(ctx context.Context, inv *inventory.Inventory, covered func(key string) bool) (LogFindings, error)
+	// Forget ends an alert that was dismissed; false when it ends by itself.
+	Forget(key string) (bool, error)
+}
+
+// LogFindings are the alerts from the log, by key. Folded ones became part
+// of another alert.
+type LogFindings struct {
+	Conditions map[string]Condition
+	Folded     map[string]bool
 }
 
 // Delivery is one message on one channel.
@@ -109,6 +167,8 @@ type Notifier struct {
 	Send     func(ctx context.Context, c config.Channel, m Message) error
 	// Extra adds conditions from elsewhere (the kernel guard), by key.
 	Extra func(ctx context.Context) map[string]Condition
+	// Log adds the alerts from the system's log (Phase 23).
+	Log LogWatcher
 
 	mu sync.Mutex
 	// offlineSince: when each managed pool was first seen not running, for
@@ -258,7 +318,7 @@ func (n *Notifier) Open() ([]*Alert, error) {
 }
 
 // Dismiss takes an open alert off the open alerts (and their count); by is
-// who did it. It changes nothing on the system, so it works in read-only
+// who did it. An alert from log lines ends with it. It changes nothing on the system, so it works in read-only
 // mode, like the rest of the notification settings. It holds n.mu, as Check
 // does: a check reads the open alerts, delivers (slowly, over the network)
 // and saves its copies, which would otherwise undo a dismiss made meanwhile
@@ -283,6 +343,16 @@ func (n *Notifier) Dismiss(id int64, by string) (*Alert, error) {
 	if a.Dismissed == nil {
 		t := n.now()
 		a.Dismissed, a.DismissedBy = &t, by
+		if n.Log != nil && a.Log != nil {
+			// one from log lines has no condition to wait for: it ends
+			ended, err := n.Log.Forget(a.Key)
+			if err != nil {
+				return nil, err
+			}
+			if ended {
+				a.State, a.Resolved = "resolved", &t
+			}
+		}
 		if err := n.save(a); err != nil {
 			return nil, err
 		}
@@ -318,14 +388,17 @@ type condition struct {
 // Packrat. Link is a path in the web UI.
 type Condition struct {
 	Event, Title, Detail, Link string
+	// Log: only an alert from the system's log has it.
+	Log *LogPart
 }
 
 // conditions looks at the inventory. keep lists alerts whose subject
-// can't be judged now (a sleeping disk): they stay as they are.
-func (n *Notifier) conditions(ctx context.Context, open map[string]*Alert) (map[string]condition, map[string]bool, error) {
+// can't be judged now (a sleeping disk): they stay as they are. found is
+// what the system's log had, also among the conditions.
+func (n *Notifier) conditions(ctx context.Context, open map[string]*Alert) (conds map[string]condition, kept map[string]bool, found LogFindings, err error) {
 	inv, err := n.Inventory(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, found, err
 	}
 	out, keep := map[string]condition{}, map[string]bool{}
 	link := func(p string) string {
@@ -454,7 +527,7 @@ func (n *Notifier) conditions(ctx context.Context, open map[string]*Alert) (map[
 	// replaced), it resolves (#42).
 	present := map[string]bool{}
 	for _, d := range inv.Disks {
-		present[":"+diskKey(d)] = true
+		present[":"+DiskKey(d)] = true
 	}
 	for k := range open {
 		if i := strings.Index(k, ":"); i > 0 && strings.HasPrefix(k, "disk_") && !present[k[i:]] && unhealthy {
@@ -466,7 +539,7 @@ func (n *Notifier) conditions(ctx context.Context, open map[string]*Alert) (map[
 		if s == nil {
 			continue
 		}
-		subj := ":" + diskKey(d) // stable across reboots, unlike sda
+		subj := ":" + DiskKey(d) // stable across reboots, unlike sda
 		if s.Standby || !s.Available {
 			for _, e := range []string{"disk_failing", "disk_watch", "disk_hot"} {
 				keep[e+subj] = true
@@ -519,7 +592,25 @@ func (n *Notifier) conditions(ctx context.Context, open map[string]*Alert) (map[
 			}
 		}
 	}
-	return out, keep, nil
+	// last: what another alert covers isn't raised again
+	if n.Log != nil {
+		found, err = n.Log.Check(ctx, inv, func(key string) bool {
+			_, now := out[key]
+			return now || open[key] != nil
+		})
+		if err != nil {
+			slog.Warn("alerts from the log", "err", err)
+			for k := range open {
+				if strings.HasPrefix(k, "log_") {
+					keep[k] = true
+				}
+			}
+		}
+		for k, c := range found.Conditions {
+			out[k] = condition{c.Event, c.Title, c.Detail, link(c.Link)}
+		}
+	}
+	return out, keep, found, nil
 }
 
 // Check opens alerts for new conditions, resolves the ones that ended,
@@ -538,7 +629,7 @@ func (n *Notifier) Check(ctx context.Context) error {
 	for _, a := range opens {
 		open[a.Key] = a
 	}
-	conds, keep, err := n.conditions(ctx, open)
+	conds, keep, found, err := n.conditions(ctx, open)
 	if err != nil {
 		return err
 	}
@@ -552,8 +643,8 @@ func (n *Notifier) Check(ctx context.Context) error {
 		if a, ok := open[k]; ok {
 			// still open: what it says may have moved on (a disk's kernel
 			// name after a restart, #232); nothing is sent again
-			if c := conds[k]; a.Title != c.title || a.Detail != c.detail || a.Link != c.link {
-				a.Title, a.Detail, a.Link = c.title, c.detail, c.link
+			if c, lg := conds[k], found.Conditions[k].Log; a.Title != c.title || a.Detail != c.detail || a.Link != c.link || !a.Log.same(lg) {
+				a.Title, a.Detail, a.Link, a.Log = c.title, c.detail, c.link, lg
 				if err := n.save(a); err != nil {
 					return err
 				}
@@ -561,7 +652,7 @@ func (n *Notifier) Check(ctx context.Context) error {
 			continue
 		}
 		c := conds[k]
-		a := &Alert{Key: k, Event: c.event, Level: n.level(c.event), Title: c.title, Detail: c.detail, Link: c.link, State: "open", Opened: now, Deliveries: []Delivery{}}
+		a := &Alert{Key: k, Event: c.event, Level: n.level(c.event), Title: c.title, Detail: c.detail, Link: c.link, State: "open", Opened: now, Deliveries: []Delivery{}, Log: found.Conditions[k].Log}
 		n.dispatch(ctx, a, "opened")
 		if err := n.save(a); err != nil {
 			return err
@@ -572,12 +663,24 @@ func (n *Notifier) Check(ctx context.Context) error {
 			continue
 		}
 		a.State, a.Resolved = "resolved", &now
-		n.dispatch(ctx, a, "resolved")
+		if found.Folded[k] {
+			// nothing was solved, so no message says so
+			a.Detail = strings.TrimPrefix(a.Detail+" · now part of the alert about its filesystem", " · ")
+		} else {
+			n.dispatch(ctx, a, "resolved")
+		}
 		if err := n.save(a); err != nil {
 			return err
 		}
 	}
 	return n.flush(ctx)
+}
+
+func (l *LogPart) same(o *LogPart) bool {
+	if l == nil || o == nil {
+		return l == o
+	}
+	return l.Count == o.Count && l.Dropped == o.Dropped && l.Latest.Equal(o.Latest) && len(l.Lines) == len(o.Lines) && slices.Equal(l.Facts, o.Facts)
 }
 
 // Event sends a one-off alert (a maintenance job that failed).
@@ -908,9 +1011,9 @@ func recordOf(recs []config.ManagedPool, p inventory.Pool) *config.ManagedPool {
 	return nil
 }
 
-// diskKey identifies a physical disk across reboots: WWN, else serial,
+// DiskKey identifies a physical disk across reboots: WWN, else serial,
 // else the by-id link, else (last resort) the kernel name.
-func diskKey(d disks.Disk) string {
+func DiskKey(d disks.Disk) string {
 	for _, k := range []string{d.WWN, d.Serial, d.ByID} {
 		if k != "" {
 			return k

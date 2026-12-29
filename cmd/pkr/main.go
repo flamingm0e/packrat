@@ -104,6 +104,9 @@ Commands:
   disk test <disk> short|long
                        Start a SMART self-test now [--wait]
                        (<disk> = name, by-id link, WWN or serial)
+  logs [SERVICE]       The system's log, newest last: everything, a service's (smb), or the kernel's (kernel)
+                       [--service smb] [--kernel] [--level error|warning] [--search TEXT] [--boot -1|all] [--since 24h] [--until TIME] [--tail N] [--follow]
+  logs keep            Keep the log across restarts, on a system that loses it [--dry-run] [--yes]
   top                  CPU, memory, disks and network now, and what's using them
                        (grouped by service, container and job) [--processes|--tree] [--sort cpu|mem] [--range 1h]
   pool list            All storage pools (ZFS, mdadm, SnapRAID, mergerfs, Btrfs)
@@ -600,7 +603,7 @@ func main() {
 	nf := notifyFlags{smtp: fs.String("smtp", "", "notify set email: SMTP server HOST[:PORT]"), security: fs.String("security", "", "notify set email: starttls (default), tls or none"),
 		user: fs.String("user", "", "notify set email: SMTP user name (asks for the password); files bin, files bin empty (admins): only this bin folder's deletes (robin, admin-alex)"), from: fs.String("from", "", "notify set email: from address; desktop default set: whose desktop to copy; systems hand-over: whose copies they were (NAME@DATE); replication bring-back: the linked system that has the copy"),
 		to: fs.String("to", "", "notify set email: to addresses, comma-separated; replication create/set: the target, POOL/DS or USER@HOST:POOL/DS"), url: fs.String("url", "", "notify set ntfy|gotify: URL (ntfy: server and topic); apps add/set: the address a tile opens"),
-		chat: fs.String("chat", "", "notify set telegram: chat ID"), level: fs.String("level", "", "notify route: critical, warning or info"),
+		chat: fs.String("chat", "", "notify set telegram: chat ID"), level: fs.String("level", "", "notify route: critical, warning or info; logs: error, or warning (and errors)"),
 		secret: fs.Bool("secret", false, "notify set: ask for a new password or token"), all: fs.Bool("all", false, "alerts: show up to 1000; job dismiss: every job that needs attention")}
 	df := dsFlags{preset: fs.String("preset", "", "dataset create: general, media, db or backup"), volume: fs.String("volume", "", "dataset create: make a volume (zvol) of SIZE"),
 		quota: fs.String("quota", "", "dataset create: quota (e.g. 2T)"), encrypt: fs.String("encrypt", "", "dataset create: passphrase or keyfile"),
@@ -609,7 +612,7 @@ func main() {
 		withSnaps: fs.Bool("with-snapshots", false, "subvolume delete: also its snapshots")}
 	uf := userFlags{uid: fs.Int("uid", 0, "user add: UID (default: the next free one)"), gid: fs.Int("gid", 0, "group add: GID (default: the next free one from 3000)"),
 		fullName: fs.String("full-name", "", "user add/set: full name"), groups: fs.String("groups", "", "user add/set: Packrat groups, comma-separated"),
-		members: fs.String("members", "", "group add/set: Packrat users, comma-separated"), service: fs.Bool("service", false, "user add/set: a service account (no home folder)"),
+		members: fs.String("members", "", "group add/set: Packrat users, comma-separated"), service: fs.Bool("service", false, "user add/set: a service account (no home folder); logs: only the service named after it (--service smb)"),
 		person: fs.Bool("person", false, "user set: a person, not a service account"), smb: fs.Bool("smb", false, "user add/set: SMB access (asks for a password); share create/set: share over SMB"),
 		noSMB: fs.Bool("no-smb", false, "user set: remove SMB access; share set: stop SMB"), pw: fs.Bool("password", false, "user set: give a new SMB password; sync create/set: ask for the rsync daemon password; restic repo add/set: ask for the repository password"), set: map[string]bool{},
 		sftp: fs.Bool("sftp", false, "user set: SFTP sign-in on; user key add: an SFTP key"), noSFTP: fs.Bool("no-sftp", false, "user set: SFTP off"),
@@ -728,12 +731,16 @@ func main() {
 		newSubvolume: fs.String("new-subvolume", "", "stack create, move: a new Btrfs subvolume POOL/PATH for it"),
 		stacksDir:    fs.String("stacks-dir", "", "stack create --template dockge: where Dockge keeps its stacks, on a pool or a single disk"),
 		openPort:     fs.Bool("open-port", false, "stack create: open the web port in firewalld")}
-	tail := fs.Int("tail", 0, "stack logs: how many lines (default 200; a whole stack: 100 per container)")
+	searchFlag := fs.String("search", "", "net set/bond: search domains, comma-separated (none: no search domain); logs: only lines with this text")
+	tail := fs.Int("tail", 0, "stack logs: how many lines (default 200; a whole stack: 100 per container); logs: how many (default 200, at most 1000)")
+	lgf := logFlags{boot: fs.String("boot", "", "logs: since the last start (0, the default), the start before (-1) and so on, or all"),
+		since: fs.String("since", "", `logs: from this time on: "2026-12-28 14:30", or 90m, 24h or 7d ago`), until: fs.String("until", "", "logs: up to this time, as --since"),
+		follow: fs.Bool("follow", false, "logs: keep showing new lines (Ctrl+C ends it)"), kernel: fs.Bool("kernel", false, "logs: only the kernel's lines"), level: nf.level, search: searchFlag, tail: tail}
 	ntf := netFlags{dhcp: fs.Bool("dhcp", false, "net set/bond: get the address from DHCP"),
 		static:  fs.String("static", "", "net set/bond: a static address with its prefix, e.g. 192.168.1.20/24"),
 		gateway: fs.String("gateway", "", "net set/bond: the gateway (none for no gateway)"),
 		dns:     fs.String("dns", "", "net set/bond: DNS servers, comma-separated (dhcp: DHCP's)"),
-		search:  fs.String("search", "", "net set/bond: search domains, comma-separated (none: no search domain)"),
+		search:  searchFlag,
 		mtu:     fs.String("mtu", "", "net set/bond: MTU, 576 to 9216, or auto"),
 		ports:   fs.String("ports", "", "net bond: the ports, comma-separated"),
 		mode:    fs.String("mode", "", "net bond: lacp (default), active-backup or balance-alb"),
@@ -1069,6 +1076,10 @@ func main() {
 		err = cmdStackUpdate(c, out, args[2:], *nf.all, po, *mf.wait)
 	case "stack show":
 		err = cmdStackShow(c, out, at(args, 2))
+	case "logs keep":
+		err = cmdLogsKeep(c, out, po)
+	case "logs", "logs " + at(args, 1):
+		err = cmdLogs(c, out, at(args, 1), lgf)
 	case "stack logs":
 		err = cmdStackLogs(c, at(args, 2), at(args, 3), *tail)
 	case "stack adopt", "stack unmanage", "stack start", "stack stop", "stack restart", "stack redeploy", "stack rollback":

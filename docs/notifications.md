@@ -60,6 +60,10 @@ Turning a channel off keeps its settings; it simply gets nothing until you turn 
 | A WireGuard connection to another site is down | Warning | A kept connection isn't running, or has had no handshake with the other side for 10 minutes ([Connect to another site](network.md#remote-access-connect-to-another-site)) |
 | The Pangolin tunnel is down for 10 minutes | Warning | Newt hasn't reached the Pangolin server for 10 minutes, so apps published through the site don't answer ([Pangolin](network.md#pangolin)); resolves when the tunnel is up again |
 | A linked system isn't answering | Warning | A [linked system](systems.md) hasn't answered for 10 minutes, presents another certificate, or revoked this NAS's link |
+| Disk errors in the kernel's log | Warning | Reads or writes that failed, a disk that stopped answering, or a link or controller reset three times in an hour ([From the system's log](#from-the-systems-log)) |
+| Filesystem errors | Critical | ext4, XFS or Btrfs reported damage, or stopped accepting changes ([From the system's log](#from-the-systems-log)) |
+| Out of memory | Warning | The kernel ended a program to free memory; names the program, and the container or service it was in ([From the system's log](#from-the-systems-log)) |
+| A service failed | Warning | A systemd service failed, or failed three times in an hour ([From the system's log](#from-the-systems-log)) |
 | A linked system's copies here are overdue | Warning | A linked system that [stores its copies here](backups.md#copies-from-other-systems) hasn't sent a scheduled one, or its settings backup, for over 48 hours |
 
 A pool Packrat manages that isn't imported or assembled (exported, or missing after a restart) raises **Pool … is offline** once it has been so for 3 minutes, and an open degraded alert stays open until the pool is back and healthy. A pool briefly unseen while Packrat or the system starts, or while the storage tools are being updated, is no alert. When a pool type can't be read at all (`zpool` failing for a moment, for example), its pools are left as they are: none is reported offline, and an open alert isn't resolved by it. A degraded pool Packrat doesn't manage (or no longer manages) that is destroyed, renamed or exported has nothing left to watch, so its alert resolves. A disk alert stays open when the disk drops off while a running pool is degraded or a managed pool is offline, and resolves once they are whole again. The pool-full alert opens at 90% and stays open until usage drops below 87%, so a pool hovering around 90% doesn't send a message every minute. A SMART attribute that was below its threshold only in the past means **watch**, not failing.
@@ -68,11 +72,50 @@ A pool adopted or imported with alerts turned off (`--no-alerts`) sends no pool 
 
 Packrat checks every minute. A condition sends one alert when it starts and a **Resolved** message (at Info level) when it ends; nothing repeats in between. A disk that is spun down keeps its alert as it is, since its SMART values can't be read without waking it. Maintenance problems are one-off alerts.
 
-More events come with later features (backups, containers).
+## From the system's log
+
+Four events come from what the kernel and systemd write to the [system's log](logs.md). Packrat reads what's new there once a minute. All four are on by default, and go where you send them under [Where alerts go](#where-alerts-go).
+
+- **Disk errors in the kernel's log** (`log_disk`): the alert names the disk with its bay, size and pool. A link or controller that's reset once is no alert, since that also happens when a disk wakes up or is plugged in; three times within an hour is. When Packrat can't tell which disk is behind a link, the alert names the link (`ata3`) or controller.
+- **Filesystem errors** (`log_filesystem`): any ext4, XFS or Btrfs filesystem, in a pool or not. When a disk fails under a mounted filesystem, one alert tells you both.
+- **Out of memory** (`log_memory`): the whole system ran out, or a container or service reached its own limit.
+- **A service failed** (`log_service`): a service that failed and isn't running, or that keeps failing while systemd restarts it. One that failed once and runs again is no alert.
+
+![An alert about a disk, with its lines from the system's log](images/alert-disk.png)
+
+**One alert, not hundreds.** More lines about the same disk, filesystem, program or service add to the open alert: its count and its latest lines change, and nothing is sent again. The first three end 24 hours after the last new line, or as soon as you press **Dismiss**; a new line after that opens a new alert. A failed service's alert ends when the service runs again, or when you stop or remove it. If it kept failing, that takes 10 minutes without a failure.
+
+**The lines** are in the alert: the first ones and the latest, or a failed service's own last words. **Open the log** shows everything written around that moment. The lines aren't in the messages Packrat sends, since a log can hold names and addresses; a [linked system](systems.md) that may only watch doesn't get them either.
+
+![A service that keeps failing, with its last lines](images/alert-service.png)
+
+```console
+$ pkr alerts
+28 Dec 22:00  warning  OPEN     #20 Disk sdj: read errors  [email sent, ntfy sent]
+                         sdj · 4 GB · mediaPool (data)
+                         14 in the log, 28 Dec 21:59:27 to 28 Dec 21:59:41
+                           2026-12-28 21:59:27 ERROR kernel: critical medium error, dev sdj, sector 781422640 op 0x0:(READ) flags 0x80700 phys_seg 4 prio class 2
+                           2026-12-28 21:59:28 ERROR kernel: critical medium error, dev sdj, sector 781422648 op 0x0:(READ) flags 0x80700 phys_seg 4 prio class 2
+                           … 9 more
+                           2026-12-28 21:59:39 ERROR kernel: critical medium error, dev sdj, sector 781422728 op 0x0:(READ) flags 0x80700 phys_seg 4 prio class 2
+                           2026-12-28 21:59:40 ERROR kernel: critical medium error, dev sdj, sector 781422736 op 0x0:(READ) flags 0x80700 phys_seg 4 prio class 2
+                           2026-12-28 21:59:41 ERROR kernel: critical medium error, dev sdj, sector 781422744 op 0x0:(READ) flags 0x80700 phys_seg 4 prio class 2
+                         pkr logs --kernel --boot all --since '2026-12-28 21:59'
+```
+
+**What it leaves out:**
+
+- What another alert already says: a disk SMART calls failing, a disk its degraded pool has lost, Btrfs errors its own counters show, Packrat's jobs, a WireGuard connection or the Pangolin tunnel. For a pool's disk Packrat waits a minute to see whether such an alert comes.
+- What was in the log before you had this feature. After that, Packrat remembers how far it has read, so stopping or updating it neither misses lines nor reports them twice.
+- Filesystems of a pool whose alerts are turned off.
+
+Log lines have no fixed form: they change with the kernel, so this short list will miss things. The alerts that check pools and disks directly remain the main ones. ZFS doesn't report its errors in the kernel's log; its pool's own alert has them. To be told about a text of your own choice isn't possible yet.
 
 ## Where alerts go
 
 Pick **Where alerts go**: its table has a row per event and a column per channel. Tick where each event goes, and change its level with the menu in the Level column. By default every event goes to every channel.
+
+![Where alerts go: each event with its level and channels](images/notifications-rules.png)
 
 **Quiet hours** (23:00–07:00 by default, in the NAS's time zone; pick **Quiet hours** to change them): Info and Warning alerts wait until they end, then go out. Critical alerts always send at once. On the day the clocks go forward, a start or end that falls in the skipped hour counts as the moment just after it (02:15 becomes 03:15).
 
@@ -80,7 +123,7 @@ Pick **Where alerts go**: its table has a row per event and a column per channel
 
 ## Open alerts
 
-Pick an open alert to see when it opened, what was sent where, and its detail, with a button to the page it's about (the job, the disk, Network). **Dismiss** takes it off the open alerts and their count once you've seen it (`pkr alerts dismiss ID`; `pkr alerts` shows an open alert's number). It stays open until its condition clears, and each channel still gets the "Resolved" message then; if the condition comes back later, that's a new alert, and it shows again.
+Pick an open alert to see when it opened, what was sent where, and its detail, with a button to the page it's about (the job, the disk, Network). **Dismiss** takes it off the open alerts and their count once you've seen it (`pkr alerts dismiss ID`; `pkr alerts` shows an open alert's number). It stays open until its condition clears, and each channel still gets the "Resolved" message then; if the condition comes back later, that's a new alert, and it shows again. An alert [from the system's log](#from-the-systems-log) about a disk, a filesystem or memory ends when you dismiss it.
 
 ## Alert history
 
@@ -122,6 +165,8 @@ Paused for 120 minutes: only Critical alerts are sent.
 
 ![Notifications on a phone](images/phone-notifications.png)
 
+![An alert from the system's log on a phone](images/phone-alert.png)
+
 ## Not yet supported
 
 - Discord, Apprise and the other channels the design lists (Pushover, Slack, Matrix, …).
@@ -134,4 +179,10 @@ From the dev VM after `dev/vm/scenarios/wg-site.sh` (the connection `offsite`, c
 
 ```sh
 make docs-screenshots SHOTS="notifications notifications-edit phone-notifications"
+```
+
+The alerts from the system's log: after `docs-notifications.sh`, run `dev/vm/scenarios/docs-log-alerts.sh`, and two minutes later:
+
+```sh
+make docs-screenshots SHOTS="alert-disk alert-service phone-alert notifications-rules"
 ```
