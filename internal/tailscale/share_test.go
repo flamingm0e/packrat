@@ -21,7 +21,7 @@ func TestReadShare(t *testing.T) {
 	if err != nil || st.Share == nil {
 		t.Fatal(st, err)
 	}
-	if !slices.Equal(st.Share.Routes, []Route{{"10.0.5.0/24", false}, {"192.168.1.0/24", true}}) || !st.Share.ExitNode || st.Share.ExitNodeApproved ||
+	if !slices.Equal(st.Share.Routes, []Route{{Network: "10.0.5.0/24", Unsure: true}, {Network: "192.168.1.0/24", Approved: true}}) || !st.Share.ExitNode || st.Share.ExitNodeApproved ||
 		!strings.Contains(st.Share.Problem, "forwarding is off") || st.LAN != "192.168.1.0/24" {
 		t.Errorf("share: %+v", st.Share)
 	}
@@ -32,6 +32,24 @@ func TestReadShare(t *testing.T) {
 	}
 	if _, err := m.PlanChange(context.Background(), Request{Action: "share", ExitNode: true}); err == nil {
 		t.Error("shared without knowing what's shared")
+	}
+}
+
+// Tailscale's own server tells the NAS what's approved; Headscale may not.
+func TestShareUnsure(t *testing.T) {
+	g := getJSON{Routes: "192.168.1.0/24", ExitNode: true}
+	for _, c := range []struct {
+		allowed  []string
+		official bool
+		want     Route
+	}{
+		{nil, true, Route{Network: "192.168.1.0/24"}},
+		{nil, false, Route{Network: "192.168.1.0/24", Unsure: true}},
+		{[]string{"192.168.1.0/24"}, false, Route{Network: "192.168.1.0/24", Approved: true}},
+	} {
+		if sh := share(g, c.allowed, true, c.official, nil); sh.Routes[0] != c.want || !sh.ExitNodeApproved {
+			t.Errorf("%+v: %+v", c, sh)
+		}
 	}
 }
 

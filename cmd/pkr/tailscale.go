@@ -41,7 +41,11 @@ func cmdTailscale(c *client, out *printer) error {
 		var sh []string
 		state := func(ok bool) string { return map[bool]string{true: "active", false: "waiting for approval"}[ok] }
 		for _, r := range st.Share.Routes {
-			sh = append(sh, r.Network+" ("+state(r.Approved)+")")
+			s := state(r.Approved)
+			if r.Unsure {
+				s = "not confirmed"
+			}
+			sh = append(sh, r.Network+" ("+s+")")
 		}
 		if st.Share.ExitNode {
 			sh = append(sh, "exit node ("+state(st.Share.ExitNodeApproved)+")")
@@ -108,10 +112,13 @@ func printApproval(st *tailscale.Status) {
 	if st.Share == nil {
 		return
 	}
-	var wait []string
+	var wait, unsure []string
 	for _, r := range st.Share.Routes {
 		if !r.Approved {
 			wait = append(wait, r.Network)
+		}
+		if r.Unsure {
+			unsure = append(unsure, r.Network)
 		}
 	}
 	exit := st.Share.ExitNode && !st.Share.ExitNodeApproved
@@ -122,7 +129,12 @@ func printApproval(st *tailscale.Status) {
 		fmt.Printf("\nApprove it in Tailscale's admin console (%s, Edit route settings): https://login.tailscale.com/admin/machines\n", st.Hostname)
 		return
 	}
-	fmt.Println("\nApprove it in your login server. For Headscale, with every route to allow:\n  headscale nodes list-routes\n  headscale nodes approve-routes --identifier ID --routes " + strings.Join(allRoutes(st.Share), ","))
+	lead := "Approve it in your login server."
+	if len(unsure) > 0 {
+		fmt.Printf("\nPackrat can't tell whether your login server has approved %s: Headscale before 0.30 may not tell the NAS.\nIf \"headscale nodes list-routes\" shows it as approved, it works and there's nothing to do.\n", strings.Join(unsure, ", "))
+		lead = "Approve what isn't approved yet in your login server."
+	}
+	fmt.Println("\n" + lead + " For Headscale, with every route to allow:\n  headscale nodes list-routes\n  headscale nodes approve-routes --identifier ID --routes " + strings.Join(allRoutes(st.Share), ","))
 }
 
 // allRoutes are the routes to approve: Headscale takes the whole list.

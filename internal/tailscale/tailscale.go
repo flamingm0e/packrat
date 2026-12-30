@@ -108,6 +108,11 @@ type Share struct {
 type Route struct {
 	Network  string `json:"network"`
 	Approved bool   `json:"approved"`
+	// Unsure: the NAS isn't told it's approved, but it may be. Headscale
+	// before 0.30 leaves a router's own networks out of what it tells it
+	// unless a policy rule lets the router itself reach them
+	// (juanfont/headscale#3626).
+	Unsure bool `json:"unsure,omitempty"`
 }
 
 func (s *Share) networks() []string {
@@ -129,12 +134,15 @@ type getJSON struct {
 }
 
 // share puts what's offered (tailscale get) beside what's approved: the
-// status lists approved networks among the NAS's own allowed addresses.
-func share(g getJSON, allowed []string, exitOption bool, health []string) *Share {
+// status lists approved networks among the NAS's own allowed addresses. With
+// a login server of one's own (not official), a network that isn't there may
+// be approved all the same.
+func share(g getJSON, allowed []string, exitOption, official bool, health []string) *Share {
 	sh := &Share{Routes: []Route{}, ExitNode: g.ExitNode, ExitNodeApproved: g.ExitNode && exitOption}
 	for _, r := range strings.Split(g.Routes, ",") {
 		if r != "" {
-			sh.Routes = append(sh.Routes, Route{Network: r, Approved: slices.Contains(allowed, r)})
+			ok := slices.Contains(allowed, r)
+			sh.Routes = append(sh.Routes, Route{Network: r, Approved: ok, Unsure: !ok && !official})
 		}
 	}
 	if len(sh.Routes) == 0 && !sh.ExitNode {
@@ -306,7 +314,7 @@ func (m *Manager) Read(ctx context.Context) (*Status, error) {
 					if s.Self != nil {
 						allowed, exit = append(slices.Clone(s.Self.AllowedIPs), s.Self.PrimaryRoutes...), s.Self.ExitNodeOption
 					}
-					st.Share = share(g, allowed, exit, s.Health)
+					st.Share = share(g, allowed, exit, strings.HasSuffix(st.DNSName, ".ts.net"), s.Health)
 				}
 			}
 		}

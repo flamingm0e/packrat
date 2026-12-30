@@ -2079,7 +2079,7 @@ pkr tailscale remove                    sign out and remove it, as a job
                                         each: [--dry-run] [--yes]; setup and remove: [--wait]
 ```
 
-See [Remote access: Tailscale](network.md#remote-access-tailscale). CONNECTION is `direct` and the address it talks to, `relay` and a Tailscale relay region, or `idle` (no traffic lately, so no path is picked yet); OFFERS lists an exit node and the networks a device routes. `Shares` is what this NAS offers: `active`, or `waiting for approval` in Tailscale's admin console or Headscale ([how](network.md#share-your-network-or-be-an-exit-node)).
+See [Remote access: Tailscale](network.md#remote-access-tailscale). CONNECTION is `direct` and the address it talks to, `relay` and a Tailscale relay region, or `idle` (no traffic lately, so no path is picked yet); OFFERS lists an exit node and the networks a device routes. `Shares` is what this NAS offers: `active`, or `waiting for approval` in Tailscale's admin console or Headscale, or `not confirmed` when Headscale may have approved it without telling the NAS ([how](network.md#share-your-network-or-be-an-exit-node)).
 
 ```console
 $ pkr tailscale

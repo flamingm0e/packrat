@@ -360,6 +360,8 @@ By default your tailnet's devices reach only the NAS. Under **Share with your ta
 - **Tailscale:** in the [admin console](https://login.tailscale.com/admin/machines), find the NAS, open **Edit route settings** and turn on what you shared.
 - **Headscale:** `headscale nodes list-routes` shows the NAS's ID, then `headscale nodes approve-routes --identifier ID --routes …` with the whole list. The panel and `pkr tailscale` show the command.
 
+With Headscale, a network can say **Not confirmed** instead. Before version 0.30, Headscale doesn't tell the NAS that its network is approved when no rule in your policy lets the NAS itself reach it, so Packrat can't know. If `headscale nodes list-routes` shows the network as approved, it works and there's nothing to do. To have the panel say **Active**, update Headscale to 0.30 or newer once it's released, or add a policy rule that lets the NAS reach the network.
+
 Linux devices use shared networks only after `tailscale set --accept-routes`; other systems do by themselves. If you're on a network with the same addresses as the one you share (many homes use `192.168.1.0/24`), your device may talk to the wrong one.
 
 To stop, clear the choices, or run `pkr tailscale share --off`. Forwarding stays on until the next restart, and after it if the WireGuard server or Docker needs it.

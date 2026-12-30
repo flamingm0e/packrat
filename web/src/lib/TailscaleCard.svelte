@@ -20,8 +20,10 @@
 	};
 	// sharing: the form has the NAS's own network as a checkbox, others as text
 	let editing = $state(false), lanOn = $state(false), others = $state(''), exitNode = $state(false);
-	const shared = $derived(ts?.share ? [...ts.share.routes.map((r) => ({ name: r.network, what: 'Network', ok: r.approved })), ...(ts.share.exit_node ? [{ name: 'Exit node', what: '', ok: ts.share.exit_node_approved }] : [])] : []);
+	const shared = $derived(ts?.share ? [...ts.share.routes.map((r) => ({ name: r.network, what: 'Network', ok: r.approved, unsure: r.unsure })), ...(ts.share.exit_node ? [{ name: 'Exit node', what: '', ok: ts.share.exit_node_approved }] : [])] : []);
 	const waiting = $derived(shared.some((s) => !s.ok));
+	// Headscale before 0.30 may not tell the NAS that its networks are approved
+	const unsure = $derived(shared.filter((s) => s.unsure).map((s) => s.name).join(', '));
 	const official = $derived(!!ts?.dns_name?.endsWith('.ts.net'));
 	const approveRoutes = $derived(ts?.share ? [...ts.share.routes.map((r) => r.network), ...(ts.share.exit_node ? ['0.0.0.0/0', '::/0'] : [])].join(',') : '');
 	function edit() {
@@ -185,7 +187,7 @@
 				{:else}
 					{#if ts.share.problem}<p class="note warn">{ts.share.problem}</p>{/if}
 					{#each shared as s (s.name)}
-						<div class="sh"><span>{#if s.what}{s.what} <span class="mono">{s.name}</span>{:else}{s.name}{/if}</span><span class="pill" class:ok={s.ok} class:info={!s.ok}>{s.ok ? 'Active' : 'Waiting for approval'}</span></div>
+						<div class="sh"><span>{#if s.what}{s.what} <span class="mono">{s.name}</span>{:else}{s.name}{/if}</span><span class="pill" class:ok={s.ok} class:info={!s.ok}>{s.ok ? 'Active' : s.unsure ? 'Not confirmed' : 'Waiting for approval'}</span></div>
 					{:else}
 						<p class="small muted" style="margin: 0">Nothing: your devices reach only the NAS itself. Share your network to reach everything on it, or offer the NAS as an exit node.</p>
 					{/each}
@@ -193,7 +195,8 @@
 						{#if official}
 							<p class="note info">Approve it in Tailscale's <a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener">admin console</a>: find <span class="mono">{ts.hostname}</span>, then <strong>Edit route settings</strong>. This panel notices when it's done.</p>
 						{:else}
-							<p class="note info">Approve it in your login server. For Headscale (<span class="mono">headscale nodes list-routes</span> shows the ID): <span class="mono">headscale nodes approve-routes --identifier ID --routes {approveRoutes}</span></p>
+							{#if unsure}<p class="note info">Packrat can't tell whether your login server has approved <span class="mono">{unsure}</span>: Headscale before 0.30 may not tell the NAS. If <span class="mono">headscale nodes list-routes</span> shows it as approved, it works and there's nothing to do.</p>{/if}
+							<p class="note info">Approve {unsure ? "what isn't approved yet" : 'it'} in your login server. For Headscale (<span class="mono">headscale nodes list-routes</span> shows the ID): <span class="mono">headscale nodes approve-routes --identifier ID --routes {approveRoutes}</span></p>
 						{/if}
 					{/if}
 				{/if}
