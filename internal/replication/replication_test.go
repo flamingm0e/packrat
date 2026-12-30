@@ -10,6 +10,7 @@ import (
 
 	"packrat/internal/config"
 	"packrat/internal/sys"
+	"packrat/internal/tz"
 )
 
 // zfsModel is a tiny ZFS: datasets with their snapshots (oldest first),
@@ -336,5 +337,56 @@ func TestParseTarget(t *testing.T) {
 	}
 	if _, err := ParseTarget("backup-02:rpool", 0); err == nil {
 		t.Error("no user accepted")
+	}
+}
+
+// When the clocks go back, two hourly runs at the same local second make
+// two snapshots, and the second is sent on top of the first (#443).
+func TestRepeatedHourRuns(t *testing.T) {
+	l, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tz.Use(l)()
+	p := photos("local")
+	z := &zfsModel{here: map[string][]snapAt{"tank/photos": nil, "backup/vault01": nil}}
+	z.there = z.here
+	st := storeWith(t, p)
+	for _, h := range []int{5, 6, 7, 8} {
+		z.clock = time.Date(2026, 11, 1, h, 0, 2, 0, time.UTC)
+		if err := Run(context.Background(), z, st, nil, nil, "offsite", revision(p), z.clock, func(string) {}); err != nil {
+			t.Fatalf("run at %d:00 UTC: %v", h, err)
+		}
+	}
+	calls := strings.Join(z.calls, "\n")
+	for _, want := range []string{"-20261101-000002", "-i @packrat-repl-offsite-20261101-010002 tank/photos@packrat-repl-offsite-20261101-010002b", "-i @packrat-repl-offsite-20261101-010002b tank/photos@packrat-repl-offsite-20261101-020002"} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("no %q in:\n%s", want, calls)
+		}
+	}
+}
+
+// Btrfs copies are told apart by their names: in the repeated hour they are
+// ordered by time, whatever they sort as (#443).
+func TestBtrfsNamesInTime(t *testing.T) {
+	l, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tz.Use(l)()
+	f := &sys.Fake{Dir: "testdata", Commands: map[string]string{"ls -1 /mnt/cold/nas/photos": "ls-fallback.txt"}}
+	got, unfinished, err := btrfsNames(context.Background(), f, config.ReplTarget{Kind: "local", Path: "/mnt/cold/nas"}, "cold", "/mnt/cold/nas/photos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, s := range got {
+		names = append(names, strings.TrimPrefix(s.name, "packrat-repl-cold-20261025-")+"="+s.created.UTC().Format("15:04"))
+	}
+	if want := "013000=23:30 020002=00:00 023000=00:30 020002b=01:00 030002=02:00"; strings.Join(names, " ") != want {
+		t.Errorf("got  %v\nwant %s", names, want)
+	}
+	if !unfinished["packrat-repl-cold-20261025-020002b"] {
+		t.Errorf("unfinished = %v", unfinished)
 	}
 }

@@ -38,7 +38,7 @@ import (
 // packratd -replicate <plan> -rev <revision>, which pipes send into receive.
 
 var (
-	replSnap  = regexp.MustCompile(`^packrat-repl-[a-z0-9][a-z0-9-]{0,30}-[0-9]{8}-[0-9]{6}$`)
+	replSnap  = regexp.MustCompile(`^packrat-repl-[a-z0-9][a-z0-9-]{0,30}-[0-9]{8}-[0-9]{6}b?$`) // b: the hour the clocks repeat (tz.StampSeconds)
 	replToken = regexp.MustCompile(`^[0-9a-f]{1,8}-[0-9a-f]{1,16}-[0-9a-f]{1,16}-[0-9a-f]+$`)
 	replRev   = regexp.MustCompile(`^[0-9a-f]{16}$`)
 	// a word a remote shell passes through as it is
@@ -66,7 +66,8 @@ func slicesEqual(a, b []string) bool {
 	return true
 }
 
-// ReplSnapshotName is a plan's snapshot taken at stamp (YYYYMMDD-HHMMSS).
+// ReplSnapshotName is a plan's snapshot taken at stamp (YYYYMMDD-HHMMSS,
+// tz.StampSeconds).
 func ReplSnapshotName(plan, stamp string) string { return "packrat-repl-" + plan + "-" + stamp }
 
 // ReplSnapshot reports whether s (after @) is a snapshot a replication plan made.
@@ -75,7 +76,7 @@ func ReplSnapshot(s string) bool { return replSnap.MatchString(s) }
 // ReplSnapshotOf reports whether s (after @) is plan's own snapshot.
 func ReplSnapshotOf(plan, s string) bool {
 	rest, ok := strings.CutPrefix(s, "packrat-repl-"+plan+"-")
-	return ok && ReplSnapshot(s) && len(rest) == len("20060102-150405")
+	return ok && ReplSnapshot(s) && len(strings.TrimSuffix(rest, "b")) == len("20060102-150405")
 }
 
 func replSnapArg(a string, list bool) bool {

@@ -1,0 +1,3 @@
+# disks
+UUID=dddd-4 /mnt/away btrfs noauto 0 0
+LABEL=x /mnt/label btrfs noauto 0 0

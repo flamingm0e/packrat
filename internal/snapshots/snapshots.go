@@ -76,9 +76,9 @@ func (m *Manager) now() time.Time {
 func Next(p config.SnapshotPlan, t time.Time) (time.Time, bool) {
 	switch p.Every {
 	case "15min":
-		return t.Truncate(15 * time.Minute).Add(15 * time.Minute), true
+		return config.NextEvery(t, 15*time.Minute), true
 	case "hourly":
-		return t.Truncate(time.Hour).Add(time.Hour), true
+		return config.NextEvery(t, time.Hour), true
 	case "daily":
 		var h, mi int
 		if _, err := fmt.Sscanf(p.Time, "%d:%d", &h, &mi); err != nil {

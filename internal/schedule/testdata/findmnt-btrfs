@@ -1,0 +1,5 @@
+/ /dev/vda1 eeee-5
+/mnt/media /dev/sdb1[/data] aaaa-1
+/srv/media /dev/sdb1 aaaa-1
+/mnt/big-array /dev/md127 bbbb-2
+/mnt/scratch /dev/sdc1 cccc-3

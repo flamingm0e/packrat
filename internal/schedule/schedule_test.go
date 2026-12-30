@@ -70,7 +70,7 @@ func TestDetectSnapshotTools(t *testing.T) {
 	if len(Snapshots(all, "other")) != 2 {
 		t.Error("tank's own cron line doesn't cover pool other")
 	}
-	if p := ForPool(all, "zfs", "tank"); len(p) != 0 {
+	if p := ForPool(all, Target{Engine: "zfs", Name: "tank"}); len(p) != 0 {
 		t.Errorf("snapshot tools aren't maintenance: %+v", p)
 	}
 }
@@ -101,5 +101,88 @@ func TestSanoidCovers(t *testing.T) {
 	}
 	if len(Snapshots(Detect(f), "other")) != 0 {
 		t.Error("sanoid covers nothing in pool other")
+	}
+}
+
+func lines(es []Entry) string {
+	var got []string
+	for _, e := range es {
+		got = append(got, strings.TrimSpace(e.Kind+" "+e.Engine+" "+e.Task+" "+e.Pool))
+	}
+	return strings.Join(got, "\n")
+}
+
+// Several pools in one command, and every pool (#442).
+func TestDetectSeveralPools(t *testing.T) {
+	for text, want := range map[string]string{
+		"0 3 * * 0 zpool scrub tank archive":                          "zfs scrub tank,zfs scrub archive",
+		"0 4 * * 0 zpool scrub -a":                                    "zfs scrub",
+		"0 4 * * 0 /sbin/zpool scrub -w tank archive >/dev/null 2>&1": "zfs scrub tank,zfs scrub archive",
+		"zpool scrub tank; zpool scrub cold # both":                   "zfs scrub tank,zfs scrub cold",
+		"sh -c 'zpool status tank && exec zpool scrub tank' other":    "zfs scrub tank",
+		"zpool trim -r 100M tank sda sdb":                             "zfs trim tank",
+		"zpool trim -a":                                               "zfs trim",
+		"zpool scrub $p":                                              "",
+		"zpool status tank":                                           "",
+	} {
+		var got []string
+		for _, e := range match(text, &sys.Fake{}) {
+			got = append(got, strings.TrimSpace(e.Engine+" "+e.Task+" "+e.Pool))
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("%s\n  got  %v\n  want %s", text, got, want)
+		}
+	}
+}
+
+// An instance's own service file comes before the template (#440).
+func TestTimerInstanceService(t *testing.T) {
+	f := &sys.Fake{Dir: "testdata",
+		Files: map[string]string{"/etc/systemd/system/weekly@cold.service": "weekly@cold.service"},
+		Globs: map[string][]string{"/etc/systemd/system/*.wants/*.timer": {"/etc/systemd/system/timers.target.wants/weekly@cold.timer"}},
+	}
+	if got := lines(Detect(f)); got != "timer zfs scrub cold" {
+		t.Errorf("no template: %q", got)
+	}
+	f.Files["/etc/systemd/system/weekly@.service"] = "weekly@.service"
+	if got := lines(Detect(f)); got != "timer zfs scrub cold" {
+		t.Errorf("both: %q", got)
+	}
+	delete(f.Files, "/etc/systemd/system/weekly@cold.service")
+	if got := lines(Detect(f)); got != "timer zfs trim cold" {
+		t.Errorf("the template alone: %q", got)
+	}
+}
+
+// Btrfs scrubs in cron and timers, and the filesystem each is of (#439).
+func TestDetectBtrfs(t *testing.T) {
+	f := &sys.Fake{Dir: "testdata",
+		Files: map[string]string{"/var/spool/cron/root": "crontab-btrfs", "/etc/fstab": "fstab-btrfs",
+			"/usr/lib/systemd/system/btrfs-scrub@.service": "btrfs-scrub@.service"},
+		Commands: map[string]string{"findmnt -rn -o TARGET,SOURCE,UUID": "findmnt-btrfs"},
+		Globs:    map[string][]string{"/etc/systemd/system/*.wants/*.timer": {`/etc/systemd/system/timers.target.wants/btrfs-scrub@mnt-big\x2darray.timer`}},
+	}
+	all := Detect(f)
+	want := "cron btrfs scrub /mnt/media\ncron btrfs scrub /mnt/media/photos\ncron btrfs scrub /dev/sdc1\ncron btrfs scrub /mnt/away\ncron btrfs scrub /mnt/gone\ntimer btrfs scrub /mnt/big-array"
+	if got := lines(all); got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	for _, tc := range []struct {
+		t    Target
+		want int
+	}{
+		{Target{Engine: "btrfs", Name: "media", FSUUID: "aaaa-1", Mount: "/mnt/media"}, 2},
+		{Target{Engine: "btrfs", Name: "media", FSUUID: "AAAA-1"}, 2}, // mounted elsewhere
+		{Target{Engine: "btrfs", Name: "scratch", FSUUID: "cccc-3"}, 1},
+		{Target{Engine: "btrfs", Name: "away", FSUUID: "dddd-4"}, 1},                     // only in fstab
+		{Target{Engine: "btrfs", Name: "gone", Mount: "/mnt/gone", FSUUID: "ffff-6"}, 1}, // to be mounted there
+		{Target{Engine: "mdadm", Name: "md127", FSUUID: "bbbb-2"}, 1},                    // on an array
+		{Target{Engine: "mdadm", Name: "md1", Mount: "/mnt/other"}, 0},                   // an array with something else
+		{Target{Engine: "btrfs", Name: "root", FSUUID: "eeee-5", Mount: "/"}, 1},         // what /mnt/gone is on until then
+		{Target{Engine: "zfs", Name: "media", Mount: "/mnt/media"}, 0},
+	} {
+		if got := ForPool(all, tc.t); len(got) != tc.want {
+			t.Errorf("%+v: %d entries, want %d: %s", tc.t, len(got), tc.want, lines(got))
+		}
 	}
 }

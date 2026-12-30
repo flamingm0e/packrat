@@ -329,7 +329,7 @@ func (m *Manager) Scan(ctx context.Context) (*Scan, error) {
 	all := schedule.Detect(m.Host)
 	sc := &Scan{ScannedAt: inv.CollectedAt, Warnings: inv.Warnings, Candidates: []Candidate{}}
 	for _, p := range inv.Pools {
-		c := Candidate{Pool: p, Schedules: orEmpty(schedule.ForPool(all, schedEngine(p.Engine), p.Name))}
+		c := Candidate{Pool: p, Schedules: orEmpty(schedule.ForPool(all, schedTarget(p)))}
 		if mp := findManaged(p, managed); mp != nil {
 			c.Managed = mp
 			if !p.Imported && (p.Engine == "zfs" || p.Engine == "mdadm" || p.Engine == "btrfs") {
@@ -407,7 +407,42 @@ func findManaged(p inventory.Pool, ms []config.ManagedPool) *config.ManagedPool 
 	return nil
 }
 
-func schedEngine(e string) string { return e } // zfs, mdadm, snapraid share names
+// schedTarget is a pool as the old-schedule scan looks for it.
+func schedTarget(p inventory.Pool) schedule.Target {
+	return schedule.Target{Engine: p.Engine, Name: p.Name, FSUUID: p.FSUUID(), Mount: p.Mountpoint}
+}
+
+// recordTarget is a managed pool as the scan looks for it.
+func recordTarget(mp config.ManagedPool, inv *inventory.Inventory) schedule.Target {
+	for _, p := range inv.Pools {
+		if mp.Is(p.ID, p.Engine, p.UUID) {
+			t := schedTarget(p)
+			if t.Mount == "" {
+				t.Mount = mp.Mount
+			}
+			return t
+		}
+	}
+	t := schedule.Target{Engine: mp.Engine, Name: mp.Name, Mount: mp.Mount}
+	if mp.Engine == "btrfs" {
+		t.FSUUID = mp.UUID
+	}
+	return t
+}
+
+// covers reports whether an old schedule Packrat turned off for owner
+// maintained the pool t too: it named every pool of the engine, or t among
+// others (zpool scrub tank archive, #442).
+func (m *Manager) covers(d config.DisabledSchedule, owner config.ManagedPool, t schedule.Target) bool {
+	if eng, shared := d.Shared(owner); shared {
+		return eng == t.Engine
+	}
+	es := schedule.Parse(m.Host, d.Text)
+	if d.Kind == "timer" {
+		es = append(es, schedule.Timer(m.Host, d.File)...)
+	}
+	return len(schedule.ForPool(es, t)) > 0
+}
 
 func orEmpty[T any](s []T) []T {
 	if s == nil {
@@ -489,8 +524,9 @@ func (m *Manager) plan(ctx context.Context, o Options) (*Plan, error) {
 		if err != nil {
 			return nil, err
 		}
-		pl.Schedules = orEmpty(schedule.ForPool(schedule.Detect(m.Host), "snapraid", pl.Name))
-		m.planSchedules(pl, o, managed)
+		all := schedule.Detect(m.Host)
+		pl.Schedules = orEmpty(schedule.ForPool(all, schedule.Target{Engine: "snapraid", Name: pl.Name}))
+		m.planSchedules(pl, o, managed, inv, all, schedule.Target{Engine: "snapraid", Name: pl.Name})
 		pl.Pkr += pkrCommon(o)
 		pl.Ops = append(pl.Ops, Op{Kind: "config", Path: m.Store.Dir + "/pools.toml", record: &pl.Record,
 			Why: "Record the pool as managed by Packrat", Diff: recordDiff(pl.Record)})
@@ -606,12 +642,15 @@ func (m *Manager) plan(ctx context.Context, o Options) (*Plan, error) {
 		pl.Text = text(pl.Ops)
 		return pl, nil
 	}
-	known := pl.Name
-	if o.Action == "adopt" {
-		known = p.Name // old schedules name the array, not the name it gets here
+	known := schedTarget(p)
+	if o.Action != "adopt" {
+		known.Name = pl.Name // adopted, old schedules name the array, not the name it gets here
 	}
-	pl.Schedules = orEmpty(schedule.ForPool(all, schedEngine(pl.Engine), known))
-	m.planSchedules(pl, o, managed)
+	if known.Mount == "" {
+		known.Mount = pl.Record.Mount
+	}
+	pl.Schedules = orEmpty(schedule.ForPool(all, known))
+	m.planSchedules(pl, o, managed, inv, all, known)
 	pl.Pkr += pkrCommon(o)
 	var kept []string
 	if o.Action == "adopt" {
@@ -660,7 +699,8 @@ func (m *Manager) record(id, name, engine, how string, o Options) config.Managed
 
 // planSchedules decides the maintenance state and, when asked, the edits
 // that turn old schedules off. Never two schedulers at once.
-func (m *Manager) planSchedules(pl *Plan, o Options, managed []config.ManagedPool) {
+// all is every schedule found, t the pool as they name it.
+func (m *Manager) planSchedules(pl *Plan, o Options, managed []config.ManagedPool, inv *inventory.Inventory, all []schedule.Entry, t schedule.Target) {
 	maint := o.Maintenance == nil || *o.Maintenance
 	// Shared timers another managed pool turned off cover this pool too,
 	// but a disabled timer is invisible to the scan: take them over from
@@ -670,12 +710,12 @@ func (m *Manager) planSchedules(pl *Plan, o Options, managed []config.ManagedPoo
 			continue
 		}
 		for _, d := range mp.Disabled {
-			eng, shared := d.Shared(mp)
-			if d.Kind != "timer" || !shared || eng != schedEngine(pl.Engine) ||
-				slices.ContainsFunc(pl.Schedules, func(e schedule.Entry) bool { return e.Kind == "timer" && e.File == d.File }) {
+			if d.Kind != "timer" || slices.ContainsFunc(pl.Schedules, func(e schedule.Entry) bool { return e.Kind == "timer" && e.File == d.File }) ||
+				!m.covers(d, mp, t) {
 				continue
 			}
-			pl.Schedules = append(pl.Schedules, schedule.Entry{Kind: "timer", Source: d.File, File: d.File, Text: d.Text, Engine: eng, Task: "turned off for " + mp.Name, DisabledFor: mp.ID})
+			eng, _ := d.Shared(mp)
+			pl.Schedules = append(pl.Schedules, schedule.Entry{Kind: "timer", Source: d.File, File: d.File, Text: d.Text, Engine: eng, Pool: d.Pool, Task: "turned off for " + mp.Name, DisabledFor: mp.ID})
 		}
 	}
 	var active []schedule.Entry
@@ -731,6 +771,7 @@ func (m *Manager) planSchedules(pl *Plan, o Options, managed []config.ManagedPoo
 		stamp = m.now().UTC().Format("20060102-150405")
 		pl.stamp = stamp
 	}
+	pl.Notes = append(pl.Notes, alsoStops(active, managed, inv, all, pl.Record.ID, t)...)
 	byFile := map[string][]string{}
 	var files []string
 	for _, e := range active {
@@ -770,6 +811,48 @@ func (m *Manager) planSchedules(pl *Plan, o Options, managed []config.ManagedPoo
 		pl.Ops = append(pl.Ops, Op{Kind: "file", Path: f, before: string(before), after: after, Diff: diff,
 			Why: fmt.Sprintf("Comment out %d old schedule line(s)", len(byFile[f]))})
 	}
+}
+
+// alsoStops says which other pools lose their old maintenance when these
+// schedules are turned off: the ones they cover that Packrat doesn't
+// maintain (#442).
+func alsoStops(off []schedule.Entry, managed []config.ManagedPool, inv *inventory.Inventory, all []schedule.Entry, id string, t schedule.Target) []string {
+	var notes []string
+	seen := map[string]bool{}
+	for _, e := range off {
+		if e.Kind == "script" || !e.Active() || seen[e.File+"\n"+e.Text] || (e.Kind == "timer" && seen[e.File]) {
+			continue
+		}
+		seen[e.File+"\n"+e.Text], seen[e.File] = true, e.Kind == "timer"
+		var names []string
+		add := func(n string) {
+			if !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+		}
+		for _, x := range all {
+			if x.Kind != e.Kind || x.File != e.File || (e.Kind == "cron" && x.Text != e.Text) || x.Task == "snapshot" {
+				continue
+			}
+			known := x.Covered(t)
+			for _, p := range inv.Pools {
+				if p.ID == id || !x.Covered(schedTarget(p)) || p.Engine == t.Engine && p.Name == t.Name {
+					continue
+				}
+				known = true
+				if mp := findManaged(p, managed); mp == nil || mp.Maintenance == "off" {
+					add(p.Name)
+				}
+			}
+			if !known && x.Pool != "" {
+				add(x.Pool) // named, and not on this system now
+			}
+		}
+		if len(names) > 0 {
+			notes = append(notes, "Turning off \""+e.Text+"\" ("+e.Source+") also stops it for "+strings.Join(names, ", ")+", which Packrat doesn't maintain. Adopt "+map[bool]string{true: "it", false: "them"}[len(names) == 1]+" too, or schedule that yourself.")
+		}
+	}
+	return notes
 }
 
 func pkrCommon(o Options) string {
@@ -1128,31 +1211,37 @@ func (m *Manager) planUnmanage(o Options, inv *inventory.Inventory, managed []co
 	heirs := map[string]*config.ManagedPool{} // records handed a shared timer
 	for _, d := range me.Disabled {
 		heir := other(d)
+		if heir == "" {
+			// A schedule can still cover other pools Packrat maintains
+			// (their records don't list it when they were adopted before,
+			// or waited for it to go): hand it to one of them.
+			for i := range managed {
+				mp := &managed[i]
+				if mp.ID == me.ID || mp.Maintenance == "off" || !m.covers(d, *me, recordTarget(*mp, inv)) {
+					continue
+				}
+				heir = mp.ID
+				if heirs[mp.ID] == nil {
+					c := *mp
+					heirs[mp.ID] = &c
+				}
+				h := heirs[mp.ID]
+				h.Disabled = append(h.Disabled, d)
+				break
+			}
+		}
+		if heir != "" {
+			what := d.File
+			if d.Kind != "timer" {
+				what = "\"" + d.Text + "\" in " + d.File
+			}
+			if n := what + " stays off: Packrat still maintains " + nameOf(managed, heir) + ", which it covers."; !slices.Contains(pl.Notes, n) {
+				pl.Notes = append(pl.Notes, n)
+			}
+		}
 		if d.Kind == "timer" {
 			if heir == "" {
-				// A shared timer still covers other pools Packrat
-				// maintains (records from before shared timers were
-				// passed on don't list it): hand it to one of them.
-				if eng, shared := d.Shared(*me); shared {
-					for i := range managed {
-						mp := &managed[i]
-						if mp.ID != me.ID && mp.Engine == eng && mp.Maintenance != "off" {
-							heir = mp.ID
-							if heirs[mp.ID] == nil {
-								c := *mp
-								heirs[mp.ID] = &c
-							}
-							h := heirs[mp.ID]
-							h.Disabled = append(h.Disabled, d)
-							break
-						}
-					}
-				}
-			}
-			if heir == "" {
 				pl.Ops = append(pl.Ops, Op{Kind: "run", Cmd: []string{"systemctl", "enable", "--now", d.File}, Why: "Turn the old timer back on"})
-			} else {
-				pl.Notes = append(pl.Notes, d.File+" stays off: Packrat still maintains "+nameOf(managed, heir)+", which it covers.")
 			}
 			continue
 		}
@@ -1196,7 +1285,7 @@ func (m *Manager) planUnmanage(o Options, inv *inventory.Inventory, managed []co
 	for _, id := range hids {
 		h := heirs[id]
 		pl.Ops = append(pl.Ops, Op{Kind: "config", Path: m.Store.Dir + "/pools.toml", record: h, keepBy: true,
-			Why: "Hand the shared timer over to " + h.Name, Diff: []string{fmt.Sprintf(`+ [[pool]] name = %q: disabled_schedule %s`, h.Name, h.Disabled[len(h.Disabled)-1].File)}})
+			Why: "Hand the shared schedule over to " + h.Name, Diff: []string{fmt.Sprintf(`+ [[pool]] name = %q: disabled_schedule %s`, h.Name, h.Disabled[len(h.Disabled)-1].File)}})
 	}
 	pl.Ops = append(pl.Ops, Op{Kind: "config", Path: m.Store.Dir + "/pools.toml", remove: me.ID, Why: "Forget the pool",
 		Diff: []string{fmt.Sprintf(`- [[pool]] name = %q  engine = %q  how = %q`, me.Name, me.Engine, me.How)}})

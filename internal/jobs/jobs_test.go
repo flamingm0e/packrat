@@ -294,6 +294,7 @@ func TestFirstSyncMakesParityWritable(t *testing.T) {
 	snapFake(g, "diff-few.txt")
 	g.f.Files["/etc/fstab"] = "fstab"
 	g.f.Commands["mount -o remount,rw /mnt/parity/1"] = ""
+	g.f.Commands["findmnt -rn -o TARGET,OPTIONS"] = "findmnt-rw.txt"
 	rec := config.ManagedPool{ID: "snapraid-media", Name: "media", Engine: "snapraid", How: "imported", Maintenance: "packrat", ParityReadOnly: true}
 	if err := g.r.Config.SavePool(rec); err != nil {
 		t.Fatal(err)
@@ -1217,6 +1218,61 @@ func TestReadOnlyImportWaitsForReadWrite(t *testing.T) {
 	g.tick(t, "2026-12-04 12:03")
 	if ps, _ := g.r.Config.Pools(); ps[1].Maintenance != "packrat" {
 		t.Errorf("after read-write: %s", ps[1].Maintenance)
+	}
+}
+
+// The same with maintenance off, or waiting for an old schedule: the record
+// doesn't say read-only then, but a sync asked for by hand must not touch
+// the parity either (#438).
+func TestReadOnlyImportWithMaintenanceOffOrWaiting(t *testing.T) {
+	for _, maint := range []string{"off", "waiting"} {
+		t.Run(maint, func(t *testing.T) {
+			g := setup(t)
+			snapFake(g, "diff-few.txt")
+			g.f.Files["/etc/fstab"] = "fstab"
+			g.f.Commands["mount -o remount,rw /mnt/parity/1"] = ""
+			if maint == "waiting" {
+				g.f.Files["/var/spool/cron/root"] = "cron-snapraid"
+			}
+			g.f.Commands["findmnt -rn -o TARGET,OPTIONS"] = "findmnt-ro.txt"
+			rec := config.ManagedPool{ID: "snapraid-media", Name: "media", Engine: "snapraid", How: "imported", Maintenance: maint, ParityReadOnly: true,
+				Disks: []config.PoolDisk{{Label: "data disk d1", Dir: "/mnt/disks/d1"}, {Label: "parity 1", Dir: "/mnt/parity/1"}}}
+			if err := g.r.Config.SavePool(rec); err != nil {
+				t.Fatal(err)
+			}
+			state := func() string {
+				ps, _ := g.r.Config.Pools()
+				return ps[slices.IndexFunc(ps, func(p config.ManagedPool) bool { return p.ID == rec.ID })].Maintenance
+			}
+			remounted := func() bool { return strings.Contains(strings.Join(g.f.Calls, "\n"), "remount,rw") }
+			sync := func(at string) *Job {
+				j, err := g.r.Submit(context.Background(), Request{Pool: "media", Task: "sync"}, "admin")
+				if err != nil {
+					t.Fatal(err)
+				}
+				g.tick(t, at)
+				j, _ = g.r.Get(j.ID)
+				return j
+			}
+			if j := sync("2026-12-04 12:00"); j.State != Skipped || remounted() {
+				t.Fatalf("read-only: %s %q, remounted %v", j.State, j.Result, remounted())
+			}
+			if state() != maint {
+				t.Errorf("maintenance = %s", state())
+			}
+			if maint == "waiting" {
+				// the cron line goes while the disks are still read-only
+				g.f.Files["/var/spool/cron/root"] = "empty"
+				g.tick(t, "2026-12-04 12:01")
+				if state() != "read-only" {
+					t.Errorf("the old schedule went, still mounted read-only: %s", state())
+				}
+			}
+			g.f.Commands["findmnt -rn -o TARGET,OPTIONS"] = "findmnt-rw.txt"
+			if j := sync("2026-12-04 12:02"); j.State == Skipped || !remounted() {
+				t.Errorf("read-write: %s %q, remounted %v", j.State, j.Result, remounted())
+			}
+		})
 	}
 }
 

@@ -63,11 +63,11 @@ func (m *Manager) now() time.Time {
 func Next(j config.RsyncJob, t time.Time) (time.Time, bool) {
 	switch j.Every {
 	case "hourly":
-		return t.Truncate(time.Hour).Add(time.Hour), true
+		return config.NextEvery(t, time.Hour), true
 	case "6h":
-		n := t.Truncate(time.Hour).Add(time.Hour)
+		n := config.NextEvery(t, time.Hour)
 		for n.Hour()%6 != 0 {
-			n = n.Add(time.Hour)
+			n = config.NextEvery(n, time.Hour)
 		}
 		return n, true
 	case "daily":

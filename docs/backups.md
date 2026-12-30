@@ -216,7 +216,7 @@ A **replication plan** sends ZFS datasets to a dataset on another pool here, on 
 
 ### How a run works
 
-1. Packrat takes a snapshot of each dataset, named `@packrat-repl-<plan>-<date>-<time>`.
+1. Packrat takes a snapshot of each dataset, named `@packrat-repl-<plan>-<date>-<time>` (with a `b` at the end in the hour the clocks repeat in the fall).
 2. It sends it. The first run sends everything. Each later run sends only what changed since the newest snapshot both sides have (`zfs send -i`). The send is **raw** (`zfs send -w`): an encrypted dataset arrives encrypted, and its keys stay here.
 3. Here, only the newest of the plan's snapshots stays: the next run starts from it. On the target, the plan's **keep** rules apply (the same rules as snapshot plans: most recent, hourly, daily, weekly, monthly, yearly; the newest is always kept).
 

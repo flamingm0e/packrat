@@ -168,7 +168,7 @@ func pool(ds string) string { p, _, _ := strings.Cut(ds, "/"); return p }
 func Next(p config.ReplicationPlan, t time.Time) (time.Time, bool) {
 	switch p.Every {
 	case "hourly":
-		return t.Truncate(time.Hour).Add(time.Hour), true
+		return config.NextEvery(t, time.Hour), true
 	case "daily":
 		var h, mi int
 		if _, err := fmt.Sscanf(p.Time, "%d:%d", &h, &mi); err != nil {

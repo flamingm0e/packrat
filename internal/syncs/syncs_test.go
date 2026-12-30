@@ -583,3 +583,17 @@ func TestVersionsTurnedOff(t *testing.T) {
 		t.Errorf("several folders: %+v %+v", pl.Notes, pl.Warnings)
 	}
 }
+
+// #441: on the local hour in India too, and every 6 hours at 0, 6, 12, 18.
+func TestNextOnTheLocalHour(t *testing.T) {
+	l, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 10, 25, 0, 5, 0, 0, l)
+	for every, want := range map[string]string{"hourly": "01:00", "6h": "06:00"} {
+		if n, _ := Next(config.RsyncJob{Every: every}, at); n.Format("15:04") != want {
+			t.Errorf("%s: %v", every, n)
+		}
+	}
+}

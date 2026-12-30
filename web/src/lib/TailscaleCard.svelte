@@ -196,7 +196,7 @@
 							<p class="note info">Approve it in Tailscale's <a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener">admin console</a>: find <span class="mono">{ts.hostname}</span>, then <strong>Edit route settings</strong>. This panel notices when it's done.</p>
 						{:else}
 							{#if unsure}<p class="note info">Packrat can't tell whether your login server has approved <span class="mono">{unsure}</span>: Headscale before 0.30 may not tell the NAS. If <span class="mono">headscale nodes list-routes</span> shows it as approved, it works and there's nothing to do.</p>{/if}
-							<p class="note info">Approve {unsure ? "what isn't approved yet" : 'it'} in your login server. For Headscale (<span class="mono">headscale nodes list-routes</span> shows the ID): <span class="mono">headscale nodes approve-routes --identifier ID --routes {approveRoutes}</span></p>
+							<p class="note info">Approve {unsure ? "what isn't approved yet" : 'it'} in your login server. For Headscale 0.30 or newer (<span class="mono">headscale nodes routes list</span> shows the ID): <span class="mono">headscale nodes routes set ID {approveRoutes}</span><br />Before 0.30 (<span class="mono">headscale nodes list-routes</span> shows the ID): <span class="mono">headscale nodes approve-routes --identifier ID --routes {approveRoutes}</span></p>
 						{/if}
 					{/if}
 				{/if}

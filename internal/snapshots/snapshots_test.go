@@ -408,3 +408,38 @@ func TestOverviewRevisions(t *testing.T) {
 		}
 	}
 }
+
+// Hourly is on the local hour, also in zones half or a quarter of an hour
+// off UTC (#441), and an hour the clocks repeat has a slot each time.
+func TestNextOnTheLocalHour(t *testing.T) {
+	for _, tc := range []struct{ zone, every, from, want string }{
+		{"Asia/Kolkata", "hourly", "2026-10-25T00:05:00+05:30", "01:00+0530 02:00+0530"},
+		{"Asia/Kolkata", "15min", "2026-10-25T00:05:00+05:30", "00:15+0530 00:30+0530"},
+		{"Asia/Kathmandu", "hourly", "2026-10-25T00:59:59+05:45", "01:00+0545 02:00+0545"},
+		{"UTC", "hourly", "2026-10-25T01:00:00Z", "02:00+0000 03:00+0000"},
+		{"America/Chicago", "hourly", "2026-11-01T00:30:00-05:00", "01:00-0500 01:00-0600 02:00-0600"},
+		{"America/Chicago", "hourly", "2026-03-08T01:30:00-06:00", "03:00-0500 04:00-0500"},
+		{"America/St_Johns", "hourly", "2026-11-01T00:30:00-02:30", "01:00-0230 01:00-0330 02:00-0330"},
+		// half an hour back at 02:00, half an hour on at 02:00
+		{"Australia/Lord_Howe", "hourly", "2026-04-05T00:30:00+11:00", "01:00+1100 02:00+1030 03:00+1030"},
+		{"Australia/Lord_Howe", "hourly", "2026-10-04T01:30:00+10:30", "03:00+1100 04:00+1100"},
+	} {
+		l, err := time.LoadLocation(tc.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at, _ := time.Parse(time.RFC3339, tc.from)
+		at = at.In(l)
+		var got []string
+		for range strings.Fields(tc.want) {
+			n, ok := Next(config.SnapshotPlan{Every: tc.every}, at)
+			if !ok || !n.After(at) {
+				t.Fatalf("%s: %v after %v", tc.zone, n, at)
+			}
+			got, at = append(got, n.Format("15:04-0700")), n
+		}
+		if strings.Join(got, " ") != tc.want {
+			t.Errorf("%s %s from %s: %v, want %s", tc.zone, tc.every, tc.from, got, tc.want)
+		}
+	}
+}

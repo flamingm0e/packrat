@@ -575,3 +575,99 @@ func TestFindPoolByGivenName(t *testing.T) {
 		t.Errorf("unmanage md127: %v", err)
 	}
 }
+
+// One line for two pools (#442): turned off once, the plan says what else it
+// stops, the other pool takes it over, and it comes back only when neither
+// pool needs it off.
+func TestScheduleNamingTwoPools(t *testing.T) {
+	ctx := context.Background()
+	const line, timerUnit = "0 3 * * 0 zpool scrub tank archive", "both.timer"
+	for _, kind := range []string{"cron", "timer"} {
+		for _, order := range []string{"archive adopted after", "archive waiting before"} {
+			t.Run(kind+", "+order, func(t *testing.T) {
+				m, f := setup(t)
+				inv, _ := m.Inventory(ctx)
+				inv.Pools = append(inv.Pools, inventory.Pool{ID: "zfs-archive", Name: "archive", Engine: "zfs", Imported: true, State: "ONLINE"})
+				const wants = "/etc/systemd/system/*.wants/*.timer"
+				f.Globs[wants] = nil
+				if kind == "cron" {
+					f.Files["/var/spool/cron/root"] = "crontab-two"
+				} else {
+					f.Files["/var/spool/cron/root"] = "empty"
+					f.Files["/etc/systemd/system/both.service"] = "both.service"
+					f.Globs[wants] = []string{"/etc/systemd/system/timers.target.wants/" + timerUnit}
+				}
+				f.Commands["systemctl disable --now "+timerUnit], f.Commands["systemctl enable --now "+timerUnit] = "", ""
+				do := func(o Options) *Plan {
+					t.Helper()
+					pl, err := m.Plan(ctx, o)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if res, err := applyReviewed(t, m, ctx, o, "admin"); err != nil || !res.OK {
+						t.Fatalf("%+v: %v %+v", o, err, res)
+					}
+					return pl
+				}
+				off := func() bool {
+					if kind == "timer" {
+						return len(f.Globs[wants]) == 0
+					}
+					b, _ := f.ReadFile("/var/spool/cron/root")
+					return strings.Contains(string(b), "#packrat-disabled(") && strings.Count(string(b), line) == 1
+				}
+				if order == "archive waiting before" {
+					if pl := do(Options{Action: "adopt", Pool: "archive"}); pl.Record.Maintenance != "waiting" {
+						t.Fatalf("archive = %s", pl.Record.Maintenance)
+					}
+				}
+				pl := do(Options{Action: "adopt", Pool: "tank", DisableOld: true})
+				if kind == "timer" {
+					f.Globs[wants] = nil
+				}
+				if !off() {
+					t.Fatal("still on")
+				}
+				says := strings.Contains(strings.Join(pl.Notes, "\n"), "also stops it for archive")
+				if says != (order == "archive adopted after") {
+					t.Errorf("notes = %q", pl.Notes)
+				}
+				if order == "archive adopted after" {
+					if pl := do(Options{Action: "adopt", Pool: "archive", DisableOld: true}); len(pl.Record.Disabled) != 1 {
+						t.Errorf("archive's record: %+v", pl.Record.Disabled)
+					}
+				}
+				do(Options{Action: "unmanage", Pool: "tank"})
+				if !off() || slices.Contains(f.Calls, "systemctl enable --now "+timerUnit) {
+					t.Fatal("back on while Packrat maintains archive")
+				}
+				do(Options{Action: "unmanage", Pool: "archive"})
+				if kind == "timer" && !slices.Contains(f.Calls, "systemctl enable --now "+timerUnit) || kind == "cron" && off() {
+					t.Error("not back on after both")
+				}
+			})
+		}
+	}
+}
+
+// An existing Btrfs scrub holds Packrat's back, on a filesystem of its own
+// or on an array (#439).
+func TestAdoptFindsBtrfsScrub(t *testing.T) {
+	m, inv, _ := setupArray(t, "btrfs")
+	f := m.Host.(*sys.Fake)
+	p := &inv.Pools[len(inv.Pools)-1]
+	p.Mountpoint = "/mnt/media"
+	f.Files["/var/spool/cron/root"] = "crontab-btrfs"
+	f.Commands["findmnt -rn -o TARGET,SOURCE,UUID"] = "empty"
+	pl, err := m.Plan(context.Background(), Options{Action: "adopt", Pool: "md127"})
+	if err != nil || len(pl.Schedules) != 1 || pl.Record.Maintenance != "waiting" {
+		t.Fatalf("%v: %+v, maintenance %s", err, pl.Schedules, pl.Record.Maintenance)
+	}
+	if pl, err = m.Plan(context.Background(), Options{Action: "adopt", Pool: "md127", DisableOld: true}); err != nil || !strings.Contains(pl.Text, "+ #packrat-disabled(mdadm-md127) 0 2 * * 0 btrfs scrub start /mnt/media") {
+		t.Errorf("%v\n%s", err, pl.Text)
+	}
+	p.Mountpoint = "/mnt/other"
+	if pl, _ = m.Plan(context.Background(), Options{Action: "adopt", Pool: "md127"}); len(pl.Schedules) != 0 {
+		t.Errorf("another filesystem's scrub: %+v", pl.Schedules)
+	}
+}

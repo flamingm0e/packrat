@@ -268,3 +268,46 @@ func TestNextDailyMidnightGap(t *testing.T) {
 		t.Errorf("Santiago, the night of the change: %s", got)
 	}
 }
+
+// A time the autumn clock change repeats is the first of the two in every
+// zone, once (#445): Go answers with the second for Berlin, the first for
+// Chicago.
+func TestRepeatedTimeIsTheFirst(t *testing.T) {
+	for _, tc := range []struct {
+		zone       string
+		y          int
+		m          time.Month
+		d, h, mi   int
+		want, next string // UTC
+	}{
+		{"Europe/Berlin", 2026, 10, 25, 2, 30, "10-25 00:30", "10-26 01:30"},
+		{"America/Chicago", 2026, 11, 1, 1, 30, "11-01 06:30", "11-02 07:30"},
+		{"Europe/London", 2026, 10, 25, 1, 30, "10-25 00:30", "10-26 01:30"},
+		{"Australia/Lord_Howe", 2026, 4, 5, 1, 45, "04-04 14:45", "04-05 15:15"},
+	} {
+		l, err := time.LoadLocation(tc.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Date(tc.y, tc.m, tc.d, 0, 5, 0, 0, l)
+		if got := DayAt(start, 0, tc.h, tc.mi).UTC().Format("01-02 15:04"); got != tc.want {
+			t.Errorf("%s: DayAt = %s, want %s", tc.zone, got, tc.want)
+		}
+		first := NextDaily(start, tc.h, tc.mi)
+		if got := NextDaily(first, tc.h, tc.mi).UTC().Format("01-02 15:04"); got != tc.next {
+			t.Errorf("%s: after the first run: %s, want %s", tc.zone, got, tc.next)
+		}
+	}
+	l, _ := time.LoadLocation("Europe/Berlin")
+	w := Window{Days: "sun", Start: "01:30", End: "02:30"}
+	at := func(utc string) time.Time { x, _ := time.Parse("2006-01-02 15:04", "2026-10-25 "+utc); return x.In(l) }
+	if _, _, open := w.Open(at("00:15")); !open { // 02:15, the first
+		t.Error("the window is closed before its end")
+	}
+	if _, _, open := w.Open(at("00:45")); open {
+		t.Error("the window ends at the first 02:30")
+	}
+	if _, _, open := w.Open(at("01:15")); open { // 02:15 again
+		t.Error("the window is open in the repeated hour")
+	}
+}

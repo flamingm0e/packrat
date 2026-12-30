@@ -437,8 +437,10 @@ func (m *Manager) planCreate(ctx context.Context, o Options, inv *inventory.Inve
 	if len(wipes) > 0 {
 		pl.Pkr += " --wipe " + strings.Join(wipes, ",")
 	}
-	pl.Schedules = orEmpty(schedule.ForPool(schedule.Detect(m.Host), schedEngine(pl.Engine), pl.Name))
-	m.planSchedules(pl, o, managed)
+	all := schedule.Detect(m.Host)
+	t := schedule.Target{Engine: pl.Engine, Name: pl.Name, Mount: pl.Record.Mount}
+	pl.Schedules = orEmpty(schedule.ForPool(all, t))
+	m.planSchedules(pl, o, managed, inv, all, t)
 	pl.Pkr += pkrCommon(o)
 	pl.Ops = append(pl.Ops, Op{Kind: "config", Path: m.Store.Dir + "/pools.toml", record: &pl.Record,
 		Why: "Record the pool as managed by Packrat", Diff: recordDiff(pl.Record)})

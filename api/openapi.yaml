@@ -3357,9 +3357,9 @@ components:
         source: { type: string, example: root crontab }
         file: { type: string, description: The cron file, or the timer unit }
         text: { type: string }
-        engine: { type: string, enum: [zfs, mdadm, snapraid] }
+        engine: { type: string, enum: [zfs, mdadm, btrfs, snapraid] }
         task: { type: string, example: scrub }
-        pool: { type: string, description: '"" = every pool of the engine' }
+        pool: { type: string, description: '"" = every pool of the engine; for btrfs, the folder or device the command names' }
         inert: { type: boolean, description: Points at a script that does not exist here }
         disabled_for: { type: string, description: Pool ID Packrat disabled it for }
     ManagedPool:

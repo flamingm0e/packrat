@@ -196,17 +196,40 @@ func DayAt(t time.Time, days, h, m int) time.Time {
 	day := time.Date(t.Year(), t.Month(), t.Day()+days, 12, 0, 0, 0, time.UTC)
 	y, mo, d := day.Date()
 	c := time.Date(y, mo, d, h, m, 0, 0, loc)
-	if cy, cm, cd := c.Date(); cy != y || cm != mo || cd != d || c.Hour() != h || c.Minute() != m {
+	// h:m read with the offset from the day before: where a time happens
+	// twice, that is the first one (Go answers with either, by zone: #445)
+	naive := time.Date(y, mo, d, h, m, 0, 0, time.UTC)
+	_, off := naive.Add(-24 * time.Hour).In(loc).Zone()
+	before := naive.Add(-time.Duration(off) * time.Second).In(loc)
+	at := func(c time.Time) bool {
+		cy, cm, cd := c.Date()
+		return cy == y && cm == mo && cd == d && c.Hour() == h && c.Minute() == m
+	}
+	if !at(c) || (at(before) && before.Before(c)) {
 		// h:m doesn't exist that day (the clock jumps over it; in some
 		// zones that is at midnight, and Go then answers with the evening
-		// before, #97). Read h:m with the offset from before the jump:
-		// that instant is just after the gap (02:30 → 03:30, 00:30 →
-		// 01:30) on the day asked for, so nothing runs before its time.
-		naive := time.Date(y, mo, d, h, m, 0, 0, time.UTC)
-		_, off := naive.Add(-24 * time.Hour).In(loc).Zone()
-		c = naive.Add(-time.Duration(off) * time.Second).In(loc)
+		// before, #97). With the offset from before the jump, h:m is
+		// just after the gap (02:30 → 03:30, 00:30 → 01:30) on the day
+		// asked for, so nothing runs before its time.
+		return before
 	}
 	return c
+}
+
+// NextEvery is the first time after t that is a whole number of steps into
+// the local hour (step: an hour, or a part of one): on the hour in zones half
+// an hour off UTC too (#441). An hour the clocks repeat has its times twice.
+func NextEvery(t time.Time, step time.Duration) time.Time {
+	for {
+		_, off := t.Zone()
+		shift := time.Duration(off) * time.Second
+		n := t.Add(shift).Truncate(step).Add(step - shift)
+		// a clock change of half an hour can leave n between two steps
+		if _, o := n.Zone(); (time.Duration(o)*time.Second-shift)%step == 0 {
+			return n
+		}
+		t = n
+	}
 }
 
 // NextDaily is the first h:m strictly after t.

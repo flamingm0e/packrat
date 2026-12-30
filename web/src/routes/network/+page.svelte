@@ -9,6 +9,7 @@
 	// answers now; the change waiting to be kept stays across the top. Debian
 	// without NetworkManager (Phase 8, Q19): "Move to NetworkManager" is a
 	// row that needs attention, reviewed, with a restore timer.
+	import { mtuOf, vlanID } from '#lib/whole.js';
 	import { onMount, tick } from 'svelte';
 	import { page } from '$app/state';
 	import { api } from '#lib/api.js';
@@ -121,16 +122,16 @@
 		if (unvlan && cur?.vlan) return { action: 'unvlan', interface: cur.name };
 		if (!form) return null;
 		if (vlanning) {
-			const id = parseInt(form.vlan_id);
-			if (!form.parent || !(id >= 1 && id <= 4094) || (form.mode === 'static' && !form.address.trim())) return null;
+			const id = vlanID(form.vlan_id);
+			if (!form.parent || !id || (form.mode === 'static' && !form.address.trim())) return null;
 			const q = { action: 'vlan', interface: form.parent, vlan_id: id, ...ip(form) };
-			if (form.mtu.trim()) q.mtu = parseInt(form.mtu) || 0;
+			if (form.mtu.trim()) q.mtu = mtuOf(form.mtu);
 			return q;
 		}
 		if (bonding) {
 			if (form.members.length < 2 || (form.mode === 'static' && !form.address.trim())) return null;
 			const q = { action: 'bond', name: form.name, bond_mode: form.bond_mode, members: form.members, ...ip(form) };
-			if (form.mtu.trim()) q.mtu = parseInt(form.mtu) || 0;
+			if (form.mtu.trim()) q.mtu = mtuOf(form.mtu);
 			return q;
 		}
 		if (!cur || cur.why) return null;
@@ -138,7 +139,7 @@
 		if (JSON.stringify(was) === JSON.stringify(form)) return null;
 		if (form.mode === 'static' && !form.address.trim()) return null;
 		const q = { action: 'set', interface: cur.name, ...ip(form) };
-		if (form.mtu !== was.mtu) q.mtu = form.mtu.trim() ? parseInt(form.mtu) || -1 : 0;
+		if (form.mtu !== was.mtu) q.mtu = mtuOf(form.mtu);
 		return q;
 	}
 	let timer, seq = 0;
@@ -436,7 +437,7 @@
 						<select bind:value={form.parent}>{#each ov.interfaces.filter((i) => (i.kind === 'ethernet' || i.kind === 'bond') && !i.member_of) as p (p.name)}<option value={p.name}>{p.name}</option>{/each}</select>
 					</label>
 					<label class="fld">VLAN ID<input class="mono short" inputmode="numeric" placeholder="20" bind:value={form.vlan_id} /></label>
-					<label class="fld">Name<input class="mono short" value={form.parent && form.vlan_id ? `${form.parent}.${form.vlan_id}` : ''} disabled /></label>
+					<label class="fld">Name<input class="mono short" value={form.parent && vlanID(form.vlan_id) ? `${form.parent}.${vlanID(form.vlan_id)}` : ''} disabled /></label>
 				</div>
 				<p class="small muted" style="margin: 0">The ID is from 1 to 4094, as set on your switch.</p>
 				{@render ipFields(form, false)}

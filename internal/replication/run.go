@@ -59,7 +59,7 @@ func Run(ctx context.Context, h RunHost, store *config.Store, l Linked, sv Subvo
 	if revision(p) != rev {
 		return ErrPlanChanged
 	}
-	r := &run{ctx: ctx, h: h, p: p, out: out, snap: sys.ReplSnapshotName(p.Name, now.In(tz.Local()).Format("20060102-150405"))}
+	r := &run{ctx: ctx, h: h, p: p, out: out, snap: sys.ReplSnapshotName(p.Name, tz.StampSeconds(now))}
 	if p.Btrfs() {
 		if err := r.subvolumes(sv); err != nil {
 			return err

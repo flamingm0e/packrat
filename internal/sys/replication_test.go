@@ -62,3 +62,21 @@ func TestReplicationAllowlist(t *testing.T) {
 		t.Error("ReplSnapshotOf")
 	}
 }
+
+// The hour the clocks repeat: "b" at the end (#443), and nothing else.
+func TestReplSnapshotRepeatedHour(t *testing.T) {
+	n := ReplSnapshotName("offsite", "20261101-010002b")
+	if !ReplSnapshotOf("offsite", n) || !ReplSnapshot(n) {
+		t.Error(n)
+	}
+	for _, a := range [][]string{{"zfs", "snapshot", "tank/photos@" + n}, {"zfs", "destroy", "tank/photos@" + n}} {
+		if err := AllowedWrite(a[0], a[1:]); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, bad := range []string{n + "b", "packrat-repl-offsite-20261101-010002c", "packrat-repl-offsite-20261101-010002b x"} {
+		if ReplSnapshot(bad) || ReplSnapshotOf("offsite", bad) {
+			t.Error(bad)
+		}
+	}
+}

@@ -300,7 +300,7 @@ func unlockCmd(r config.ResticRepo) []string { return append(repoCommon(r), "unl
 func Next(p config.ResticPlan, t time.Time) (time.Time, bool) {
 	switch p.Every {
 	case "hourly":
-		return t.Truncate(time.Hour).Add(time.Hour), true
+		return config.NextEvery(t, time.Hour), true
 	case "daily":
 		var h, mi int
 		if _, err := fmt.Sscanf(p.Time, "%d:%d", &h, &mi); err != nil {

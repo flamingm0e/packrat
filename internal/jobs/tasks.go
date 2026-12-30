@@ -572,7 +572,10 @@ func (r *Runner) snapStart(ctx context.Context, j *Job) error {
 	now := r.now()
 	if recs, err := r.Config.Pools(); err == nil {
 		for _, rec := range recs {
-			if rec.ID == j.Pool && rec.Maintenance == "read-only" {
+			// With maintenance off or waiting the record doesn't say
+			// read-only (#438): until the first sync after an import, the
+			// data disks' mounts do.
+			if rec.ID == j.Pool && (rec.Maintenance == "read-only" || (rec.ParityReadOnly && r.stillReadOnly(rec))) {
 				j.finish(now, Skipped, "warn", "The pool was imported read-only: mount its data disks read-write first (nothing was changed)")
 				return nil
 			}

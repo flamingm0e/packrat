@@ -134,7 +134,10 @@ func printApproval(st *tailscale.Status) {
 		fmt.Printf("\nPackrat can't tell whether your login server has approved %s: Headscale before 0.30 may not tell the NAS.\nIf \"headscale nodes list-routes\" shows it as approved, it works and there's nothing to do.\n", strings.Join(unsure, ", "))
 		lead = "Approve what isn't approved yet in your login server."
 	}
-	fmt.Println("\n" + lead + " For Headscale, with every route to allow:\n  headscale nodes list-routes\n  headscale nodes approve-routes --identifier ID --routes " + strings.Join(allRoutes(st.Share), ","))
+	all := strings.Join(allRoutes(st.Share), ",")
+	fmt.Println("\n" + lead + " For Headscale, with every route to allow (the list shows the ID):")
+	fmt.Println("  0.30 or newer:\n    headscale nodes routes list\n    headscale nodes routes set ID " + all)
+	fmt.Println("  before 0.30:\n    headscale nodes list-routes\n    headscale nodes approve-routes --identifier ID --routes " + all)
 }
 
 // allRoutes are the routes to approve: Headscale takes the whole list.

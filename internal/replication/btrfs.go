@@ -173,13 +173,14 @@ func btrfsNames(ctx context.Context, h sys.Runner, t config.ReplTarget, plan, di
 		if !sys.ReplSnapshotOf(plan, n) {
 			continue
 		}
-		at, err := time.ParseInLocation("20060102-150405", strings.TrimPrefix(n, "packrat-repl-"+plan+"-"), tz.Local())
-		if err != nil {
+		at := tz.StampSecondsTime(strings.TrimPrefix(n, "packrat-repl-"+plan+"-"))
+		if at.IsZero() {
 			continue
 		}
 		l = append(l, snap{name: n, created: at})
 	}
-	slices.SortStableFunc(l, func(a, b snap) int { return strings.Compare(a.name, b.name) })
+	// by time, not name: 01:00:02b came after 01:30:00 (#443)
+	slices.SortStableFunc(l, func(a, b snap) int { return a.created.Compare(b.created) })
 	return l, unfinished, nil
 }
 

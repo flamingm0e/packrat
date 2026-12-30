@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -201,7 +202,7 @@ func (r *Runner) Tick(ctx context.Context) error {
 	// zpool get for each pool imported read-only, the old-schedule scan),
 	// so they run without r.mu: Cancel and Submit don't wait for them
 	// (#162).
-	r.takeOver()
+	r.takeOver(ctx)
 	ts, inv, m, poolErr := r.targets(ctx, false)
 
 	r.mu.Lock()
@@ -1053,12 +1054,13 @@ func (r *Runner) stillReadOnly(rec config.ManagedPool) bool {
 
 // takeOver starts Packrat's maintenance for pools that were waiting for
 // their old schedules (cron lines, timers) to go away, once they have.
-func (r *Runner) takeOver() {
+func (r *Runner) takeOver(ctx context.Context) {
 	recs, err := r.Config.Pools()
 	if err != nil {
 		return
 	}
 	var all []schedule.Entry
+	var inv *inventory.Inventory
 	for _, rec := range recs {
 		if rec.Maintenance == "read-only" {
 			if r.stillReadOnly(rec) {
@@ -1076,15 +1078,34 @@ func (r *Runner) takeOver() {
 		if all == nil {
 			all = schedule.Detect(r.Host)
 		}
-		if slices.ContainsFunc(schedule.ForPool(all, rec.Engine, rec.Name), func(e schedule.Entry) bool { return e.Active() }) {
+		t := schedule.Target{Engine: rec.Engine, Name: rec.Name, Mount: rec.Mount}
+		if rec.Engine == "btrfs" {
+			t.FSUUID = rec.UUID
+		}
+		if rec.Engine == "mdadm" && slices.ContainsFunc(all, func(e schedule.Entry) bool { return e.Engine == "btrfs" && e.Active() }) {
+			// which filesystem is on the array: only a running one tells
+			if inv == nil {
+				if inv, err = r.Inventory(ctx); err != nil {
+					slog.Warn("jobs: old schedules", "err", err)
+					return
+				}
+			}
+			if p, ok := findPool(inv, rec); ok {
+				t.FSUUID, t.Mount = p.FSUUID(), cmp.Or(p.Mountpoint, rec.Mount)
+			}
+		}
+		if slices.ContainsFunc(schedule.ForPool(all, t), func(e schedule.Entry) bool { return e.Active() }) {
 			continue
 		}
 		rec.Maintenance = "packrat"
+		if rec.ParityReadOnly && r.stillReadOnly(rec) {
+			rec.Maintenance = "read-only" // imported read-only, still is (#438)
+		}
 		if err := r.Config.SavePool(rec); err != nil {
 			slog.Warn("jobs: taking over maintenance", "pool", rec.Name, "err", err)
 			continue
 		}
-		slog.Info("jobs: the old schedule is gone; Packrat maintains the pool now", "pool", rec.Name)
+		slog.Info("jobs: the old schedule is gone", "pool", rec.Name, "maintenance", rec.Maintenance)
 	}
 }
 

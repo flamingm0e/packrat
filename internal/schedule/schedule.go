@@ -5,11 +5,15 @@
 package schedule
 
 import (
+	"context"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
+	"packrat/internal/storage"
 	"packrat/internal/sys"
 )
 
@@ -19,7 +23,7 @@ type Entry struct {
 	Source string `json:"source"` // "root crontab", "/etc/cron.d/zfsutils-linux", "zfs-scrub-monthly@tank.timer"
 	File   string `json:"file"`   // the cron file, or the timer unit name
 	Text   string `json:"text"`   // the line (cron) or ExecStart (timer)
-	Engine string `json:"engine"` // zfs, mdadm, snapraid
+	Engine string `json:"engine"` // zfs, mdadm, btrfs, snapraid
 	Task   string `json:"task"`   // scrub, trim, sync, check, snapraid-runner, snapshot, …
 	// Tool takes the snapshots (task snapshot): zfs-auto-snapshot, sanoid,
 	// znapzend, zrepl, pyznap, or "zfs snapshot".
@@ -28,8 +32,12 @@ type Entry struct {
 	// (sanoid.conf); nil means every pool (or Pool).
 	Covers []Cover `json:"covers,omitempty"`
 	// Pool is the pool the entry names; "" means every pool of the engine
-	// (Debian's /usr/lib/zfs-linux/scrub, raid-check, …).
+	// (Debian's /usr/lib/zfs-linux/scrub, raid-check, zpool scrub -a, …).
+	// For btrfs it is the folder or device the command names.
 	Pool string `json:"pool,omitempty"`
+	// fsUUID is the Btrfs filesystem that folder or device is on, when it
+	// can be told.
+	fsUUID string
 	// Inert: the command points at a script that does not exist on this
 	// host, so the entry never does anything (e.g. a Debian path on EL).
 	Inert bool `json:"inert,omitempty"`
@@ -46,7 +54,9 @@ const Marker = "#packrat-disabled("
 var cronFiles = []string{"/var/spool/cron/root", "/var/spool/cron/crontabs/root", "/etc/crontab"}
 
 var (
-	zpoolCmd  = regexp.MustCompile(`\bzpool\s+(scrub|trim)\s+((?:-\S+\s+)*)([A-Za-z][A-Za-z0-9_.:-]*)`)
+	zpoolCmd  = regexp.MustCompile(`\bzpool\s+(scrub|trim)\s+([^;|&)>#%\n]*)`)
+	poolName  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]*$`)
+	btrfsCmd  = regexp.MustCompile(`\bbtrfs\s+scrub\s+start\s+([^;|&)>#%\n]*)`)
 	debianZFS = regexp.MustCompile(`(/usr/lib/zfs-linux/(scrub|trim))\b`)
 	// Options before the command, including those that take a value
 	// (snapraid -c /etc/snapraid.conf sync, --log FILE, -p 8).
@@ -59,7 +69,7 @@ var (
 	snapTools = regexp.MustCompile(`\b(zfs-auto-snapshot|sanoid|znapzend|zrepl|pyznap)\b`)
 )
 
-// Detect lists every schedule entry for ZFS, mdadm or SnapRAID.
+// Detect lists every schedule entry for ZFS, mdadm, Btrfs or SnapRAID.
 func Detect(r sys.Runner) []Entry {
 	var out []Entry
 	files := append([]string{}, cronFiles...)
@@ -100,7 +110,83 @@ func Detect(r sys.Runner) []Entry {
 			out[i].Covers = sanoidCovers(r)
 		}
 	}
+	filesystems(r, out)
 	return out
+}
+
+// filesystems finds which Btrfs filesystem each btrfs entry scrubs: the one
+// mounted at its folder or above it, now or by fstab, whichever is nearer.
+func filesystems(r sys.Runner, es []Entry) {
+	if !slices.ContainsFunc(es, func(e Entry) bool { return e.Engine == "btrfs" }) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	mounts, _ := storage.Mounts(ctx, r) // without it: by fstab, or the mount point itself
+	at := map[string]string{}
+	if b, err := r.ReadFile("/etc/fstab"); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if f := strings.Fields(l); len(f) >= 3 && !strings.HasPrefix(f[0], "#") {
+				id := strings.Trim(strings.TrimPrefix(strings.TrimPrefix(f[0], "/dev/disk/by-uuid/"), "UUID="), `"`)
+				if strings.HasPrefix(f[0], "/dev/") && id == f[0] || strings.Contains(id, "=") {
+					id = "" // some other filesystem: which one isn't known
+				}
+				at[sys.ShownMount(path.Clean(f[1]))] = id
+			}
+		}
+	}
+	for dir, m := range mounts {
+		at[dir] = m.UUID
+	}
+	for i := range es {
+		if es[i].Engine != "btrfs" {
+			continue
+		}
+		p := es[i].Pool
+		if id, ok := strings.CutPrefix(p, "/dev/disk/by-uuid/"); ok {
+			es[i].fsUUID = id
+			continue
+		}
+		if strings.HasPrefix(p, "/dev/") {
+			for _, m := range mounts {
+				if src, _, _ := strings.Cut(m.Source, "["); src == p {
+					es[i].fsUUID = m.UUID
+				}
+			}
+			continue
+		}
+		for d := p; ; d = path.Dir(d) {
+			if id, ok := at[d]; ok {
+				es[i].fsUUID = id
+				break
+			}
+			if d == "/" {
+				break
+			}
+		}
+	}
+}
+
+// args are the words after a command's name that aren't options; valued are
+// the options that take the next word. A quote ends the command (sh -c '…').
+func args(text string, valued ...string) (words, options []string) {
+	f := strings.Fields(text)
+	for i := 0; i < len(f); i++ {
+		w := strings.TrimLeft(f[i], `"'`)
+		bare := strings.TrimRight(w, `"'`)
+		if strings.HasPrefix(bare, "-") {
+			options = append(options, bare)
+			if slices.Contains(valued, bare) {
+				i++
+			}
+		} else if bare != "" {
+			words = append(words, bare)
+		}
+		if bare != w && w == f[i] {
+			break // closes a quote opened before the command
+		}
+	}
+	return words, options
 }
 
 // Directories of scripts cron runs: EL and Debian's cron.hourly…monthly
@@ -160,7 +246,24 @@ func isEnv(l string) bool {
 func match(text string, r sys.Runner) []Entry {
 	var out []Entry
 	for _, m := range zpoolCmd.FindAllStringSubmatch(text, -1) {
-		out = append(out, Entry{Engine: "zfs", Task: m[1], Pool: m[3]})
+		pools, options := args(m[2], "-r", "--rate", "-S", "-E")
+		if slices.Contains(options, "-a") || slices.Contains(options, "--all") {
+			out = append(out, Entry{Engine: "zfs", Task: m[1]})
+			continue
+		}
+		if m[1] == "trim" && len(pools) > 1 {
+			pools = pools[:1] // the rest are the pool's devices
+		}
+		for _, p := range pools {
+			if poolName.MatchString(p) {
+				out = append(out, Entry{Engine: "zfs", Task: m[1], Pool: p})
+			}
+		}
+	}
+	for _, m := range btrfsCmd.FindAllStringSubmatch(text, -1) {
+		if at, _ := args(m[1], "-c", "-n", "--limit"); len(at) > 0 && strings.HasPrefix(at[0], "/") {
+			out = append(out, Entry{Engine: "btrfs", Task: "scrub", Pool: sys.ShownMount(path.Clean(at[0]))})
+		}
 	}
 	if m := debianZFS.FindStringSubmatch(text); m != nil {
 		_, err := r.ModTime(m[1])
@@ -199,30 +302,51 @@ func timers(r sys.Runner) []Entry {
 			continue
 		}
 		seen[unit] = true
-		// The timer's Unit= names the service (zfs-scrub-monthly@tank.timer
-		// starts zfs-scrub@tank.service); by default it is the same name.
-		base, inst, tmpl := strings.TrimSuffix(unit, ".timer"), "", false
-		if name, i, ok := strings.Cut(base, "@"); ok {
-			inst, tmpl = i, true
-			base = name + "@"
+		out = append(out, timer(r, unit)...)
+	}
+	return out
+}
+
+// Timer lists what a timer runs, enabled or not: one Packrat turned off is
+// no longer in Detect's list.
+func Timer(r sys.Runner, unit string) []Entry {
+	out := timer(r, unit)
+	filesystems(r, out)
+	return out
+}
+
+func timer(r sys.Runner, unit string) []Entry {
+	var out []Entry
+	// The timer's Unit= names the service (zfs-scrub-monthly@tank.timer
+	// starts zfs-scrub@tank.service); by default it is the same name.
+	base, inst, tmpl := strings.TrimSuffix(unit, ".timer"), "", false
+	if name, i, ok := strings.Cut(base, "@"); ok {
+		inst, tmpl = i, true
+		base = name + "@"
+	}
+	svc := base + ".service"
+	if tmpl {
+		svc = base + inst + ".service"
+	}
+	if u := directive(r, unit, base+".timer", "Unit="); u != "" {
+		svc = strings.ReplaceAll(strings.ReplaceAll(u, "%i", inst), "%I", inst)
+	}
+	// the instance's own service file, if it has one, else the template's
+	// (#440)
+	lines, found := execStart(r, svc)
+	if n, i, ok := strings.Cut(strings.TrimSuffix(svc, ".service"), "@"); ok && i != "" {
+		inst = i
+		if !found {
+			lines, _ = execStart(r, n+"@.service")
 		}
-		svc := base + ".service"
-		if tmpl {
-			svc = base + inst + ".service"
-		}
-		if u := directive(r, unit, base+".timer", "Unit="); u != "" {
-			svc = strings.ReplaceAll(strings.ReplaceAll(u, "%i", inst), "%I", inst)
-		}
-		if n, i, ok := strings.Cut(strings.TrimSuffix(svc, ".service"), "@"); ok && i != "" {
-			svc, inst = n+"@.service", i
-		}
-		for _, line := range execStart(r, svc) {
-			line = strings.ReplaceAll(line, "%i", inst)
-			line = strings.ReplaceAll(line, "%I", inst)
-			for _, e := range match(line, r) {
-				e.Kind, e.Source, e.File, e.Text = "timer", unit, unit, line
-				out = append(out, e)
-			}
+	}
+	for _, line := range lines {
+		line = strings.ReplaceAll(line, "%i", inst)
+		line = strings.ReplaceAll(line, "%I", unescape(inst))
+		line = strings.ReplaceAll(line, "%f", "/"+strings.TrimPrefix(unescape(inst), "/"))
+		for _, e := range match(line, r) {
+			e.Kind, e.Source, e.File, e.Text = "timer", unit, unit, line
+			out = append(out, e)
 		}
 	}
 	return out
@@ -249,7 +373,29 @@ func directive(r sys.Runner, names ...string) string {
 	return ""
 }
 
-func execStart(r sys.Runner, svc string) []string {
+// unescape undoes systemd's escaping of an instance name: mnt-media is
+// mnt/media, and \x2d a dash.
+func unescape(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '-' {
+			b.WriteByte('/')
+			continue
+		}
+		if s[i] == '\\' && i+3 < len(s) && s[i+1] == 'x' {
+			if v, err := strconv.ParseUint(s[i+2:i+4], 16, 8); err == nil {
+				b.WriteByte(byte(v))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// execStart are a service file's commands, and whether there is such a file.
+func execStart(r sys.Runner, svc string) ([]string, bool) {
 	for _, dir := range []string{"/etc/systemd/system/", "/usr/lib/systemd/system/", "/lib/systemd/system/"} {
 		b, err := r.ReadFile(dir + svc)
 		if err != nil {
@@ -261,19 +407,48 @@ func execStart(r sys.Runner, svc string) []string {
 				out = append(out, strings.TrimLeft(v, "-@:+!"))
 			}
 		}
-		return out
+		return out, true
 	}
-	return nil
+	return nil, false
+}
+
+// Target is a pool to find schedules for.
+type Target struct {
+	Engine, Name string
+	// FSUUID and Mount are those of its Btrfs filesystem: a Btrfs pool's, or
+	// the one on an mdadm array. Either may be unknown.
+	FSUUID, Mount string
+}
+
+// Covered reports whether e maintains the pool.
+func (e Entry) Covered(t Target) bool {
+	if e.Task == "snapshot" {
+		return false
+	}
+	if e.Engine == "btrfs" && (t.Engine == "btrfs" || t.Engine == "mdadm") {
+		// its own mount point first: until it's mounted, what is above it is
+		// another filesystem
+		return t.Mount != "" && e.Pool == path.Clean(t.Mount) ||
+			e.fsUUID != "" && strings.EqualFold(e.fsUUID, t.FSUUID)
+	}
+	return e.Engine == t.Engine && (e.Pool == "" || e.Pool == t.Name)
 }
 
 // ForPool returns the entries that apply to one pool.
-func ForPool(es []Entry, engine, name string) []Entry {
+func ForPool(es []Entry, t Target) []Entry {
 	var out []Entry
 	for _, e := range es {
-		if e.Engine == engine && e.Task != "snapshot" && (e.Pool == "" || e.Pool == name) {
+		if e.Covered(t) {
 			out = append(out, e)
 		}
 	}
+	return out
+}
+
+// Parse lists what a cron line or a command runs.
+func Parse(r sys.Runner, text string) []Entry {
+	out := match(text, r)
+	filesystems(r, out)
 	return out
 }
 

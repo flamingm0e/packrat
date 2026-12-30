@@ -367,7 +367,7 @@ Many NAS boxes already scrub or sync from cron or a systemd timer. Packrat finds
 - the scripts cron runs: `/etc/cron.hourly`, `daily`, `weekly`, `monthly`, and any folder a cron line passes to `run-parts` (for example `/etc/periodic/daily`)
 - enabled systemd timers (following each timer to the service it starts)
 
-and recognizes `zpool scrub` / `zpool trim`, Debian's `/usr/lib/zfs-linux/scrub` and `trim` scripts, `snapraid sync|scrub|…` (with options such as `-c /etc/snapraid.conf`), `snapraid-runner`, and mdadm's `raid-check`, `checkarray` and `mdcheck`.
+and recognizes `zpool scrub` / `zpool trim` (for one pool, several, or all of them with `-a`), `btrfs scrub start` on the filesystem's folder or device (also for Btrfs on an mdadm array), Debian's `/usr/lib/zfs-linux/scrub` and `trim` scripts, `snapraid sync|scrub|…` (with options such as `-c /etc/snapraid.conf`), `snapraid-runner`, and mdadm's `raid-check`, `checkarray` and `mdcheck`.
 
 Packrat never edits scripts. If one of them maintains the pool, **Disable the old schedule** leaves it alone and says so; Packrat's maintenance waits until you remove those lines, then starts by itself within a minute.
 
@@ -384,6 +384,8 @@ If a pool has active schedules and you leave **Disable the old schedule** off, P
 
 - cron lines are commented out with a marker, `#packrat-disabled(<pool>) …`, and the whole file is first copied to `/etc/packrat/backup/`;
 - timers are turned off with `systemctl disable --now`.
+
+One line or timer can cover several pools, such as `zpool scrub tank archive`. Turning it off for one pool turns it off for all of them, so the plan names the others Packrat doesn't maintain: adopt those too, or schedule them yourself. When you stop managing a pool, a shared schedule stays off while Packrat still maintains another pool it covers.
 
 ```console
 $ sudo pkr pool scan
