@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -454,5 +455,39 @@ func TestRouteChangeRestartsForNewGlobals(t *testing.T) {
 	ch, _ = m.plan(ctx, q)
 	if last := ch.steps[len(ch.steps)-1].Cmd; !slices.Equal(last, []string{"systemctl", "reload", "caddy"}) {
 		t.Errorf("last step %q, want a reload", last)
+	}
+}
+
+// The apps offered start with what they answer, not what their port number
+// suggests (Frigate serves HTTPS on 8971); no answer keeps the guess. Off,
+// they aren't asked.
+func TestAppSchemes(t *testing.T) {
+	ctx := context.Background()
+	m, _ := rig(t, "ss-caddy.txt")
+	m.Containers = func(context.Context) ([]App, []Holder) {
+		return []App{{"frigate · 8971", "127.0.0.1:8971"}, {"plain · 8443", "https://127.0.0.1:8443"}, {"starting · 9443", "https://127.0.0.1:9443"}, {"jellyfin · 8096", "127.0.0.1:8096"}}, nil
+	}
+	var asked atomic.Int32
+	m.Probe = func(_ context.Context, addr string) string {
+		asked.Add(1)
+		return map[string]string{"127.0.0.1:8971": "https", "127.0.0.1:8443": "http", "127.0.0.1:8096": "http"}[addr]
+	}
+	if _, err := m.Read(ctx); err != nil || asked.Load() != 0 {
+		t.Fatalf("off: %v, asked %d times", err, asked.Load())
+	}
+	if err := m.Store.SaveProxy(&config.Proxy{On: true}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"https://127.0.0.1:8484", "https://127.0.0.1:8971", "127.0.0.1:8443", "https://127.0.0.1:9443", "127.0.0.1:8096"}
+	st, err := m.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range st.Apps {
+		got = append(got, a.To)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("apps: %v", got)
 	}
 }

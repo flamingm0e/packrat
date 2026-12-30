@@ -420,14 +420,14 @@ func (m *Manager) probe(ctx context.Context, port int) string {
 	if m.Probe != nil {
 		return m.Probe(ctx, port)
 	}
-	return probePort(ctx, "127.0.0.1:"+strconv.Itoa(port))
+	return ProbePort(ctx, "127.0.0.1:"+strconv.Itoa(port))
 }
 
-// probePort says whether addr answers HTTP or HTTPS: a port is a web page
+// ProbePort says whether addr answers HTTP or HTTPS: a port is a web page
 // only if it answers an HTTP request, in TLS or not (#278: a TLS handshake
 // alone is also IMAPS, LDAPS, MQTT over TLS). TLS is tried first: HTTPS
 // servers (Go's, nginx) answer a plain request with an HTTP error.
-func probePort(ctx context.Context, addr string) string {
+func ProbePort(ctx context.Context, addr string) string {
 	d := net.Dialer{Timeout: 1500 * time.Millisecond}
 	tctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	tc, err := (&tls.Dialer{NetDialer: &d, Config: &tls.Config{InsecureSkipVerify: true}}).DialContext(tctx, "tcp", addr) // #nosec G402: apps' own certificates are self-signed; this only asks whether HTTPS answers

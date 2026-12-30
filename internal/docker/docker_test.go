@@ -379,3 +379,22 @@ func TestHostNetworkPorts(t *testing.T) {
 		t.Errorf("reverse proxy apps = %+v", ps)
 	}
 }
+
+// Open links use what a port answers, not what its number suggests; no
+// answer keeps the guess.
+func TestSetSchemes(t *testing.T) {
+	ov := &Overview{Stacks: []Stack{{Name: "nvr", Containers: []Container{
+		{Name: "frigate", Web: []Web{{8971, "http"}, {5000, "http"}}},
+		{Name: "other", Web: []Web{{8443, "https"}, {9443, "https"}}},
+		{Name: "stopped"},
+	}}}}
+	(&Manager{}).SetSchemes(context.Background(), ov) // no Probe: as it was
+	m := &Manager{Probe: func(_ context.Context, addr string) string {
+		return map[string]string{"127.0.0.1:8971": "https", "127.0.0.1:5000": "http", "127.0.0.1:8443": "http"}[addr]
+	}}
+	m.SetSchemes(context.Background(), ov)
+	got := append(slices.Clone(ov.Stacks[0].Containers[0].Web), ov.Stacks[0].Containers[1].Web...)
+	if want := []Web{{8971, "https"}, {5000, "http"}, {8443, "http"}, {9443, "https"}}; !slices.Equal(got, want) {
+		t.Errorf("web = %v", got)
+	}
+}

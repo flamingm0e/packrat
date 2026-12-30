@@ -540,7 +540,8 @@ func main() {
 	}
 	shareMgr := &shares.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 10 * time.Minute}, Store: store, Platform: plat, Accounts: accMgr, WebPort: portOf(*listen)}
 	svMgr.Shares = shareMgr
-	dockerMgr = &docker.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 30 * time.Minute}, Platform: plat, Store: store, Inventory: invSvc.Get, LAN: shares.DefaultLAN, Jobs: runner, KV: jobStore}
+	prober := &apps.Prober{} // which ports answer HTTPS: the Docker page and the reverse proxy share it
+	dockerMgr = &docker.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 30 * time.Minute}, Platform: plat, Store: store, Inventory: invSvc.Get, LAN: shares.DefaultLAN, Jobs: runner, KV: jobStore, Probe: prober.Probe}
 	runner.StackReview, runner.StackStep = dockerMgr.Recheck, dockerMgr.StackStep
 	resticMgr.AppData = dockerMgr.AppData
 	covMgr = &coverage.Manager{Subvolumes: svMgr.All, Store: store, Inventory: invSvc.Get, Stacks: dockerMgr.AppData, Remotes: remoteMgr.List, KV: jobStore, LastCheck: resticMgr.LastCheck, Failing: jobStore.Failing,
@@ -645,7 +646,7 @@ func main() {
 	})
 	proxyMgr = &proxy.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 2 * time.Minute}, Platform: plat, Store: store, Jobs: runner,
 		HTTP: &http.Client{Timeout: 30 * time.Second}, KV: jobStore, Managing: func() bool { return !readOnlyNow() },
-		FirewallZone: wgMgr.FirewallZone, SelfPort: portOf(*listen),
+		FirewallZone: wgMgr.FirewallZone, SelfPort: portOf(*listen), Probe: prober.Probe,
 		Containers: func(ctx context.Context) ([]proxy.App, []proxy.Holder) {
 			var apps []proxy.App
 			web, held := dockerMgr.ProxyView(ctx)

@@ -31,6 +31,7 @@ func (s *Server) dockerOverview(w http.ResponseWriter, r *http.Request) {
 		writeDockerError(w, err)
 		return
 	}
+	s.Docker.SetSchemes(r.Context(), ov)
 	writeJSON(w, http.StatusOK, ov)
 }
 

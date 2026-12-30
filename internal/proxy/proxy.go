@@ -81,6 +81,10 @@ type Manager struct {
 	// without a program listening: no userland proxy). One call, since
 	// each asks Docker for every container.
 	Containers func(ctx context.Context) ([]App, []Holder)
+	// Probe says whether an address answers "http" or "https" ("":
+	// neither), so the apps offered start with what they really serve.
+	// nil: Containers' guess from the port number stays.
+	Probe func(ctx context.Context, addr string) string
 	// SelfPort is Packrat's own port (its web UI), offered as an app.
 	SelfPort int
 
@@ -193,8 +197,44 @@ func listeners(out string) []Holder {
 	return hs
 }
 
+// setSchemes makes each app's To start with https:// when the app answers
+// HTTPS, and not when it answers HTTP. One that answers neither keeps the
+// guess from its port number.
+func (m *Manager) setSchemes(ctx context.Context, apps []App) {
+	var wg sync.WaitGroup
+	for i := range apps {
+		wg.Add(1)
+		go func(a *App) {
+			defer wg.Done()
+			addr := strings.TrimPrefix(a.To, "https://")
+			switch m.Probe(ctx, addr) {
+			case "https":
+				a.To = "https://" + addr
+			case "http":
+				a.To = addr
+			}
+		}(&apps[i])
+	}
+	wg.Wait()
+}
+
 // Read reads the proxy's state. Read-only mode too.
 func (m *Manager) Read(ctx context.Context) (*Status, error) {
+	st, err := m.read(ctx)
+	// the apps are only offered while it's on
+	if err == nil && st.On && m.Probe != nil {
+		own := 0
+		if m.SelfPort > 0 {
+			own = 1 // Packrat itself, first: known to serve HTTPS
+		}
+		m.setSchemes(ctx, st.Apps[own:])
+	}
+	return st, err
+}
+
+// read is Read without asking the apps what they serve, which a plan
+// doesn't need.
+func (m *Manager) read(ctx context.Context) (*Status, error) {
 	c, err := m.Store.Proxy()
 	if err != nil {
 		return nil, err
@@ -428,7 +468,7 @@ type change struct {
 }
 
 func (m *Manager) plan(ctx context.Context, q Request) (*change, error) {
-	st, err := m.Read(ctx)
+	st, err := m.read(ctx)
 	if err != nil {
 		return nil, err
 	}

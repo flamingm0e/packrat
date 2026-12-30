@@ -273,12 +273,12 @@ func TestCandidates(t *testing.T) {
 func TestProbePort(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
-	if got := probePort(context.Background(), strings.TrimPrefix(srv.URL, "http://")); got != "http" {
+	if got := ProbePort(context.Background(), strings.TrimPrefix(srv.URL, "http://")); got != "http" {
 		t.Errorf("http server: %q", got)
 	}
 	tls := httptest.NewTLSServer(http.NotFoundHandler())
 	defer tls.Close()
-	if got := probePort(context.Background(), strings.TrimPrefix(tls.URL, "https://")); got != "https" {
+	if got := ProbePort(context.Background(), strings.TrimPrefix(tls.URL, "https://")); got != "https" {
 		t.Errorf("https server: %q", got)
 	}
 	// TLS that isn't HTTPS (#278): a handshake, then no HTTP reply
@@ -301,7 +301,7 @@ func TestProbePort(t *testing.T) {
 			}()
 		}
 	}()
-	if got := probePort(context.Background(), tlsLn.Addr().String()); got != "" {
+	if got := ProbePort(context.Background(), tlsLn.Addr().String()); got != "" {
 		t.Errorf("TLS, not HTTPS: %q", got)
 	}
 	// something that isn't HTTP: accepts and says nothing useful
@@ -320,7 +320,7 @@ func TestProbePort(t *testing.T) {
 			c.Close()
 		}
 	}()
-	if got := probePort(context.Background(), ln.Addr().String()); got != "" {
+	if got := ProbePort(context.Background(), ln.Addr().String()); got != "" {
 		t.Errorf("not http: %q", got)
 	}
 }

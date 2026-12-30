@@ -58,6 +58,10 @@ type Manager struct {
 	// without docker stats, which waits about a second for its samples.
 	// Nil: docker stats.
 	Usage func() map[string]Usage
+	// Probe says whether an address answers "http" or "https" ("":
+	// neither), for the Docker page's Open links (nil: they go by the port
+	// number).
+	Probe func(ctx context.Context, addr string) string
 	// Shared lists the shares and NFS exports in a folder (nil: none), so
 	// it isn't deleted under them.
 	Shared func(ctx context.Context, dir string) []string
@@ -230,7 +234,7 @@ type Mount struct {
 // opens at the NAS's name.
 type Web struct {
 	Port   int    `json:"port"`
-	Scheme string `json:"scheme"` // http, or https for 443, 8443 and 9443
+	Scheme string `json:"scheme"` // http, or https for 443, 8443 and 9443; SetSchemes asks the port
 }
 
 // webPorts lists the TCP ports published on every address (or a LAN
@@ -265,6 +269,30 @@ func webPorts(s string) []Web {
 		out = append(out, Web{Port: n, Scheme: scheme})
 	}
 	return out
+}
+
+// SetSchemes makes each web port's scheme what the port answers. One that
+// answers neither keeps the guess from its number. Only for what's shown:
+// plans don't need it.
+func (m *Manager) SetSchemes(ctx context.Context, ov *Overview) {
+	if m.Probe == nil || ov == nil {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, s := range ov.Stacks {
+		for _, c := range s.Containers {
+			for i := range c.Web {
+				wg.Add(1)
+				go func(w *Web) {
+					defer wg.Done()
+					if got := m.Probe(ctx, "127.0.0.1:"+strconv.Itoa(w.Port)); got != "" {
+						w.Scheme = got
+					}
+				}(&c.Web[i])
+			}
+		}
+	}
+	wg.Wait()
 }
 
 // Device is a host device passed to a service.

@@ -4383,7 +4383,7 @@ components:
               ports: { type: string }
               web:
                 type: array
-                description: "What Open offers: TCP ports published on every address (not loopback only), while it runs; opened at the NAS's name as scheme://host:port"
+                description: "What Open offers: TCP ports published on every address (not loopback only), while it runs; opened at the NAS's name as scheme://host:port. The scheme is what the port answers; one that doesn't answer goes by its number (443, 8443 and 9443: https)"
                 items:
                   type: object
                   properties:
