@@ -641,7 +641,7 @@ A Docker port bound to loopback can also block startup. If the install job fails
 
 The **reverse proxy** gives your apps friendly names with HTTPS: `jellyfin.home.example.org` instead of `192.168.1.10:8096`. Packrat runs **Caddy** on ports 80 and 443, passes each name on to its app, and keeps the certificates up to date. It's off until you turn it on.
 
-![The reverse proxy on, with nas.lan in front of Packrat's own web UI](images/network-proxy.png)
+![The reverse proxy on, with four names: two ask for a sign-in, one is Packrat's own web UI](images/network-proxy.png)
 
 **Turn on the reverse proxy…** shows the plan, then runs a job that installs Caddy from your distribution (EPEL on AlmaLinux, which Packrat enables if needed; Debian's and Fedora's own archives), writes `/etc/caddy/Caddyfile`, starts Caddy, and allows `http` and `https` while firewalld runs. Packrat **won't turn it on while another program holds port 80 or 443**, such as Nginx Proxy Manager in a container or a web server: the reverse proxy's panel names it instead. Keep using that one, or stop it first.
 
@@ -652,7 +652,7 @@ Once it's on, add a **name**, where it **goes to**, and its **certificate**:
 - **Public, proved with DNS:** a Let's Encrypt certificate without opening any port to the internet. Packrat proves the name with a short-lived DNS record at Cloudflare or DuckDNS, so the name can lead to the NAS's home address. Set up the provider first: see [Proving names with DNS](#proving-names-with-dns).
 - **Home only:** Caddy signs the name with its own certificate authority. **Download** its root certificate from the reverse proxy's panel (or `pkr proxy root --out FILE`) and install it once on each device as a trusted root; then they trust every home-only name. The name must lead to the NAS on your network: add it to your router's DNS.
 
-The list shows each name's certificate and until when it's valid (Caddy renews them by itself; Packrat renews the ones proved with DNS), or *not issued yet*. **Edit…** changes where a name goes or its certificate, after a review (`pkr proxy set NAME --to HOST:PORT`, or `--public`, `--home`, `--by-dns`); a new certificate kind gets its certificate again. **Remove…** stops serving a name. **Turn off…** stops Caddy and closes ports 80 and 443; the names are kept for when you turn it back on, and Caddy stays installed. Packrat rewrites the whole Caddyfile on each change, so don't edit it by hand.
+The list shows each name's certificate and until when it's valid (Caddy renews them by itself; Packrat renews the ones proved with DNS), or *not issued yet*. **Edit…** changes where a name goes, its certificate or its [sign-in](#sign-in-in-front-of-apps), after a review (`pkr proxy set NAME --to HOST:PORT`, or `--public`, `--home`, `--by-dns`); a new certificate kind gets its certificate again. **Remove the name…**, under **Edit…**, stops serving it. **Turn off…** stops Caddy and closes ports 80 and 443; the names are kept for when you turn it back on, and Caddy stays installed. Packrat rewrites the whole Caddyfile on each change, so don't edit it by hand.
 
 Caddy serves HTTP/1.1 and HTTP/2, not HTTP/3. With HTTP/3, browsers' connections to Caddy could go stale, and a page (Packrat's own, through its name) stopped loading until Caddy reloaded. A Caddyfile written by an earlier release is brought up to date once packratd starts, and Caddy restarts for it: a reload would keep HTTP/3's listener open. Every name is unreachable for about a second. Packrat sees who signs in through a name as the computer Caddy forwards, so each one has its own [failed-login limit](web-ui.md#logging-in).
 
@@ -732,6 +732,97 @@ nas.lan                  https://127.0.0.1:8484  home only · valid to 14 Dec 20
 photos.home.duckdns.org  127.0.0.1:2283          public, by DNS · valid to 13 Mar 2027
 
 Names proved with DNS: DuckDNS, with its own token.
+```
+
+### Sign-in in front of apps
+
+For apps without a login of their own, or with one you'd rather not use: a name can ask for a sign-in with [Pocket ID](https://pocket-id.org), or another OpenID Connect provider, before it opens the app. You choose for each name, and who may open it. The names can be on any domains, home-only names too.
+
+Packrat runs **oauth2-proxy** for this: it downloads its release from GitHub (`github.com/oauth2-proxy/oauth2-proxy`), checks it against the checksum Packrat has for it, and runs it as `packrat-signin.service`, a user of its own with no privileges that listens on the NAS itself only (`127.0.0.1:41800`). Packrat updates it with its own releases.
+
+#### Set it up
+
+![The form for sign-in in front of apps, with the callback URLs to add in Pocket ID](images/network-proxy-signin.png)
+
+Under **Sign-in in front of apps**, **Set up…**:
+
+1. Pick the **Provider** and give **its address** (`https://id.example.com`). The NAS must trust its certificate, so a *home only* name from this reverse proxy won't do for it.
+2. In Pocket ID, add an OIDC client with the callback URLs Packrat shows, and turn on PKCE. There's one for each domain your names are on, with a wildcard (`https://*.home.example.org/oauth2/callback`). Another provider gets one for each name. When you later add a name on a new domain, the review says which callback it needs.
+3. Copy the client's **Client ID** and **Client secret** into Packrat.
+4. **A sign-in lasts** 24 hours to 30 days. Someone you remove in Pocket ID, or from a group, can still open the apps until this ends.
+5. **API key** (optional, Pocket ID only): lets you pick groups and people from a list. Give it only `users:read` and `groups:read`. Without it, you type them.
+
+**In Pocket ID, email addresses must be verified.** Only people whose address is verified can sign in, and Pocket ID doesn't verify any, or show that it hasn't, until you turn that on: in its email settings, set **Email verification** to **Optional** (this needs a mail server set up there). Then, under **Users**, open each person and tick **Email address is verified**. With an API key, Packrat names the people whose address isn't, here and on each name.
+
+6. **Phone app's client ID** (optional): for an app that signs in with the provider itself, [below](#phone-apps-that-sign-in-themselves).
+
+**Check and review** asks the provider whether it answers, then shows the plan; it runs as a job. No name asks for a sign-in yet.
+
+#### Ask for it on a name
+
+![A name's settings: it requires a sign-in, for one group and one person](images/network-proxy-rule.png)
+
+**Edit…** on a name, then **Require sign-in**:
+
+- **Who may open it:** the groups and people you pick (being in one of the groups, or being one of the people, is enough), or **anyone** the provider lets sign in. People are matched by email address, which must be [verified in Pocket ID](#set-it-up); Packrat warns about those who aren't.
+- **Tell the app who signed in:** for apps that can take a login from a proxy (*proxy authentication*, *header* or *trusted header* login), so nobody signs in twice. The app gets the username in `Remote-User`, or the header it wants (`X-WebAuth-User` for Grafana, say), with `Remote-Email` and `Remote-Groups`. Turn it on in the app too. These headers from a visitor are removed.
+- **Paths that skip sign-in:** for an app's own API or a mobile app (`/api/webhook/*`). Anyone who reaches the name can open these.
+
+Whoever isn't signed in is sent to the provider and then back to the page they asked for. Someone signed in who may not open the app sees a page that says so, with a way to sign in as someone else. To sign out of an app's name, open `/oauth2/sign_out` on it.
+
+**If signing in fails**, a page headed *Signing in didn't work* gives the reason: an email address that isn't verified (with what to do in Pocket ID), a sign-in that took too long or blocked cookies, or the provider's own words when it refused. For anything else, look in the log of the sign-in service: `sudo pkr logs --service packrat-signin`.
+
+What it can't do:
+
+- **The app's own port skips the sign-in.** If a container's port is open on your network, `http://192.168.1.10:8080` still opens it without one, and whoever does so can claim to be any user. Packrat warns and says how to publish the port on the NAS only (`127.0.0.1:8080:…` in the compose file).
+- **An app that insists on its own login** asks a second time.
+- **Mobile apps and API clients** often can't open a sign-in page: they get `401`. If the app can sign in with the provider itself, give Packrat [its client ID](#phone-apps-that-sign-in-themselves). Otherwise give it a path that skips the sign-in, or leave the name without one.
+- **An app with OpenID Connect of its own** is better connected to the provider directly.
+- `/oauth2/` on such a name belongs to the sign-in: the app's own pages there can't be reached.
+- Names that go to Packrat itself keep Packrat's own login, and the provider's own name can't ask for a sign-in.
+
+#### Phone apps that sign in themselves
+
+An app made for it can sign in with the provider in the phone's browser, where passkeys work, and send the ID token it gets with each request (`Authorization: Bearer …`):
+
+1. In Pocket ID, add another OIDC client for the app, with the callback URL the app names. Make it a **public client**: an app can't keep a secret. If you limit clients to groups there, allow this one the same groups.
+2. Put its client ID in **Phone app's client ID**, or use `--app-client`.
+
+The rules stay the same: the app opens only the names its user may open, and the apps behind them are told who it is as usual. The token isn't passed on to them.
+
+- **One client opens every name** that requires a sign-in, for the people each is open to. Only add an app you trust with that.
+- **How long it lasts** is up to the provider, not to **A sign-in lasts**: a token runs out soon (an hour with Pocket ID), and the app gets a new one for as long as the provider lets it. Someone you remove there loses access when their last token runs out.
+- To stop it, empty the field or use `--app-client none`.
+
+**If the provider doesn't answer**, the panel says so: nobody new can sign in, and people already signed in can go on until their sign-in ends. If the sign-in service itself stops, those names are closed to everyone until it runs again; they never open by themselves.
+
+**Turn off…** removes oauth2-proxy and the saved secrets. It's refused while a name requires a sign-in, so that no app opens to everyone by surprise.
+
+**Before going back to a Packrat release without this feature**, remove the names that require a sign-in: an older release doesn't know the setting, and opens them to everyone as soon as it starts.
+
+```console
+$ sudo pkr proxy signin set https://id.example.com --client-id 9c7bdef1-8bcf-42e4-af3d-39aff3e63d62 --api-key
+$ sudo pkr proxy signin people
+GROUP         NAME    PEOPLE
+group:family  Family  1
+
+PERSON             NAME
+alex@example.com   Alex
+robin@example.com  Robin
+sam@example.com    Sam
+$ sudo pkr proxy set cameras.example.net --signin group:family,robin@example.com --tell-user
+$ sudo pkr proxy set photos.home.example.org --signin anyone
+$ sudo pkr proxy
+Reverse proxy  on
+
+NAME                     GOES TO                 CERTIFICATE                       SIGN-IN
+id.example.com           127.0.0.1:1411          home only · valid to 31 Dec 2026  not asked
+cameras.example.net      127.0.0.1:8081          home only · valid to 31 Dec 2026  group family, robin@example.com
+photos.home.example.org  127.0.0.1:8080          home only · valid to 31 Dec 2026  anyone who can sign in
+nas.home.example.org     https://127.0.0.1:8484  home only · valid to 31 Dec 2026  Packrat's own
+
+Sign-in: https://id.example.com, running. More: pkr proxy signin
+$ sudo pkr proxy set photos.home.example.org --no-signin
 ```
 
 ## Pangolin
@@ -893,6 +984,7 @@ The screenshots come from the dev VM with its extra ports (`dev/vm/add-nics.sh`)
 - **WireGuard server:** `pkr wireguard setup --endpoint home.example.net` and two devices (`pkr wireguard peer add phone`, `laptop`). Never take it with dynamic DNS on: it shows the network's real public address.
 - **A connection to another site:** `offsite`, connected and kept, from the stand-in site of `dev/vm/scenarios/wg-site.sh` (`pkr wireguard connect offsite --conf /root/site/offsite.conf`, then `pkr wireguard keep offsite`).
 - **The reverse proxy:** on with one name (`pkr proxy on --wait`, then `pkr proxy add nas.lan --to https://127.0.0.1:8484 --home`), and a name proved with DNS. The VM can't prove a real name, so for the shots the provider is DuckDNS with a dummy token, and the name's certificate file is a self-signed stand-in in Packrat's format (key, then certificate) at `/etc/caddy/packrat/NAME.pem`. `network-proxy-dns` opens the provider's form.
+- **Sign-in in front of apps** (`network-proxy-signin` before it's set up, then `network-proxy-rule`): a Pocket ID on port 1411 of the VM with the people Alex, Robin and Sam and the group Family, the names `id.example.com`, `cameras.example.net` (whoami), `photos.home.example.org` and `nas.home.example.org`, all home-only and in the VM's `/etc/hosts`, with Caddy's root trusted by the VM; then `pkr proxy signin set https://id.example.com --client-id ID --api-key` and `pkr proxy set cameras.example.net --signin group:family,robin@example.com --tell-user`.
 - **Pangolin:** connected to a test Pangolin server: `dev/vm/scenarios/pangolin.sh` (Pangolin, Gerbil and Traefik in Docker on ports 9443, 9080 and UDP 51830, names under `example.test` with a test certificate authority the VM trusts, an organization `home`, a site `vault-01` and an API key, then `pkr pangolin connect` and `pkr pangolin key`), publishing `photos` (sign-in on), `media` and `packrat` (Packrat's web UI, sign-in off: flagged). `network-pangolin-publish` opens **Publish an app…** with a reverse proxy name. `network-pangolin-outside`: after `pkr pangolin disconnect`, the same site run by hand: Newt 1.22.2 in `/usr/local/bin/newt` (its checksum checked), `/etc/newt/newt.env` (root only) with the site's `NEWT_ID`, `NEWT_SECRET` and `PANGOLIN_ENDPOINT` from `/srv/pangolin/test.env`, and a `newt.service` running it as root with that env file, enabled and started; then `pkr pangolin key` again. Take the other Pangolin shots before it, or after a `pkr pangolin take-over`.
 - **The bond:** made for `network`, `network-static` and the others (`pkr net bond bond0 --ports eth1,eth2 --mode active-backup --dhcp`, then `keep`), and taken apart for `network-bond` and `network-vlan`. A kept change shows a note at the top for 10 minutes; `systemctl restart packratd` on the VM clears it before a screenshot.
 

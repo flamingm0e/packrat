@@ -427,7 +427,7 @@ func (j *job) proxy(name string) error {
 	if err != nil {
 		return err
 	}
-	if err := j.copyIn(sys.ProxyDNSToken, sys.ACMEAccountKey); err != nil {
+	if err := j.copyIn(sys.ProxyDNSToken, sys.ACMEAccountKey, sys.SigninSecret, sys.SigninCookie, sys.SigninKey); err != nil {
 		return err
 	}
 	// Caddy's authority waits until Caddy (and its user) is installed

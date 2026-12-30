@@ -432,6 +432,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/v1/proxy", s.getProxy)
 		mux.HandleFunc("POST /api/v1/proxy/plan", s.planProxy)
 		mux.HandleFunc("POST /api/v1/proxy/apply", s.changes(s.applyProxy))
+		mux.HandleFunc("GET /api/v1/proxy/people", s.getProxyPeople)
 		mux.HandleFunc("GET /api/v1/proxy/root.crt", s.proxyRoot)
 		mux.HandleFunc("POST /api/v1/proxy/dns", s.changes(s.setProxyDNS))
 		mux.HandleFunc("POST /api/v1/proxy/renew", s.changes(s.renewProxy))

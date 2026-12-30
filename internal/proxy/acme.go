@@ -440,6 +440,7 @@ func (m *Manager) Renew(ctx context.Context, force ...string) {
 		m.publish(r, cert, err)
 	}
 	m.serve(ctx)
+	m.refreshSignin(ctx)
 }
 
 // publish writes a new certificate and the attempt, if the name is still

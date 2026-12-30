@@ -124,7 +124,7 @@ With `--json`, `add` and `login` answer the login too: the password is in that a
 | [`pkr net`](#pkr-net) | Network ports and bonds; change addresses, DNS and MTU, make and take apart bonds (60-second rollback); who is connected (`pkr net clients`) |
 | [`pkr wireguard [setup\|peer add\|peer remove\|remove]`](#pkr-wireguard) | The WireGuard server: set it up, add a device (its config, once), remove one |
 | [`pkr wireguard connections\|install\|connect\|keep\|undo\|disconnect\|reconnect\|remove-connection`](#pkr-wireguard) | Connections to other sites: the NAS as a WireGuard client, split tunnel only, with a 60-second rollback |
-| [`pkr proxy [on\|off\|add\|set\|remove\|dns\|renew\|root]`](#pkr-proxy) | The reverse proxy (Caddy): names for apps, with certificates |
+| [`pkr proxy [on\|off\|add\|set\|remove\|dns\|signin\|renew\|root]`](#pkr-proxy) | The reverse proxy (Caddy): names for apps, with certificates and a sign-in in front |
 | [`pkr ddns [set\|update\|off]`](#pkr-ddns) | Dynamic DNS: keep a name pointing at the public address |
 | [`pkr tailscale [setup\|up\|share\|down\|remove]`](#pkr-tailscale) | Remote access with Tailscale: set it up, sign in (a link or an auth key), share networks or be an exit node, disconnect, remove |
 | [`pkr zerotier [peers\|setup\|join\|set\|leave\|remove]`](#pkr-zerotier) | Remote access with ZeroTier: set it up, join networks, their routes and DNS, peers, leave, remove |
@@ -2030,17 +2030,36 @@ pkr proxy add NAME --to HOST:PORT [--home|--by-dns]
                                         --by-dns: Let's Encrypt, proved with a DNS record (no open ports)
 pkr proxy set NAME [--to HOST:PORT] [--public|--home|--by-dns]
                                         change where a name goes, or its certificate (what's left out stays)
+pkr proxy add|set NAME … --signin WHO   ask for a sign-in before the app opens. WHO: group:NAME and email
+                                        addresses, with commas between them, or anyone (who can sign in)
+      [--tell-user] [--user-header H]   tell the app who signed in; H: the header for the username
+                                        (Remote-User if not given)
+      [--skip-paths PATHS]              paths that need no sign-in, with commas (/api/webhook/*)
+pkr proxy set NAME --no-signin          stop asking for a sign-in
 pkr proxy remove NAME                   stop serving a name
+pkr proxy signin                        how signing in is set up, and the callback addresses for the provider
+pkr proxy signin set URL --client-id ID [--app-client ID|none] [--lasts 24h…30d]
+                 [--provider pocket-id|oidc] [--api-key|--no-api-key] [--wait]
+                                        set it up or change it, as a job (asks for the client's secret; empty
+                                        keeps the saved one); --lasts: how long a sign-in lasts (24h);
+                                        --provider oidc: another OpenID Connect provider;
+                                        --app-client: a phone app's own client at the provider, whose
+                                        tokens count as a sign-in (none: no longer);
+                                        --api-key: also ask for a Pocket ID API key, to list groups and people
+pkr proxy signin people                 Pocket ID's groups and people (needs the API key)
+pkr proxy signin off                    take it away; refused while a name asks for a sign-in
 pkr proxy dns cloudflare|duckdns [--same-as-ddns]
                                         the DNS provider that proves names (asks for its token;
                                         --same-as-ddns: use Dynamic DNS's)
 pkr proxy dns off                       stop proving names with DNS and remove the token
 pkr proxy renew NAME                    get a name's certificate (proved with DNS) now, even after a failure
 pkr proxy root [--out FILE]             Caddy's root certificate, for devices to trust the home-only names
-                                        on, off, add, set, remove: [--dry-run] [--yes]
+                                        on, off, add, set, remove, signin set, signin off: [--dry-run] [--yes]
 ```
 
-See [Reverse proxy](network.md#reverse-proxy).
+`--signin` replaces the name's whole rule: give the groups, people, `--tell-user` and `--skip-paths` it should have.
+
+See [Reverse proxy](network.md#reverse-proxy) and [Sign-in in front of apps](network.md#sign-in-in-front-of-apps).
 
 ### pkr tailscale
 

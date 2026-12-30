@@ -303,6 +303,7 @@ export const api = {
 	proxyPlan: (q) => post('/api/v1/proxy/plan', q),
 	proxyApply: (q) => post('/api/v1/proxy/apply', q),
 	proxyDNS: (q) => post('/api/v1/proxy/dns', q),
+	proxyPeople: () => get('/api/v1/proxy/people'),
 	proxyRenew: (name) => post('/api/v1/proxy/renew', { name }),
 	ddns: () => get('/api/v1/ddns'),
 	ddnsSet: (q) => post('/api/v1/ddns', q),

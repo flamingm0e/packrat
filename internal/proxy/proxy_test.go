@@ -465,7 +465,7 @@ func TestAppSchemes(t *testing.T) {
 	ctx := context.Background()
 	m, _ := rig(t, "ss-caddy.txt")
 	m.Containers = func(context.Context) ([]App, []Holder) {
-		return []App{{"frigate · 8971", "127.0.0.1:8971"}, {"plain · 8443", "https://127.0.0.1:8443"}, {"starting · 9443", "https://127.0.0.1:9443"}, {"jellyfin · 8096", "127.0.0.1:8096"}}, nil
+		return []App{{Label: "frigate · 8971", To: "127.0.0.1:8971"}, {Label: "plain · 8443", To: "https://127.0.0.1:8443"}, {Label: "starting · 9443", To: "https://127.0.0.1:9443"}, {Label: "jellyfin · 8096", To: "127.0.0.1:8096"}}, nil
 	}
 	var asked atomic.Int32
 	m.Probe = func(_ context.Context, addr string) string {

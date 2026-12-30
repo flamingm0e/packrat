@@ -84,6 +84,9 @@ func AllowedWrite(name string, args []string) error {
 	if wireguardWrite(name, args) {
 		return nil // the WireGuard server: see wireguard.go
 	}
+	if signinWrite(name, args) {
+		return nil // sign-in in front of apps, oauth2-proxy: see proxysignin.go
+	}
 	if caddyWrite(name, args) {
 		return nil // the reverse proxy: see caddy.go
 	}
@@ -103,7 +106,7 @@ func AllowedWrite(name string, args []string) error {
 		return nil // system updates: see updates.go
 	}
 	if name == "systemd-run" {
-		if inner, ok := jobUnit(args); ok && (diskJobCommand(inner) || toolCommand(inner) || RcloneCopyCommand(inner) || tailscaleJobCommand(inner) || zeroTierJobCommand(inner) || netBirdJobCommand(inner) || newtJobCommand(inner) || beszelJobCommand(inner) || wireguardJobCommand(inner) || caddyJobCommand(inner) || stackJobCommand(inner)) {
+		if inner, ok := jobUnit(args); ok && (diskJobCommand(inner) || toolCommand(inner) || RcloneCopyCommand(inner) || tailscaleJobCommand(inner) || zeroTierJobCommand(inner) || netBirdJobCommand(inner) || newtJobCommand(inner) || beszelJobCommand(inner) || wireguardJobCommand(inner) || caddyJobCommand(inner) || signinJobCommand(inner) || stackJobCommand(inner)) {
 			return nil
 		}
 	}
@@ -814,6 +817,9 @@ func AllowedFile(p string) error {
 	if newtFile(p) { // Newt's checksum and its service (Pangolin)
 		return nil
 	}
+	if signinFile(p) { // oauth2-proxy's checksum and its service
+		return nil
+	}
 	if CaddyCertPath(p) { // a certificate Packrat got for a name proved with DNS
 		return nil
 	}
@@ -1004,6 +1010,9 @@ func Allowed(name string, args []string) error {
 	}
 	if quotaRead(name, args) {
 		return nil // what each user's files take on a dataset: see quota.go
+	}
+	if signinRead(name, args) {
+		return nil // oauth2-proxy's version and its service: see proxysignin.go
 	}
 	if caddyRead(name, args) {
 		return nil // the reverse proxy: ports 80 and 443, Caddy running: see caddy.go

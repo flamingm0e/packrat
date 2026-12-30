@@ -17,7 +17,7 @@ var Groups = [][2]string{{"storage", "Storage"}, {"backups", "Backups"}, {"sync"
 
 // systemTasks are the tasks of the system group (an update is one by its kind).
 var systemTasks = []string{"install-tools", "install-tailscale", "remove-tailscale", "install-zerotier", "remove-zerotier",
-	"install-netbird", "remove-netbird", "install-newt", "install-beszel", "install-wireguard", "install-caddy"}
+	"install-netbird", "remove-netbird", "install-newt", "install-beszel", "install-wireguard", "install-caddy", "install-signin"}
 
 // Group is where a job comes from: storage (pool maintenance, SMART),
 // backups (snapshot plans, restic, replication), sync (sync jobs), disks (add, replace,
@@ -62,7 +62,7 @@ func From(j *Job) (string, string) {
 		if j.Task == "install-tailscale" || j.Task == "remove-tailscale" || j.Task == "install-zerotier" || j.Task == "remove-zerotier" || j.Task == "install-netbird" || j.Task == "remove-netbird" || j.Task == "install-wireguard" {
 			return "Network › Remote access", "/network"
 		}
-		if j.Task == "install-caddy" {
+		if j.Task == "install-caddy" || j.Task == "install-signin" {
 			return "Network › Reverse proxy", "/network"
 		}
 		if j.Task == "install-newt" {

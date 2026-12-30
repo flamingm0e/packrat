@@ -32,7 +32,7 @@ Packrat keeps its settings as plain files in `/etc/packrat`. `packratd` writes t
 | `wireguard-connections.toml` | Connections to other sites (the NAS as a WireGuard client): name, interface, the other side, networks, state. Public data only: each private key is in `/etc/wireguard/wgN.conf`, root only |
 | `known_hosts` | SSH host keys trusted for sync jobs |
 | `known_hosts.d/` | A linked system's SSH host keys, from the link, one file for each system this NAS sends copies to |
-| `secrets/` | Everything secret, never in the files above (folder 0700, files 0600): rsync daemon passwords (`rsync-<job>`), restic repository passwords and keys (`restic-<repository>.password`, `.env`, `.cacert`), Borg repository passphrases and settings (`borg-<repository>.password`, `.env`), the rclone remotes (`rclone.conf`), the Dynamic DNS token (`ddns.token`), the reverse proxy's DNS token and Let's Encrypt account key (`proxy-dns.token`, `acme-account.key`), the Pangolin site's endpoint, ID and secret for Newt (`pangolin.env`) and Pangolin's API key (`pangolin-api.key`), the Beszel hub's key and the system's token for the agent (`beszel.env`), the release feed token (`release-feed.token`) |
+| `secrets/` | Everything secret, never in the files above (folder 0700, files 0600): rsync daemon passwords (`rsync-<job>`), restic repository passwords and keys (`restic-<repository>.password`, `.env`, `.cacert`), Borg repository passphrases and settings (`borg-<repository>.password`, `.env`), the rclone remotes (`rclone.conf`), the Dynamic DNS token (`ddns.token`), the reverse proxy's DNS token and Let's Encrypt account key (`proxy-dns.token`, `acme-account.key`), the sign-in in front of apps (`proxy-signin.secret`: the client's secret; `proxy-signin.cookie`: encrypts the session cookies; `proxy-signin.key`: Pocket ID's API key; `proxy-signin.cfg`: oauth2-proxy's settings and `proxy-signin.html`: its page for a sign-in that fails, both written by Packrat), the Pangolin site's endpoint, ID and secret for Newt (`pangolin.env`) and Pangolin's API key (`pangolin-api.key`), the Beszel hub's key and the system's token for the agent (`beszel.env`), the release feed token (`release-feed.token`) |
 | `staging/smb.conf` | The next `smb.conf`, checked with `testparm` before it replaces the real one |
 | `tls/cert.pem`, `tls/key.pem` | The HTTPS certificate Packrat made on first start |
 | `keys/` | Encryption keys for datasets created with **Key file** encryption, one per dataset (folder 0700, files 0400; see [Datasets](datasets.md#create-a-dataset)); keep a copy elsewhere. Also `sync_ed25519`, the SSH key sync jobs and replication use, and `copies_<system>`, one for each linked system this NAS sends copies to |
@@ -495,6 +495,8 @@ Linked systems ([Linked systems](systems.md)). Mode 0600: it holds the tokens. E
 
 The reverse proxy ([Network](network.md)): whether it's `on`, and each `[[route]]`, a name and where it goes (`to`: `host:port`, or `https://host:port` for an app that serves HTTPS itself), with how it gets its certificate (`cert`: `public`, `dns` or `home`). `[dns]` is how names are proved with a DNS record (`provider`: `cloudflare` or `duckdns`; `same_as_ddns` uses Dynamic DNS's token). The token is in `secrets/proxy-dns.token`.
 
+`[signin]` is the provider for the [sign-in in front of apps](network.md#sign-in-in-front-of-apps): `provider` (`pocket-id` or `oidc`), `issuer` (its address), `client_id` and `hours`, how long a sign-in lasts. `[route.signin]` makes a name ask for it: `groups` and `people` (email addresses), or `anyone = true`; `tell` tells the app who signed in, with the username in `header`; `skip` lists the paths that need no sign-in. A route without it is open to whoever reaches the name.
+
 ```toml
 on = true
 [[route]]
@@ -502,6 +504,14 @@ on = true
   to = "127.0.0.1:8096"
   cert = "dns"
   added = 2026-12-13T19:02:11Z
+  [route.signin]
+    groups = ["family"]
+    people = ["robin@example.com"]
+[signin]
+  provider = "pocket-id"
+  issuer = "https://id.example.com"
+  client_id = "9c7bdef1-8bcf-42e4-af3d-39aff3e63d62"
+  hours = 24
 [dns]
   provider = "cloudflare"
 ```

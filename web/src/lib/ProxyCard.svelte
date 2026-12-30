@@ -4,16 +4,21 @@
 	// another program holds port 80 or 443; names for apps, each with a
 	// public (Let's Encrypt) or a home-only (Caddy's own) certificate.
 	// Public names can be proved with DNS instead (owner, 2026-12-13):
-	// Packrat gets their certificates itself, no open ports.
+	// Packrat gets their certificates itself, no open ports. A name can ask
+	// for a sign-in first (Phase 25; design canvas/proxy-signin).
 	import LogLink from '#lib/LogLink.svelte';
 	import { api, applyReviewed, changedNote, apiPath } from './api.js';
 	import { poll } from './poll.js';
+	import ProxyRule from './ProxyRule.svelte';
+	import ProxySignin from './ProxySignin.svelte';
+	import { noRule, ruleOf, ruleQuery, ruleReady, ruleFlags, whoText } from './proxysignin.js';
 
 	let { readOnly = false, onchange = () => {} } = $props();
 	let px = $state(null), plan = $state(null), pending = $state(null), busy = $state(false), err = $state('');
 	let name = $state(''), to = $state(''), other = $state(''), cert = $state('public');
 	// editing a name: where it goes and its certificate (owner, 2026-12-14)
 	let editing = $state(''), eTo = $state(''), eOther = $state(''), eCert = $state('public');
+	let rule = $state(noRule()), eRule = $state(noRule()), was = $state(''), signinForm = $state(null);
 	let dnsEdit = $state(false), dnsProvider = $state('cloudflare'), dnsToken = $state(''), dnsSame = $state(false);
 
 	async function load() {
@@ -41,8 +46,9 @@
 		try {
 			const { replanned, gone } = await applyReviewed(api.proxyPlan, api.proxyApply, pending, plan);
 			if (replanned || gone) { plan = replanned ?? null; if (gone) { err = gone; pending = null; } await load(); return; }
-			if (pending.action === 'add') { name = ''; other = ''; }
+			if (pending.action === 'add') { name = ''; other = ''; rule = noRule(); }
 			if (pending.action === 'set') editing = '';
+			if (pending.action === 'signin') signinForm = null;
 			plan = null; pending = null;
 			await load(); onchange();
 		} catch (e) { err = e.message; } finally { busy = false; }
@@ -72,13 +78,18 @@
 		return `${kind} · not issued yet`;
 	}
 	const until = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-	const label = { on: 'Turn on the reverse proxy', off: 'Turn off the reverse proxy', add: 'Add the name', set: 'Save the change', remove: 'Remove the name' };
+	const label = { on: 'Turn on the reverse proxy', off: 'Turn off the reverse proxy', add: 'Add the name', set: 'Save the change', remove: 'Remove the name', signin: 'Set up sign-in', 'signin-off': 'Turn off sign-in' };
 	function edit(r) {
-		editing = r.name; eCert = r.cert;
+		editing = r.name; eCert = r.cert; eRule = ruleOf(r.signin); was = JSON.stringify(ruleQuery(eRule));
 		const known = px.apps.some((a) => a.to === r.to);
 		eTo = known ? r.to : '__other'; eOther = known ? '' : r.to;
 	}
 	const eTarget = $derived(eTo === '__other' ? eOther.trim() : eTo);
+	const ruled = $derived(JSON.stringify(ruleQuery(eRule)) !== was);
+	const certFlag = { public: '--public', dns: '--by-dns', home: '--home' };
+	const signed = $derived((px?.routes ?? []).filter((r) => r.signin));
+	const down = $derived(px?.signin && signed.length > 0 && !px.job && (!px.signin.running || px.signin.answers === false));
+	const selfPort = $derived(px?.apps.find((a) => a.label.startsWith('Packrat '))?.to);
 </script>
 
 {#if px}
@@ -95,6 +106,11 @@
 		<p class="note warn"><strong>Another program uses port 80 or 443:</strong> {#each holders as h, i (i)}{i ? ', ' : ''}{#if h.service}<span class="mono">{h.service}</span>{h.stack ? ' (a container in the stack ' : ' (a container'}{#if h.stack}<span class="mono">{h.stack}</span>{/if}){:else}<span class="mono">{h.program || 'a program'}</span>{/if} on {h.ports.join(' and ')}{/each}. {px.on ? 'Caddy can’t serve names while it does.' : 'Packrat won’t start its proxy beside it: keep using that one, or stop it first.'}</p>
 	{/if}
 
+	{#if down && !plan}
+		<p class="note err" role="alert"><strong>{px.signin.running ? `${px.signin.provider === 'pocket-id' ? 'Pocket ID' : 'The sign-in provider'} doesn’t answer.` : 'The sign-in service isn’t running.'}</strong>
+			{#if px.signin.running}Nobody new can sign in to {signed.map((r) => r.name).join(', ')}. People already signed in can go on until their sign-in ends. Those names stay closed to everyone else.{:else}{signed.map((r) => r.name).join(', ')} {signed.length === 1 ? 'is' : 'are'} closed to everyone until it runs again. <LogLink service="packrat-signin">Its log</LogLink>{/if}</p>
+	{/if}
+
 	{#if plan}
 		<div class="stack">
 			<h3>{label[plan.action]}: the plan</h3>
@@ -106,7 +122,7 @@
 				<span class="mono small muted">{plan.pkr}</span>
 				<span class="spacer"></span>
 				<button class="btn" onclick={() => { plan = null; pending = null; }}>Cancel</button>
-				<button class={plan.action === 'off' || plan.action === 'remove' ? 'btn danger' : 'primary'} disabled={busy || readOnly} onclick={apply}>{busy ? 'Working…' : label[plan.action]}</button>
+				<button class={plan.action === 'off' || plan.action === 'remove' || plan.action === 'signin-off' ? 'btn danger' : 'primary'} disabled={busy || readOnly} onclick={apply}>{busy ? 'Working…' : label[plan.action]}</button>
 			</div>
 			{#if readOnly}<p class="small muted" style="margin: 0">Read-only mode: switch to managing to apply it.</p>{/if}
 		</div>
@@ -119,34 +135,44 @@
 		<p class="small muted mono" style="margin: 0">pkr proxy on</p>
 	{:else}
 		<div class="routes">
-			<div class="rh"><span>Name</span><span>Goes to</span><span>Certificate</span><span></span></div>
+			<div class="rh"><span>Name</span><span>Goes to</span><span>Certificate</span><span>Sign-in</span><span></span></div>
 			{#each px.routes as r (r.name)}
 				<div class="rr">
 					<a class="mono small" href="https://{r.name}" target="_blank" rel="noopener">{r.name}</a>
-					<span class="mono small" style="color: var(--t2)">{(px.apps.find((a) => a.to === r.to)?.label.replace(/ · \d+$/, '') ?? '') + (px.apps.some((a) => a.to === r.to) ? ' · ' : '')}{r.to}</span>
+					<span class="mono small to">{(px.apps.find((a) => a.to === r.to)?.label.replace(/ · \d+$/, '') ?? '') + (px.apps.some((a) => a.to === r.to) ? ' · ' : '')}{r.to}</span>
 					<span class="small" style="color: {r.valid_until && !r.cert_error ? 'var(--ok)' : r.cert_error && !r.issuing ? 'var(--er)' : 'var(--wn)'}">{certText(r)}</span>
-					<span class="racts">
-						<button class="btn small-btn" disabled={busy} onclick={() => (editing === r.name ? (editing = '') : edit(r))}>{editing === r.name ? 'Close' : 'Edit…'}</button>
-						<button class="btn danger small-btn" disabled={busy} onclick={() => review({ action: 'remove', name: r.name })}>Remove…</button>
-					</span>
+					<span class="small" class:muted={!r.signin}>{whoText(r)}</span>
+					<button class="btn small-btn" disabled={busy} aria-label="{editing === r.name ? 'Close' : 'Edit'} {r.name}" aria-expanded={editing === r.name} onclick={() => (editing === r.name ? (editing = '') : edit(r))}>{editing === r.name ? 'Close' : 'Edit…'}</button>
 				</div>
 				{#if editing === r.name}
-					<div class="add edit">
-						<span class="mono small" style="align-self: center">{r.name}</span>
-						<select bind:value={eTo} aria-label="Goes to">
-							{#each px.apps as a (a.to)}<option value={a.to}>{a.label}</option>{/each}
-							<option value="__other">Another address…</option>
-						</select>
-						<select bind:value={eCert} aria-label="Certificate">
-							<option value="public">Public (Let's Encrypt)</option>
-							<option value="dns" disabled={!px.dns}>Public, proved with DNS</option>
-							<option value="home">Home only (Caddy's own)</option>
-						</select>
-						<button class="primary" disabled={busy || !eTarget || (eTarget === r.to && eCert === r.cert)} onclick={() => review({ action: 'set', name: r.name, to: eTarget, cert: eCert })}>Review</button>
+					<div class="editor">
+						<div class="grid">
+							<label>Goes to
+								<select bind:value={eTo}>
+									{#each px.apps as a (a.to)}<option value={a.to}>{a.label}</option>{/each}
+									<option value="__other">Another address…</option>
+								</select>
+							</label>
+							<label>Certificate
+								<select bind:value={eCert}>
+									<option value="public">Public (Let's Encrypt)</option>
+									<option value="dns" disabled={!px.dns}>Public, proved with DNS</option>
+									<option value="home">Home only (Caddy's own)</option>
+								</select>
+							</label>
+						</div>
+						{#if eTo === '__other'}
+							<input class="mono" placeholder="192.168.1.30:8123, or https://… for an app serving HTTPS itself" bind:value={eOther} aria-label="Address and port" />
+						{/if}
+						<ProxyRule bind:rule={eRule} {px} self={eTarget === selfPort} openPort={eTarget === r.to ? r.open_port : null} />
+						<div class="row actions">
+							<button class="btn danger" disabled={busy} onclick={() => review({ action: 'remove', name: r.name })}>Remove the name…</button>
+							<span class="spacer"></span>
+							<button class="btn" onclick={() => (editing = '')}>Cancel</button>
+							<button class="primary" disabled={busy || !eTarget || (eTarget === r.to && eCert === r.cert && !ruled) || !ruleReady(eRule)} onclick={() => review({ action: 'set', name: r.name, to: eTarget, cert: eCert, ...(ruled ? { signin: ruleQuery(eRule) } : {}) })}>Review</button>
+						</div>
+						<span class="mono small muted wrap">pkr proxy set {r.name}{eTarget !== r.to ? ` --to ${eTarget}` : ''}{eCert !== r.cert ? ` ${certFlag[eCert]}` : ''}{ruled ? ruleFlags(eRule) : ''}</span>
 					</div>
-					{#if eTo === '__other'}
-						<div class="add edit" style="padding-top: 0"><input class="mono" placeholder="192.168.1.30:8123, or https://… for an app serving HTTPS itself" bind:value={eOther} aria-label="Address and port" /></div>
-					{/if}
 				{/if}
 				{#if r.cert === 'dns' && r.cert_error && !r.issuing}
 					<div class="rerr">
@@ -169,15 +195,20 @@
 					<option value="dns">Public, proved with DNS</option>
 					<option value="home">Home only (Caddy's own)</option>
 				</select>
-				<button class="primary" disabled={busy || !name.trim() || !target || (cert === 'dns' && !px.dns)} onclick={() => review({ action: 'add', name: name.trim().toLowerCase(), to: target, cert })}>Add</button>
+				<button class="primary" disabled={busy || !name.trim() || !target || (cert === 'dns' && !px.dns) || (px.signin && !ruleReady(rule))} onclick={() => review({ action: 'add', name: name.trim().toLowerCase(), to: target, cert, ...(px.signin && rule.require ? { signin: ruleQuery(rule) } : {}) })}>Add</button>
 			</div>
 			{#if to === '__other'}
 				<div class="add" style="padding-top: 0"><input class="mono" placeholder="192.168.1.30:8123, or https://… for an app serving HTTPS itself" bind:value={other} aria-label="Address and port" /></div>
+			{/if}
+			{#if px.signin && name.trim() && target !== selfPort}
+				<div class="inrow"><ProxyRule bind:rule {px} /></div>
 			{/if}
 			{#if cert === 'dns' && !px.dns && !dnsEdit}
 				<p class="note warn inrow">To prove names with DNS, set up the DNS provider below first.</p>
 			{/if}
 		</div>
+
+		<ProxySignin {px} bind:form={signinForm} {busy} {readOnly} onreview={review} />
 
 		<div class="dns" aria-labelledby="pxd-h">
 			<h3 id="pxd-h">Proving names with DNS</h3>
@@ -229,12 +260,14 @@
 	h3 { margin: 0; font-size: 14px; font-weight: 600; }
 	.lead { margin: 0; font-size: 13px; color: var(--t2); line-height: 1.55; max-width: 820px; }
 	.routes { border: 1px solid var(--bd); border-radius: 10px; overflow: hidden; }
-	.rh, .rr { display: grid; grid-template-columns: 1.5fr 1.4fr 1fr 190px; gap: 12px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--bd); font-size: 13px; }
+	.rh, .rr { display: grid; grid-template-columns: 1.4fr 1.3fr 1fr 1fr 72px; gap: 12px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--bd); font-size: 13px; }
 	.rh { font-size: 12px; color: var(--mu); }
 	.rr a { overflow-wrap: anywhere; }
-	.add { display: grid; grid-template-columns: 1.5fr 1.4fr 1fr 190px; gap: 8px; padding: 10px 14px; }
-	.add.edit { background: var(--sb); border-bottom: 1px solid var(--bd); }
-	.racts { display: flex; gap: 6px; justify-content: flex-end; }
+	.add { display: grid; grid-template-columns: 1.5fr 1.4fr 1fr 72px; gap: 8px; padding: 10px 14px; }
+	.to { color: var(--t2); overflow-wrap: anywhere; }
+	.rr .btn { padding: 0; }
+	.editor { display: flex; flex-direction: column; gap: 14px; padding: 14px; background: var(--bg); border-bottom: 1px solid var(--bd); }
+	.wrap { overflow-wrap: anywhere; }
 	.add input:only-child { grid-column: 1 / -1; }
 	input, select { min-height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--bd); background: var(--bg); color: var(--tx); font: inherit; font-size: 13px; min-width: 0; }
 	.code { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--code); color: var(--code-tx); font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
@@ -258,5 +291,5 @@
 	label.check { flex-direction: row; align-items: center; gap: 8px; min-height: 44px; margin-top: 19px; }
 	label.check input { min-height: 0; width: 18px; height: 18px; }
 	.hint { font-size: 12px; font-weight: 400; color: var(--mu); }
-	@media (max-width: 760px) { .rh { display: none; } .rr, .add { grid-template-columns: 1fr; } .rerr { flex-direction: column; align-items: stretch; } }
+	@media (max-width: 760px) { .rh { display: none; } .rr, .add { grid-template-columns: 1fr; } .rr .btn { justify-self: start; padding: 0 14px; } .rerr { flex-direction: column; align-items: stretch; } }
 </style>

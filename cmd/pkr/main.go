@@ -473,6 +473,13 @@ Commands:
   proxy dns cloudflare|duckdns [--same-as-ddns] | off   The DNS provider that proves names (asks for the token)
   proxy renew NAME     Get a name's certificate (proved with DNS) now, even after a failed attempt
   proxy set NAME [--to HOST:PORT] [--public|--home|--by-dns]   Change where a name goes, or its certificate
+  proxy add|set NAME … --signin WHO | --no-signin   Ask for a sign-in first (WHO: group:NAME, addresses, with commas; or anyone)
+                       [--tell-user [--user-header NAME]] [--skip-paths PATHS]
+  proxy signin         How signing in is set up, and the callback addresses for the provider
+  proxy signin set URL --client-id ID [--app-client ID|none] [--lasts 24h…30d] [--provider pocket-id|oidc] [--api-key|--no-api-key]
+                       Set it up or change it (asks for the client's secret)
+  proxy signin people  Pocket ID's groups and people (with an API key)
+  proxy signin off     Take it away
   proxy remove NAME    Stop serving a name
   proxy root [--out FILE]   Caddy's root certificate, for devices to trust the home-only names
   ddns                 Dynamic DNS: the name and the address it points at
@@ -708,8 +715,16 @@ func main() {
 	proxyHome := fs.Bool("home", false, "proxy add: a home-only name, signed by Caddy's own authority (not Let's Encrypt)")
 	proxyPublic := fs.Bool("public", false, "proxy set: a public certificate from Let's Encrypt (checked over ports 80 and 443)")
 	proxyDNS := fs.Bool("by-dns", false, "proxy add: a public name proved to Let's Encrypt with a DNS record (no open ports)")
+	sg := signinFlags{who: fs.String("signin", "", "proxy add/set: who may open the name after signing in: group:NAME and email addresses, with commas, or anyone"),
+		none: fs.Bool("no-signin", false, "proxy set: the name no longer asks for a sign-in"), tell: fs.Bool("tell-user", false, "proxy add/set, with --signin: tell the app who signed in"),
+		header: fs.String("user-header", "", "with --tell-user: the header for the username (default Remote-User)"), skip: fs.String("skip-paths", "", "with --signin: paths that need no sign-in, with commas (/api/webhook/*)"),
+		client: fs.String("client-id", "", "proxy signin set: the client's ID at the provider"),
+		app:    fs.String("app-client", "", "proxy signin set: the ID of a phone app's own client at the provider, or none"),
+		lasts:  fs.String("lasts", "", "proxy signin set: how long a sign-in lasts, 24h to 30d (default 24h)"), key: fs.Bool("api-key", false, "proxy signin set: ask for a Pocket ID API key, to list its groups and people"),
+		noKey: fs.Bool("no-api-key", false, "proxy signin set: remove the saved API key")}
 	sameAsDDNS := fs.Bool("same-as-ddns", false, "proxy dns: use Dynamic DNS's token (same provider)")
-	ddnsProvider := fs.String("provider", "", "ddns set: duckdns, cloudflare or url")
+	ddnsProvider := fs.String("provider", "", "ddns set: duckdns, cloudflare or url; proxy signin set: pocket-id (the default) or oidc, any other OpenID Connect provider")
+	sg.provider = ddnsProvider
 
 	tsRoutes := fs.String("routes", "", "tailscale share: the networks to share (192.168.1.0/24,…), or none")
 	tsExit := fs.Bool("exit-node", false, "tailscale share: offer the NAS as an exit node (--exit-node=false: stop)")
@@ -1254,11 +1269,16 @@ func main() {
 		if err != nil {
 			break
 		}
-		if q.Name == "" || (q.Action == "add" && q.To == "") || (q.Action == "set" && q.To == "" && q.Cert == "") {
-			err = fmt.Errorf("usage: pkr proxy add NAME --to HOST:PORT [--home|--by-dns] | pkr proxy set NAME [--to HOST:PORT] [--public|--home|--by-dns] | pkr proxy remove NAME")
+		if q.Signin, err = sg.rule(); err != nil {
+			break
+		}
+		if q.Name == "" || (q.Action == "add" && q.To == "") || (q.Action == "set" && q.To == "" && q.Cert == "" && q.Signin == nil) || (q.Action == "remove" && q.Signin != nil) {
+			err = fmt.Errorf("usage: pkr proxy add NAME --to HOST:PORT [--home|--by-dns] [--signin WHO] | pkr proxy set NAME [--to HOST:PORT] [--public|--home|--by-dns] [--signin WHO|--no-signin] | pkr proxy remove NAME")
 			break
 		}
 		err = cmdProxyChange(c, out, q, po, false)
+	case "proxy signin":
+		err = cmdProxySignin(c, out, args[2:], sg, po, *mf.wait)
 	case "proxy dns":
 		err = cmdProxyDNS(c, out, at(args, 2), *sameAsDDNS)
 	case "proxy renew":

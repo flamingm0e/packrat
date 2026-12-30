@@ -646,7 +646,8 @@ func main() {
 	})
 	proxyMgr = &proxy.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 2 * time.Minute}, Platform: plat, Store: store, Jobs: runner,
 		HTTP: &http.Client{Timeout: 30 * time.Second}, KV: jobStore, Managing: func() bool { return !readOnlyNow() },
-		FirewallZone: wgMgr.FirewallZone, SelfPort: portOf(*listen), Probe: prober.Probe,
+		FirewallZone: wgMgr.FirewallZone, SelfPort: portOf(*listen), Probe: prober.Probe, Arch: runtime.GOARCH,
+		IDHTTP: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		Containers: func(ctx context.Context) ([]proxy.App, []proxy.Holder) {
 			var apps []proxy.App
 			web, held := dockerMgr.ProxyView(ctx)
@@ -662,7 +663,7 @@ func main() {
 				if p.Scheme == "https" {
 					to = "https://" + to
 				}
-				apps = append(apps, proxy.App{Label: label + " · " + strconv.Itoa(p.Port), To: to})
+				apps = append(apps, proxy.App{Label: label + " · " + strconv.Itoa(p.Port), To: to, Stack: p.Stack})
 			}
 			var hs []proxy.Holder
 			for _, p := range held {

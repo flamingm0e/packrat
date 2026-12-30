@@ -7,7 +7,7 @@
 - **Sync:** [sync jobs](sync.md), rsync and rclone.
 - **Disks:** [adding, replacing and removing disks](pool-disks.md).
 - **Files:** **Copy to…** from [Files](files.md), and [moving](docker.md#move-a-stack-to-a-pool) and [deleting](docker.md#delete-a-stack) Docker stacks and their old folders.
-- **System:** [updates](updates.md), installs from **System › Storage tools**, and the network installs (Tailscale, ZeroTier, NetBird, WireGuard, the reverse proxy's Caddy, Pangolin's Newt) and the [Beszel agent](beszel.md).
+- **System:** [updates](updates.md), installs from **System › Storage tools**, and the network installs (Tailscale, ZeroTier, NetBird, WireGuard, the reverse proxy's Caddy and its sign-in, Pangolin's Newt) and the [Beszel agent](beszel.md).
 
 The number next to **Jobs** in the menu counts the jobs running or waiting now.
 

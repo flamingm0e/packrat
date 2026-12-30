@@ -341,6 +341,9 @@ const SHOTS = [
 	// proved with DNS (DuckDNS), the DNS provider section
 	{ name: 'network-proxy', extra: true, path: '/network?show=px', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 3000))'] },
 	// …and the DNS provider form open
+	// sign-in in front of apps, as docs/network.md ("Screenshots") says: before it's set up, then a name's own
+	{ name: 'network-proxy-signin', extra: true, path: '/network?show=px', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 3000))', `[...document.querySelectorAll('[aria-labelledby=pxs-h] button')].find(e => /Set up|Change/.test(e.textContent))?.click()`, type('[aria-labelledby=pxs-h] input[placeholder^="https://id"]', 'https://id.example.com'), 'new Promise((r) => setTimeout(r, 400))'] },
+	{ name: 'network-proxy-rule', extra: true, path: '/network?show=px', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 3000))', `document.querySelector('[aria-label="Edit cameras.example.net"]')?.click()`, 'new Promise((r) => setTimeout(r, 2000))'] },
 	{ name: 'network-proxy-dns', extra: true, path: '/network?show=px', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 3000))', `[...document.querySelectorAll('.dns button')].find(e => e.textContent.includes('Change'))?.click()`, 'new Promise((r) => setTimeout(r, 400))', `document.querySelector('.dns').scrollIntoView({ block: 'center' })`, 'new Promise((r) => setTimeout(r, 300))'] },
 	// sync*: managing mode, the jobs in docs/sync.md ("Screenshots")
 	{ name: 'sync', extra: true, path: '/sync?job=laptop', size: desk, theme: 'aurora', full: true },

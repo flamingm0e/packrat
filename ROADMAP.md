@@ -8,7 +8,7 @@ What Packrat does is in the [user guide](https://packrat.jmf.tech/docs/latest/),
 - **Sharing:** SMB, NFS, SFTP, rsync, WebDAV and Time Machine, with users, groups and quotas
 - **Backups:** snapshots, ZFS replication, restic and Borg repositories and restores, Packrat's own settings, and a 3-2-1 check
 - **Apps:** Docker Compose stacks, with updates, going back, and backups of their data
-- **Network:** interfaces with rollback, firewall, a reverse proxy, WireGuard, Tailscale, ZeroTier, NetBird and Pangolin
+- **Network:** interfaces with rollback, firewall, a reverse proxy that can ask for a sign-in first, WireGuard, Tailscale, ZeroTier, NetBird and Pangolin
 - **System:** updates, a kernel and ZFS guard, notifications, monitoring, the system's logs and alerts from them, a heartbeat to an outside service, several NAS systems in one place
 - **Distributions:** AlmaLinux 10, Rocky Linux 10, Fedora 45 and Debian 13
 

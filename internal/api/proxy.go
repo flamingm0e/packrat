@@ -46,6 +46,16 @@ func (s *Server) applyProxy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// getProxyPeople lists Pocket ID's groups and people, for a name's sign-in.
+func (s *Server) getProxyPeople(w http.ResponseWriter, r *http.Request) {
+	d, err := s.Proxy.People(r.Context())
+	if err != nil {
+		writeProxyError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
 // proxyRoot serves Caddy's root certificate, for devices to trust the
 // home-only names.
 func (s *Server) proxyRoot(w http.ResponseWriter, r *http.Request) {

@@ -55,6 +55,9 @@ type Host interface {
 type App struct {
 	Label string `json:"label"` // jellyfin (media) · 8096
 	To    string `json:"to"`    // 127.0.0.1:8096, https://127.0.0.1:8484
+	Stack string `json:"stack,omitempty"`
+	// docker: a container publishes it, beyond the NAS itself
+	docker bool
 }
 
 // Holder is a program holding port 80 or 443.
@@ -87,6 +90,11 @@ type Manager struct {
 	Probe func(ctx context.Context, addr string) string
 	// SelfPort is Packrat's own port (its web UI), offered as an app.
 	SelfPort int
+	// Arch is this system's architecture (GOARCH), for oauth2-proxy.
+	Arch string
+	// IDHTTP reaches the sign-in provider. It follows no redirects, so
+	// Pocket ID's API key goes nowhere else.
+	IDHTTP dnsapi.Doer
 
 	// Names proved with DNS (acme.go): HTTP reaches the DNS providers,
 	// ACME is Let's Encrypt's directory ("": the real one) and ACMEHTTP
@@ -106,6 +114,13 @@ type Manager struct {
 	wanted   map[string]bool // names asked for (Kick), until the renewer looks
 	wake     chan struct{}
 	wakeOnce sync.Once
+
+	// signin.go, under stateMu: whether the provider answers, and the
+	// installed oauth2-proxy (read again when its file changes)
+	idAnswer    *answered
+	signinVer   string
+	signinVerAt time.Time
+	signinTried bool // refreshSignin's, under mu
 }
 
 func (m *Manager) now() time.Time {
@@ -118,6 +133,8 @@ func (m *Manager) now() time.Time {
 // Status is GET /api/v1/proxy.
 type Status struct {
 	listenerErr error
+	openPorts   []int // listened on beyond the NAS itself
+	allPorts    []int
 	Supported   bool     `json:"supported"`
 	Installed   bool     `json:"installed"`
 	On          bool     `json:"on"`
@@ -131,9 +148,15 @@ type Status struct {
 	DDNSProvider string           `json:"ddns_provider,omitempty"`
 	// DNSLeftovers: TXT records Packrat couldn't remove after proving a
 	// name (it tries again hourly, CleanupTries times).
-	DNSLeftovers []string  `json:"dns_leftovers,omitempty"`
-	Apps         []App     `json:"apps"`
-	Job          *jobs.Job `json:"job,omitempty"`
+	DNSLeftovers []string `json:"dns_leftovers,omitempty"`
+	// Signin: how signing in is set up (nil: it isn't). Callbacks: the
+	// addresses to add at Pocket ID, one for each domain; CallbacksEach:
+	// one for each name, for providers that take no wildcards.
+	Signin        *SigninStatus `json:"signin,omitempty"`
+	Callbacks     []string      `json:"callbacks"`
+	CallbacksEach []string      `json:"callbacks_each"`
+	Apps          []App         `json:"apps"`
+	Job           *jobs.Job     `json:"job,omitempty"`
 }
 
 // Route is a name with its certificate's state.
@@ -146,6 +169,10 @@ type Route struct {
 	Issuing   bool       `json:"issuing,omitempty"`
 	Tried     *time.Time `json:"tried,omitempty"`
 	CertError string     `json:"cert_error,omitempty"`
+	// Self: it goes to Packrat, whose own login stays.
+	Self bool `json:"self,omitempty"`
+	// OpenPort: a port that reaches the app without the sign-in.
+	OpenPort *OpenPort `json:"open_port,omitempty"`
 }
 
 // The folders Caddy keeps certificates in, by issuer.
@@ -229,6 +256,9 @@ func (m *Manager) Read(ctx context.Context) (*Status, error) {
 		}
 		m.setSchemes(ctx, st.Apps[own:])
 	}
+	if err == nil && st.Signin != nil {
+		st.Signin.Answers, st.Signin.Error = m.answers(st.Signin.Issuer)
+	}
 	return st, err
 }
 
@@ -246,10 +276,14 @@ func (m *Manager) read(ctx context.Context) (*Status, error) {
 	out, _ := m.Host.Run(ctx, "systemctl", "is-active", sys.CaddyUnit)
 	st.Running = strings.TrimSpace(string(out)) == "active"
 	out, st.listenerErr = m.Host.Run(ctx, "ss", "-Hltnp")
+	st.openPorts, st.allPorts = openListeners(string(out))
 	var apps []App
 	if m.Containers != nil {
 		var held []Holder
 		apps, held = m.Containers(ctx)
+		for i := range apps {
+			apps[i].docker = true
+		}
 		for _, h := range held {
 			if h.Port == 80 || h.Port == 443 {
 				st.Holders = append(st.Holders, h)
@@ -302,10 +336,18 @@ func (m *Manager) read(ctx context.Context) (*Status, error) {
 		st.Apps = append(st.Apps, App{Label: "Packrat (this web UI) · " + strconv.Itoa(m.SelfPort), To: "https://127.0.0.1:" + strconv.Itoa(m.SelfPort)})
 	}
 	st.Apps = append(st.Apps, apps...)
+	for i, r := range st.Routes {
+		st.Routes[i].Self = m.selfUpstream(r.To)
+		if !st.Routes[i].Self {
+			st.Routes[i].OpenPort = st.openPort(r.To)
+		}
+	}
+	st.Signin = m.signinStatus(ctx, c)
+	st.Callbacks, st.CallbacksEach = m.callbacks(c, PocketID), m.callbacks(c, OIDC)
 	if m.Jobs != nil {
 		if act, err := m.Jobs.Store.Active(); err == nil {
 			for _, j := range act {
-				if j.Task == "install-caddy" {
+				if j.Task == "install-caddy" || j.Task == signinTask {
 					st.Job = j
 				}
 			}
@@ -338,13 +380,18 @@ func HolderText(hs []Holder) string {
 }
 
 // Request is a change: on, off, add (a name), set (where one goes, or
-// its certificate) or remove (one).
+// its certificate, or its sign-in) or remove (one); signin (set up who
+// signs people in, or change it) or signin-off.
 type Request struct {
 	Action   string `json:"action"`
 	Name     string `json:"name,omitempty"`
 	To       string `json:"to,omitempty"`
 	Cert     string `json:"cert,omitempty"` // public (the default), dns or home; set: empty keeps it
 	Revision string `json:"revision,omitempty"`
+	// Signin: add and set: the name's sign-in (left out: set keeps it).
+	Signin *Rule `json:"signin,omitempty"`
+	// Setup: signin's provider.
+	Setup *Setup `json:"setup,omitempty"`
 	// KeepPKI: on, from a restore only (never a request): the old NAS's own
 	// authority is in /etc/packrat/held, and goes to Caddy before it starts.
 	KeepPKI bool `json:"-"`
@@ -431,6 +478,9 @@ func Caddyfile(c *config.Proxy, have func(name string) bool) string {
 	// may not, so sudo mailed root about it at every start. Devices get the
 	// certificate from RootCA; the system itself doesn't need it.
 	b.WriteString("\n{\n\tskip_install_trust\n\tservers {\n\t\tprotocols h1 h2\n\t}\n}\n")
+	if c.Signin != nil && slices.ContainsFunc(c.Routes, func(r config.ProxyRoute) bool { return r.Signin != nil }) {
+		b.WriteString(signinSnippets(c.Signin))
+	}
 	rs := slices.Clone(c.Routes)
 	slices.SortFunc(rs, func(a, b config.ProxyRoute) int { return strings.Compare(a.Name, b.Name) })
 	for _, r := range rs {
@@ -445,11 +495,15 @@ func Caddyfile(c *config.Proxy, have func(name string) bool) string {
 		case "dns":
 			fmt.Fprintf(&b, "\ttls %s %s\n", sys.CaddyCertFile(r.Name), sys.CaddyCertFile(r.Name))
 		}
+		app := "reverse_proxy " + r.To + "\n"
 		if strings.HasPrefix(r.To, "https://") {
 			// an app's own certificate is self-signed: don't check it
-			fmt.Fprintf(&b, "\treverse_proxy %s {\n\t\ttransport http {\n\t\t\ttls_insecure_skip_verify\n\t\t}\n\t}\n", r.To)
+			app = fmt.Sprintf("reverse_proxy %s {\n\ttransport http {\n\t\ttls_insecure_skip_verify\n\t}\n}\n", r.To)
+		}
+		if r.Signin != nil {
+			b.WriteString(protectedSite(c.Signin, r, app))
 		} else {
-			fmt.Fprintf(&b, "\treverse_proxy %s\n", r.To)
+			b.WriteString("\t" + strings.ReplaceAll(strings.TrimRight(app, "\n"), "\n", "\n\t") + "\n")
 		}
 		b.WriteString("}\n")
 	}
@@ -457,10 +511,14 @@ func Caddyfile(c *config.Proxy, have func(name string) bool) string {
 }
 
 type change struct {
-	plan  *Plan
-	job   []jobs.Step
-	steps []steps.Step
-	after []steps.Step // once the change is saved: a removed name's certificate
+	plan        *Plan
+	job         []jobs.Step
+	task, title string // the job's
+	// secrets writes what the job can't show, before it; it gives back
+	// what undoes that.
+	secrets func(ctx context.Context) (func(), error)
+	steps   []steps.Step
+	after   []steps.Step // once the change is saved: a removed name's certificate
 	// back: what puts Caddy back as it was when saving the change fails
 	// after the steps ran, so Caddy and proxy.toml agree (#318)
 	back []steps.Step
@@ -491,7 +549,7 @@ func (m *Manager) plan(ctx context.Context, q Request) (*change, error) {
 	// request as checked, the provider and the name it removes (#298)
 	ident := ""
 	pl := ch.plan
-	next := &config.Proxy{On: c.On, Routes: slices.Clone(c.Routes), DNS: c.DNS}
+	next := &config.Proxy{On: c.On, Routes: slices.Clone(c.Routes), DNS: c.DNS, Signin: c.Signin}
 	write := func() {
 		ch.steps = append(ch.steps, steps.Step{Path: sys.CaddyFile, Data: []byte(Caddyfile(next, m.haveCert))})
 	}
@@ -531,6 +589,9 @@ func (m *Manager) plan(ctx context.Context, q Request) (*change, error) {
 				ch.job = append(ch.job, jobs.Step{Kind: "run", Label: "allow " + svc, Cmd: []string{"firewall-cmd", "--zone=" + zone, "--add-service=" + svc}},
 					jobs.Step{Kind: "run", Label: "allow " + svc + " at boot", Cmd: []string{"firewall-cmd", "--permanent", "--zone=" + zone, "--add-service=" + svc}})
 			}
+		}
+		if c.Signin != nil && sys.SigninArch(m.Arch) {
+			ch.job = append(ch.job, m.signinSteps(ctx, c.Signin)...) // it was set up, or restored
 		}
 		pl.Notes = append(pl.Notes, "Runs as a job. Caddy serves ports 80 and 443; add names for your apps once it's on.")
 		if !st.Installed && m.Platform.Family == platform.FamilyEL && !m.Platform.Fedora() {
@@ -583,7 +644,11 @@ func (m *Manager) plan(ctx context.Context, q Request) (*change, error) {
 		if err := m.checkCert(c, name, cert); err != nil {
 			return nil, err
 		}
-		next.Routes = append(next.Routes, config.ProxyRoute{Name: name, To: to, Cert: cert, Added: m.now().UTC()})
+		rule, err := m.ruleFor(c, name, to, q.Signin)
+		if err != nil {
+			return nil, err
+		}
+		next.Routes = append(next.Routes, config.ProxyRoute{Name: name, To: to, Cert: cert, Added: m.now().UTC(), Signin: rule})
 		ident = "add " + name + " " + to + " " + cert
 		if c.DNS != nil {
 			ident += " " + c.DNS.Provider + " " + strconv.FormatBool(c.DNS.SameAsDDNS)
@@ -591,12 +656,19 @@ func (m *Manager) plan(ctx context.Context, q Request) (*change, error) {
 		write()
 		ch.steps = append(ch.steps, steps.Step{Cmd: []string{"systemctl", "reload", sys.CaddyUnit}})
 		pl.Notes = append(pl.Notes, m.certNotes(c, name, cert)...)
+		if rule != nil {
+			n, w := m.ruleNotes(ctx, st, c, name, to, rule)
+			pl.Notes, pl.Warnings = append(pl.Notes, n...), append(pl.Warnings, w...)
+		}
 		pl.Pkr = "pkr proxy add " + name + " --to " + to
 		switch cert {
 		case "home":
 			pl.Pkr += " --home"
 		case "dns":
 			pl.Pkr += " --by-dns"
+		}
+		if rule != nil {
+			pl.Pkr += ruleFlags(rule)
 		}
 	case "set":
 		// change where a name goes, or its certificate (owner, 2026-12-14:
@@ -616,8 +688,17 @@ func (m *Manager) plan(ctx context.Context, q Request) (*change, error) {
 		if q.Cert != "" {
 			cert = q.Cert
 		}
-		if to == r.To && cert == r.Cert {
-			return nil, inputErr("%s already goes to %s with that certificate: nothing to change", r.Name, r.To)
+		rule := r.Signin
+		if q.Signin != nil {
+			if rule, err = m.ruleFor(c, r.Name, to, q.Signin); err != nil {
+				return nil, err
+			}
+		} else if rule != nil && m.selfUpstream(to) {
+			return nil, inputErr("%s requires a sign-in, and Packrat has a login of its own: turn the sign-in off for the name too", r.Name)
+		}
+		ruled := !sameRule(rule, r.Signin)
+		if to == r.To && cert == r.Cert && !ruled {
+			return nil, inputErr("%s already goes to %s with that certificate and sign-in: nothing to change", r.Name, r.To)
 		}
 		if cert != r.Cert {
 			if err := m.checkCert(c, r.Name, cert); err != nil {
@@ -625,7 +706,7 @@ func (m *Manager) plan(ctx context.Context, q Request) (*change, error) {
 			}
 		}
 		nr := r
-		nr.To, nr.Cert = to, cert
+		nr.To, nr.Cert, nr.Signin = to, cert, rule
 		if cert != r.Cert {
 			// a new certificate: one being got for the old setting is
 			// thrown away when it arrives (publish checks Added)
@@ -649,7 +730,14 @@ func (m *Manager) plan(ctx context.Context, q Request) (*change, error) {
 				ch.after = append(ch.after, steps.Step{Cmd: []string{"rm", "-f", sys.CaddyCertFile(r.Name)}})
 			}
 		}
+		if ruled || rule != nil && to != r.To {
+			n, w := m.ruleNotes(ctx, st, c, r.Name, to, rule)
+			pl.Notes, pl.Warnings = append(pl.Notes, n...), append(pl.Warnings, w...)
+		}
 		pl.Pkr = "pkr proxy set " + r.Name + " --to " + to + " --" + map[string]string{"public": "public", "home": "home", "dns": "by-dns"}[cert]
+		if ruled {
+			pl.Pkr += ruleFlags(rule)
+		}
 	case "remove":
 		i := slices.IndexFunc(c.Routes, func(r config.ProxyRoute) bool { return r.Name == strings.ToLower(q.Name) })
 		if i < 0 {
@@ -667,8 +755,16 @@ func (m *Manager) plan(ctx context.Context, q Request) (*change, error) {
 			ch.after = append(ch.after, steps.Step{Cmd: []string{"rm", "-f", sys.CaddyCertFile(c.Routes[i].Name)}})
 		}
 		pl.Pkr = "pkr proxy remove " + c.Routes[i].Name
+	case "signin":
+		if ident, err = m.planSignin(ctx, ch, st, c, next, q.Setup); err != nil {
+			return nil, err
+		}
+	case "signin-off":
+		if err := m.planSigninOff(ch, c, next); err != nil {
+			return nil, err
+		}
 	default:
-		return nil, inputErr("action: on, off, add, set or remove")
+		return nil, inputErr("action: on, off, add, set, remove, signin or signin-off")
 	}
 	if q.Action == "add" || q.Action == "remove" || q.Action == "set" {
 		old, err := m.Host.ReadFile(sys.CaddyFile)
@@ -742,14 +838,32 @@ func (m *Manager) Apply(ctx context.Context, q Request, user string) (*Result, e
 		if m.Jobs == nil {
 			return nil, inputErr("jobs aren't available")
 		}
-		if err := m.Store.SaveProxy(ch.save); err != nil {
+		was, err := m.Store.Proxy()
+		if err != nil {
 			return nil, err
 		}
-		j, err := m.Jobs.SubmitDiskJob(ctx, jobs.DiskJob{Task: "install-caddy", Title: "Turn on the reverse proxy", Disks: []string{"system packages"}, Steps: ch.job}, user)
-		if err != nil {
-			ch.save.On = false
-			m.Store.SaveProxy(ch.save) //nolint:errcheck
+		undo := func() {}
+		if ch.secrets != nil {
+			if undo, err = ch.secrets(ctx); err != nil {
+				return nil, err
+			}
+		}
+		if err := m.Store.SaveProxy(ch.save); err != nil {
+			undo()
 			return nil, err
+		}
+		d := jobs.DiskJob{Task: "install-caddy", Title: "Turn on the reverse proxy", Disks: []string{"system packages"}, Steps: ch.job}
+		if ch.task != "" {
+			d.Task, d.Title, d.Disks = ch.task, ch.title, []string{"reverse proxy sign-in"}
+		}
+		j, err := m.Jobs.SubmitDiskJob(ctx, d, user)
+		if err != nil {
+			m.Store.SaveProxy(was) //nolint:errcheck
+			undo()
+			return nil, err
+		}
+		if ch.task != "" {
+			m.Kick("") // the Caddyfile, when names use the sign-in
 		}
 		return &Result{Job: j}, nil
 	}
@@ -778,7 +892,9 @@ func (m *Manager) Apply(ctx context.Context, q Request, user string) (*Result, e
 		if err != nil {
 			return res, err
 		}
-		m.setCertState(strings.ToLower(q.Name), CertState{})
+		if q.Name != "" {
+			m.setCertState(strings.ToLower(q.Name), CertState{})
+		}
 	}
 	if (q.Action == "add" || q.Action == "set") && q.Cert == "dns" {
 		m.Kick(strings.ToLower(strings.TrimSuffix(strings.TrimSpace(q.Name), ".")))

@@ -41,6 +41,9 @@ func cmdProxy(c *client, out *printer) error {
 		return nil
 	}
 	rows := [][]string{{"NAME", "GOES TO", "CERTIFICATE"}}
+	if st.Signin != nil {
+		rows[0] = append(rows[0], "SIGN-IN")
+	}
 	var failed []proxy.Route
 	for _, r := range st.Routes {
 		cert := map[string]string{"home": "home only", "dns": "public, by DNS"}[r.Cert]
@@ -60,7 +63,11 @@ func cmdProxy(c *client, out *printer) error {
 		if r.CertError != "" && !r.Issuing {
 			failed = append(failed, r)
 		}
-		rows = append(rows, []string{r.Name, r.To, cert})
+		row := []string{r.Name, r.To, cert}
+		if st.Signin != nil {
+			row = append(row, signinWho(r))
+		}
+		rows = append(rows, row)
 	}
 	fmt.Println()
 	out.table(rows)
@@ -73,6 +80,9 @@ func cmdProxy(c *client, out *printer) error {
 			how = "Dynamic DNS's token"
 		}
 		fmt.Printf("\nNames proved with DNS: %s, with %s.\n", map[string]string{"cloudflare": "Cloudflare", "duckdns": "DuckDNS"}[st.DNS.Provider], how)
+	}
+	if s := st.Signin; s != nil {
+		fmt.Printf("\nSign-in: %s, %s. More: pkr proxy signin\n", s.Issuer, signinState(s))
 	}
 	if len(st.DNSLeftovers) > 0 {
 		fmt.Println("\nTXT records Packrat couldn't remove (it tries again hourly for a day; or delete them at the provider): " + strings.Join(st.DNSLeftovers, ", "))

@@ -1147,24 +1147,31 @@ paths:
         "400": { description: "Not possible, or the revision is stale: review again" }
   /api/v1/proxy:
     get:
-      summary: "Network › Reverse proxy (Caddy): supported, installed, on, running, holders (other programs or containers on port 80 or 443: { port, program, service, stack }), routes ({ name, to, cert: public | dns | home, added, valid_until; for dns: issuing, tried, cert_error }), root_ca (Caddy's own authority exists), dns (the provider that proves names: { provider: cloudflare | duckdns, same_as_ddns }), ddns_provider (Dynamic DNS's provider when its token can prove names), dns_leftovers (TXT records Packrat couldn't remove after proving a name: retried hourly for a day), apps (where a name can go: { label, to }, Packrat and the containers' published web ports), the turn-on job. Works in read-only mode."
+      summary: "Network › Reverse proxy (Caddy): supported, installed, on, running, holders (other programs or containers on port 80 or 443: { port, program, service, stack }), routes ({ name, to, cert: public | dns | home, added, valid_until; for dns: issuing, tried, cert_error; signin (the name asks for a sign-in: { anyone, groups, people (email addresses), tell, header, skip }); self (it goes to Packrat, whose own login stays); open_port ({ port, stack }: a port that reaches the app without the name) }), root_ca (Caddy's own authority exists), dns (the provider that proves names: { provider: cloudflare | duckdns, same_as_ddns }), ddns_provider (Dynamic DNS's provider when its token can prove names), dns_leftovers (TXT records Packrat couldn't remove after proving a name: retried hourly for a day), signin (who signs people in: { provider: pocket-id | oidc, issuer, client_id, app_client (a phone app's client; left out: none), hours, key (an API key is saved), installed, running, version, answers (the provider does; left out: not known yet), error, names }; left out: not set up), callbacks (the addresses to allow at Pocket ID, one for each domain) and callbacks_each (one for each name), apps (where a name can go: { label, to, stack }, Packrat and the containers' published web ports), the turn-on job. Works in read-only mode."
       operationId: getProxy
       responses:
-        "200": { description: "{ supported, installed, on, running, holders, routes, root_ca, dns, ddns_provider, dns_leftovers, apps, job }" }
+        "200": { description: "{ supported, installed, on, running, holders, routes, root_ca, dns, ddns_provider, dns_leftovers, signin, callbacks, callbacks_each, apps, job }" }
   /api/v1/proxy/plan:
     post:
-      summary: "Plan a reverse proxy change: { action: on | off | add | set | remove, name, to (host:port, or https://host:port for an app serving HTTPS itself), cert (public: Caddy gets it from Let's Encrypt over ports 80 and 443; dns: Packrat gets it from Let's Encrypt, proving the name with a TXT record at the DNS provider, and the name joins the Caddyfile once it has it; home: Caddy's own authority) }. on is refused while another program holds port 80 or 443; it runs a job that installs Caddy (from EPEL on EL), writes /etc/caddy/Caddyfile, starts Caddy and allows http and https while firewalld runs. set changes an existing name's to and/or cert (left out: kept). add, set and remove rewrite the Caddyfile and reload Caddy. Changes nothing; works in read-only mode."
+      summary: "Plan a reverse proxy change: { action: on | off | add | set | remove | signin | signin-off, name, to (host:port, or https://host:port for an app serving HTTPS itself), cert (public: Caddy gets it from Let's Encrypt over ports 80 and 443; dns: Packrat gets it from Let's Encrypt, proving the name with a TXT record at the DNS provider, and the name joins the Caddyfile once it has it; home: Caddy's own authority) }. on is refused while another program holds port 80 or 443; it runs a job that installs Caddy (from EPEL on EL), writes /etc/caddy/Caddyfile, starts Caddy and allows http and https while firewalld runs. add and set take signin, the name's sign-in: { require (false: none), anyone, groups, people (email addresses), tell (the app gets the username in header, Remote-User unless given, with Remote-Email and Remote-Groups), header, skip (paths that need no sign-in: /api/health, /api/webhook/*) }; a visitor in any of the groups, or one of the people, may open the name. signin sets up who signs people in, with setup: { provider: pocket-id | oidc, issuer, client_id, app_client (a phone app's own client at the provider, whose ID tokens, sent as Authorization: Bearer, count as a sign-in; left out: none), client_secret and api_key (Pocket ID's, with users:read and groups:read; both kept root only, never shown again; left out, the saved ones stay), no_api_key (removes the saved one), hours (24 to 720) }: it asks the provider first, then runs a job that installs oauth2-proxy (one release, its checksum checked) as packrat-signin.service, on the NAS itself only. signin-off takes it away; refused while a name requires a sign-in. set changes an existing name's to, cert and/or signin (left out: kept). add, set and remove rewrite the Caddyfile and reload Caddy. Changes nothing; works in read-only mode."
       operationId: planProxy
       responses:
         "200": { description: "{ action, commands, notes, warnings, revision, pkr }" }
         "400": { description: Not possible as asked }
   /api/v1/proxy/apply:
     post:
-      summary: "Make a planned reverse proxy change; give the plan's revision. Managing mode only. on returns its job."
+      summary: "Make a planned reverse proxy change; give the plan's revision. Managing mode only. on and signin return their job."
       operationId: applyProxy
       responses:
         "200": { description: "{ job } or { log }" }
         "400": { description: "Not possible, or the revision is stale: review again" }
+  /api/v1/proxy/people:
+    get:
+      summary: "Pocket ID's groups ({ name, label, people }) and people ({ name, email, verified }), to choose who may open a name; read with the saved API key. Works in read-only mode."
+      operationId: getProxyPeople
+      responses:
+        "200": { description: "{ groups, people }" }
+        "400": { description: "No key is saved, or Pocket ID doesn't answer or refuses it" }
   /api/v1/proxy/root.crt:
     get:
       summary: "Caddy's root certificate (PEM), for devices to trust the home-only names. Exists once Caddy has made its authority (with the first home-only name)."
