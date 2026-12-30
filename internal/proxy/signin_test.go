@@ -109,9 +109,26 @@ func TestAppClient(t *testing.T) {
 	if c.Signin.AppClient != "cameras-app" {
 		t.Errorf("saved %+v", c.Signin)
 	}
-	// taken out once, after the sign-in: an open path keeps its own
-	if s := protectedSite(c.Signin, rule, "\tapp"); strings.Count(s, strip) != 1 || strings.Index(s, strip) < strings.Index(s, "import packrat_signin") {
-		t.Errorf("the token isn't taken out:\n%s", s)
+	// taken out after the sign-in, and on an open path, before the answer that
+	// says which token it was is
+	const out, clear = "request_header @token -Authorization", "request_header -X-Auth-Request-*"
+	s := protectedSite(c.Signin, rule, "\tapp")
+	open, signed, _ := strings.Cut(s, "import packrat_signin")
+	for _, part := range []string{open, signed} {
+		if i := strings.Index(part, out); i < 0 || strings.LastIndex(part, clear) < i || strings.LastIndex(part, "app") < i {
+			t.Errorf("the token isn't taken out:\n%s", s)
+		}
+	}
+	if strings.Count(signed, strip) != 1 || strings.Contains(open, strip) {
+		t.Errorf("without a session:\n%s", s)
+	}
+	// the answer never leaves the NAS: a page could read the token in it
+	if !strings.Contains(s, "header_down -X-Auth-Request-*") || !strings.Contains(all, "pass_access_token = true") {
+		t.Errorf("the token in the answer:\n%s", s)
+	}
+	// without a phone app, an open path asks nobody
+	if s := protectedSite(&config.ProxySignin{}, rule, "\tapp"); strings.Contains(s, "forward_auth") {
+		t.Errorf("an open path asks:\n%s", s)
 	}
 	ch, all = plan("")
 	if ch.save.Signin.AppClient != "" || !strings.Contains(all, "can't open these names anymore") || !strings.Contains(all, "--app-client none") {

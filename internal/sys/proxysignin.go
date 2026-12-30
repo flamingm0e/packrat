@@ -189,7 +189,9 @@ func SigninConfigText(s SigninSettings) string {
 	if s.AppClient != "" {
 		// a token that's run out is as good as none: 401, not 403
 		out = append(out, "skip_jwt_bearer_tokens = true", "bearer_token_login_fallback = true",
-			"extra_jwt_issuers = ["+q(s.Issuer+"="+s.AppClient)+"]")
+			"extra_jwt_issuers = ["+q(s.Issuer+"="+s.AppClient)+"]",
+			// tells Caddy which token it took, to take it out (X-Auth-Request-Access-Token)
+			"pass_access_token = true")
 	}
 	if s.LogoutHost != "" {
 		out = append(out, "whitelist_domains = ["+q(s.LogoutHost)+"]")

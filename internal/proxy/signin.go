@@ -491,11 +491,23 @@ func failedPage(s *config.ProxySignin) string {
 // that off, and shows nothing about it, until its Email verification is on.
 const VerifyHow = "in Pocket ID's email settings, set Email verification to Optional (it's off by default). Then, under Users, open the person and tick Email address is verified."
 
+// bearerOnly keeps an app's own password from oauth2-proxy, which also takes
+// a token in one: tokenOut wouldn't know it again.
+const bearerOnly = `header_up Authorization "()^Basic .*$" "$1"`
+
+// tokenOut takes a phone app's token out of a request, after oauth2-proxy
+// was asked: it opens other names too, so the app behind this one never sees
+// it. oauth2-proxy says which token it took, so an app's own stays.
+var tokenOut = []string{
+	`@token header Authorization "Bearer {http.request.header.X-Auth-Request-Access-Token}"`,
+	"request_header @token -Authorization",
+}
+
 // signinSnippets are the parts every protected name shares.
 func signinSnippets(s *config.ProxySignin) string {
 	out := signOut(s)
 	unset := ""
-	for _, h := range []string{"User", "Email", "Groups", "Preferred-Username"} {
+	for _, h := range []string{"User", "Email", "Groups", "Preferred-Username", "Access-Token"} {
 		unset += "\trequest_header X-Auth-Request-" + h + ` "()^.http\.reverse_proxy\.header\..*$" "$1"` + "\n"
 	}
 	var clear strings.Builder
@@ -516,7 +528,8 @@ func signinSnippets(s *config.ProxySignin) string {
 	forward_auth ` + sys.SigninAddr + ` {
 		uri /oauth2/auth
 		header_up X-Real-IP {remote_host}
-		copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username
+		` + bearerOnly + `
+		copy_headers X-Auth-Request-User X-Auth-Request-Email X-Auth-Request-Groups X-Auth-Request-Preferred-Username X-Auth-Request-Access-Token
 		@login {
 			status 401
 		}
@@ -588,6 +601,7 @@ func protectedSite(s *config.ProxySignin, r config.ProxyRoute, app string) strin
 	in(3, "reverse_proxy %s {", sys.SigninAddr)
 	in(4, "header_up X-Real-IP {remote_host}")
 	in(4, "header_up X-Forwarded-Uri {uri}")
+	in(4, "header_down -X-Auth-Request-*") // /oauth2/auth's, meant for Caddy only
 	in(3, "}")
 	in(2, "}")
 	if len(rule.Skip) > 0 {
@@ -595,6 +609,24 @@ func protectedSite(s *config.ProxySignin, r config.ProxyRoute, app string) strin
 		in(2, "handle @open {")
 		in(3, "route {")
 		clear(4)
+		if s.AppClient != "" {
+			// the phone app may send its token here too. Whoever sends
+			// another one, or none, comes in all the same.
+			in(4, "@sent header Authorization \"Bearer *\"")
+			in(4, "forward_auth @sent %s {", sys.SigninAddr)
+			in(5, "uri /oauth2/auth")
+			in(5, "header_up X-Real-IP {remote_host}")
+			in(5, "copy_headers X-Auth-Request-Access-Token")
+			in(5, "@none status 401 403")
+			in(5, "handle_response @none {")
+			in(6, "request_header -X-Auth-Request-*")
+			in(5, "}")
+			in(4, "}")
+			for _, l := range tokenOut {
+				in(4, "%s", l)
+			}
+			in(4, "request_header -X-Auth-Request-*")
+		}
 		pass(4)
 		in(3, "}")
 		in(2, "}")
@@ -628,10 +660,14 @@ func protectedSite(s *config.ProxySignin, r config.ProxyRoute, app string) strin
 		in(4, "request_header Remote-Email {http.request.header.X-Auth-Request-Email}")
 		in(4, "request_header Remote-Groups {http.request.header.X-Auth-Request-Groups}")
 	}
+	// always there: oauth2-proxy may take tokens a moment before Caddy has the
+	// Caddyfile that goes with it
+	for _, l := range tokenOut {
+		in(4, "%s", l)
+	}
 	in(4, "request_header -X-Auth-Request-*")
-	// without a session, it was a phone app's token that signed them in: it
-	// opens other names too, so the app behind this one never sees it. Always
-	// there: a change of the app's client doesn't rewrite the Caddyfile.
+	// without a session it was a token, whatever oauth2-proxy says: it may
+	// still run with an earlier release's settings
 	in(4, "@bearer not header Cookie *__Host-packrat*")
 	in(4, "request_header @bearer -Authorization")
 	pass(4)

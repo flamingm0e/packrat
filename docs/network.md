@@ -788,7 +788,7 @@ An app made for it can sign in with the provider in the phone's browser, where p
 1. In Pocket ID, add another OIDC client for the app, with the callback URL the app names. Make it a **public client**: an app can't keep a secret. If you limit clients to groups there, allow this one the same groups.
 2. Put its client ID in **Phone app's client ID**, or use `--app-client`.
 
-The rules stay the same: the app opens only the names its user may open, and the apps behind them are told who it is as usual. The token isn't passed on to them.
+The rules stay the same: the app opens only the names its user may open, and the apps behind them are told who it is as usual. That token is never passed on to them, not even on paths that skip the sign-in. A token of the app's own is. While a phone app's client is set, a request with any `Authorization: Bearer` token needs the sign-in service running, also on those paths.
 
 - **One client opens every name** that requires a sign-in, for the people each is open to. Only add an app you trust with that.
 - **How long it lasts** is up to the provider, not to **A sign-in lasts**: a token runs out soon (an hour with Pocket ID), and the app gets a new one for as long as the provider lets it. Someone you remove there loses access when their last token runs out.
