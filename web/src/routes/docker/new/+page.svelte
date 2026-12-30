@@ -177,7 +177,7 @@
 
 	<section aria-labelledby="yaml-h" class="card stack" style="gap: 10px">
 		<div class="row" style="gap: 10px; align-items: baseline"><h2 id="yaml-h">compose.yaml</h2><span class="small muted">{tpl ? (edited ? 'Changed from the template' : 'From the template: change anything before you start it') : 'Checked as you type (docker compose config)'}</span></div>
-		<textarea class="mono code-in" rows="14" bind:value={compose} oninput={() => (edited = true)} spellcheck="false" aria-labelledby="yaml-h"></textarea>
+		<textarea class="mono code-in tall" bind:value={compose} oninput={() => (edited = true)} spellcheck="false" aria-labelledby="yaml-h"></textarea>
 		<details class="small"><summary>.env (optional): values the compose file reads, kept beside it, root only</summary><textarea class="mono code-in" rows="3" bind:value={env} spellcheck="false" aria-label=".env" placeholder="TZ=America/Chicago"></textarea></details>
 	</section>
 
@@ -241,6 +241,7 @@
 	.check { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; cursor: pointer; }
 	.check input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ac); }
 	.code-in { box-sizing: border-box; width: 100%; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--bd); background: var(--sb); color: var(--tx); font-size: 12px; line-height: 1.6; resize: vertical; }
+	.tall { height: clamp(300px, calc(100vh - 360px), 640px); min-height: 120px; }
 	details textarea { margin-top: 8px; }
 	summary { cursor: pointer; color: var(--t2); }
 	.t2 { color: var(--t2); }

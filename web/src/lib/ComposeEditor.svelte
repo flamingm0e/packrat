@@ -3,6 +3,7 @@
 	// 2026-12-12; design DockerComposeEdit.dc.html). Review checks it with
 	// docker compose config and shows the change; a file that changed on
 	// disk since it was opened is never saved over.
+	import { tick } from 'svelte';
 	import { api } from './api.js';
 
 	let { stack, readOnly = false, ago = (t) => t, onsaved = () => {} } = $props();
@@ -14,9 +15,11 @@
 	let deploy = $state(null);
 	$effect(() => { identity; editing = false; plan = null; err = ''; result = null; });
 
+	let card = $state();
 	function start() {
 		text = stack.compose || ''; base = stack.compose_hash || ''; opened = new Date();
 		editing = true; plan = null; err = ''; result = null;
+		tick().then(() => card?.scrollIntoView({ block: 'start' }));
 	}
 	const req = (redeploy) => ({ action: 'edit', name: stack.name, compose: text, base, redeploy });
 	async function review() {
@@ -54,7 +57,7 @@
 	const conflict = $derived(err.includes('changed on disk'));
 </script>
 
-<section class="card ce" aria-labelledby="cf-h">
+<section class="card ce" class:editing bind:this={card} aria-labelledby="cf-h">
 	<div class="row" style="align-items: center; gap: 8px">
 		<h2 id="cf-h" class="mono" style="flex: 1; margin: 0">{name}</h2>
 		{#if editing}<span class="small muted">editing</span>
@@ -109,12 +112,15 @@
 
 <style>
 	.ce { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+	/* the whole row of cards while editing, and most of the window's height */
+	.editing { grid-column: 1 / -1; scroll-margin-top: 16px; }
+	@media (max-width: 760px) { .editing { scroll-margin-top: 72px; } } /* below the top bar */
 	.code { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--code); color: var(--code-tx); font-size: 12px; line-height: 1.6; overflow-x: auto; }
 	.compose { max-height: 420px; overflow-y: auto; white-space: pre; }
-	.diff { white-space: pre-wrap; max-height: 320px; overflow-y: auto; }
+	.diff { white-space: pre-wrap; max-height: max(320px, calc(100vh - 460px)); overflow-y: auto; }
 	.diff .add { color: var(--ok); }
 	.diff .del { color: var(--er); }
-	.ed { display: grid; grid-template-columns: auto 1fr; border: 1px solid var(--ac); border-radius: 10px; overflow: hidden; background: var(--code); height: 440px; }
+	.ed { display: grid; grid-template-columns: auto 1fr; border: 1px solid var(--ac); border-radius: 10px; overflow: hidden; background: var(--code); height: max(440px, calc(100vh - 260px)); min-height: 200px; resize: vertical; }
 	.gut { margin: 0; padding: 12px 8px; text-align: right; color: var(--mu); font-size: 12px; line-height: 1.7; border-right: 1px solid var(--bd); overflow: hidden; user-select: none; }
 	textarea { resize: none; border: 0; outline: none; background: transparent; color: var(--code-tx); padding: 12px 14px; font-size: 12px; line-height: 1.7; white-space: pre; overflow: auto; tab-size: 2; }
 	.mts { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 12px; font-size: 12px; }

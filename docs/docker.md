@@ -224,7 +224,7 @@ From a terminal, `docker exec -it <container> sh` does the same; `pkr stack show
 
 ## Edit a stack's compose file
 
-A stack Packrat manages has **Edit** on its compose file card. Change the text (Tab indents two spaces), then **Review…**:
+A stack Packrat manages has **Edit** on its compose file card. The editor takes the page's width and most of the window's height; drag its bottom right corner to change the height. Change the text (Tab indents two spaces), then **Review…**:
 
 ![Editing whoami's compose.yaml](images/docker-compose-edit.png)
 

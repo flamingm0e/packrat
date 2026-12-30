@@ -498,7 +498,7 @@ const SHOTS = [
 	{ name: 'backups-phone', extra: true, path: '/backups?plan=hourly', size: phone, theme: 'aurora', full: true },
 	// docker*: managing mode, whoami and dozzle adopted, media stopped (docs/docker.md, "Screenshots")
 	// editing whoami's compose file (docs/docker.md, Screenshots): whoami adopted, on port 8090
-	{ name: 'docker-compose-edit', extra: true, path: '/docker', size: desk, theme: 'aurora', full: true,
+	{ name: 'docker-compose-edit', extra: true, path: '/docker', size: desk, theme: 'aurora',
 		steps: ['new Promise((r) => setTimeout(r, 2000))', click('whoami'), 'new Promise((r) => setTimeout(r, 1500))', clickExact('Edit'), 'new Promise((r) => setTimeout(r, 500))', `(() => { const t = document.querySelector('textarea'); t.value = t.value.replace('8090:80', '8091:80').replace('restart: unless-stopped', 'restart: unless-stopped\\n    environment:\\n      WHOAMI_NAME: packrat'); t.dispatchEvent(new Event('input', { bubbles: true })); })()`] },
 	{ name: 'docker-compose-review', extra: true, path: '/docker', size: desk, theme: 'aurora', full: true,
 		steps: ['new Promise((r) => setTimeout(r, 2000))', click('whoami'), 'new Promise((r) => setTimeout(r, 1500))', clickExact('Edit'), 'new Promise((r) => setTimeout(r, 500))', `(() => { const t = document.querySelector('textarea'); t.value = t.value.replace('8090:80', '8091:80').replace('restart: unless-stopped', 'restart: unless-stopped\\n    environment:\\n      WHOAMI_NAME: packrat'); t.dispatchEvent(new Event('input', { bubbles: true })); })()`, click('Review…'), 'new Promise((r) => setTimeout(r, 2500))'] },

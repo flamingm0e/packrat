@@ -2,7 +2,7 @@
 	// Docker › a managed stack's .env (owner, 2026-12-29), in the manner of
 	// ComposeEditor. It holds passwords: the card names the variables, the
 	// values come only when asked for, and the review never shows them.
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { api } from './api.js';
 
 	let { stack, readOnly = false, onsaved = () => {} } = $props();
@@ -32,9 +32,11 @@
 		} catch (e) { if (current === identity) loadErr = e.message; } finally { busy = false; }
 	}
 	const show = () => values((e) => { env = { ...e, text: undefined }; shown = e.text; });
+	let card = $state();
 	const start = () => values((e) => {
 		text = was = e.text; base = e.hash;
 		editing = true; shown = null; plan = null; err = ''; result = null;
+		tick().then(() => card?.scrollIntoView({ block: 'start' }));
 	});
 	function stop() { editing = false; plan = null; err = ''; text = was = ''; }
 
@@ -62,7 +64,7 @@
 	const conflict = $derived(err.includes('changed on disk'));
 </script>
 
-<section class="card ee" aria-labelledby="env-h">
+<section class="card ee" class:editing bind:this={card} aria-labelledby="env-h">
 	<div class="row" style="align-items: center; gap: 8px">
 		<h2 id="env-h" class="mono" style="flex: 1; margin: 0">.env</h2>
 		{#if editing}<span class="small muted">editing</span>
@@ -110,11 +112,14 @@
 
 <style>
 	.ee { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+	/* the whole row while editing; first, so no gap is left beside compose.yaml */
+	.editing { grid-column: 1 / -1; order: -1; scroll-margin-top: 16px; }
+	@media (max-width: 760px) { .editing { scroll-margin-top: 72px; } } /* below the top bar */
 	.code { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--code); color: var(--code-tx); font-size: 12px; line-height: 1.6; overflow: auto; max-height: 320px; white-space: pre; }
 	.dots { color: var(--mu); }
 	.add { color: var(--ok); }
 	.del { color: var(--er); }
-	textarea { resize: vertical; height: 220px; border: 1px solid var(--ac); border-radius: 10px; background: var(--code); color: var(--code-tx); padding: 12px 14px; font-size: 12px; line-height: 1.7; white-space: pre; overflow: auto; }
+	textarea { resize: vertical; height: max(220px, calc(100vh - 460px)); min-height: 120px; border: 1px solid var(--ac); border-radius: 10px; background: var(--code); color: var(--code-tx); padding: 12px 14px; font-size: 12px; line-height: 1.7; white-space: pre; overflow: auto; }
 	.sm { min-height: 36px; font-size: 13px; }
 	.primary { min-height: 44px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--ac); color: var(--on); font: inherit; font-weight: 600; cursor: pointer; }
 	.primary:disabled, .btn:disabled { opacity: 0.55; cursor: not-allowed; }
