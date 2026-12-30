@@ -93,7 +93,7 @@ func (m *Manager) judge(e *entry, srcs []source, b config.Backups) {
 				same++
 			case !ran:
 				why = "it hasn’t run yet"
-			case last.Known && last.Dest != x.to:
+			case last.Known && !sameDest(last.Dest, x.to):
 				why = "it hasn’t run since it goes there"
 			case last.Known && !read(last.Reads, p):
 				why = "it hasn’t run since this was added"

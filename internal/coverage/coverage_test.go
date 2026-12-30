@@ -393,6 +393,48 @@ func TestSecondCopy(t *testing.T) {
 	}
 }
 
+// Copies made before an update still count after it: destinations as v1.14.4
+// and v1.14.5 noted them.
+func TestDestinationsOfEarlierVersions(t *testing.T) {
+	for _, c := range []struct {
+		repo  config.Repo
+		noted []string
+	}{
+		{config.Repo{Kind: "local", Path: "/mnt/media/restic"}, []string{"local|/mnt/media/restic|||||", "local|/mnt/media/restic||||||||0"}},
+		{config.Repo{Kind: "b2", Bucket: "nas-offsite", Prefix: "restic"}, []string{"b2||||nas-offsite|restic|", "b2||||nas-offsite|restic||||0"}},
+		{config.Repo{Kind: "s3", Endpoint: "https://s3.example.com", Bucket: "nas"}, []string{"s3|||https://s3.example.com|nas||", "s3|||https://s3.example.com|nas|||||0"}},
+		{config.Repo{Kind: "rclone", Remote: "cloud", Path: "restic"}, []string{"rclone|restic|cloud||||", "rclone|restic|cloud|||||||0"}},
+		{config.Repo{Kind: "rest", URL: "https://backup.example.com:8000/nas/"}, []string{"rest||||||https://backup.example.com:8000/nas/", "rest||||||https://backup.example.com:8000/nas/|||0"}},
+		{config.Repo{Kind: "ssh", Program: "borg", User: "robin", Host: "backup.example.com", Port: 22, Path: "/srv/borg"}, []string{"ssh|/srv/borg||||||robin|backup.example.com|22"}},
+	} {
+		for _, n := range c.noted {
+			if !sameDest(n, repoDest(c.repo)) {
+				t.Errorf("%s: noted %q, now %q", c.repo.Kind, n, repoDest(c.repo))
+			}
+		}
+		other := c.repo
+		other.Path += "/other"
+		if sameDest(c.noted[0], repoDest(other)) {
+			t.Errorf("%s: another folder is the same", c.repo.Kind)
+		}
+	}
+
+	w := setup(t)
+	w.b.Restic = []config.ResticPlan{plan("docs", "near", "/tank/docs")}
+	w.ran("restic-docs", 2*time.Hour)
+	w.m.started = now.Add(-2 * time.Hour)
+	for _, end := range []string{"", "|||0"} {
+		c := w.runs["restic-docs"]
+		c.Dest = strings.TrimSuffix(c.Dest, "|||0") + end
+		w.runs["restic-docs"] = c
+		w.want("share:docs", "ok", "2 copies, none offsite")
+		w.m.checked = time.Time{}
+		if a := w.m.Alerts(context.Background()); len(a) != 0 {
+			t.Errorf("%q: %v", end, a)
+		}
+	}
+}
+
 // A second copy is as old as the newest backup it holds, not as the last one
 // made here (#430).
 func TestSecondCopyAge(t *testing.T) {

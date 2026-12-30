@@ -221,9 +221,21 @@ func Ends(b config.Backups, s config.Syncs, pool string) (reads []string, dest s
 	return nil, ""
 }
 
+// repoDest is noted with every run and compared with later: what it is for a
+// repository must never change, or every copy made before an update seems to
+// have gone elsewhere (v1.14.5 did that). A new field is only added for the
+// repositories that have it.
 func repoDest(r config.Repo) string {
-	return strings.Join([]string{r.Kind, r.Path, r.Remote, r.Endpoint, r.Bucket, r.Prefix, r.URL, r.User, r.Host, strconv.Itoa(r.Port)}, "|")
+	s := strings.Join([]string{r.Kind, r.Path, r.Remote, r.Endpoint, r.Bucket, r.Prefix, r.URL}, "|")
+	if r.Host != "" { // over SSH
+		s += "|" + r.User + "|" + r.Host + "|" + strconv.Itoa(r.Port)
+	}
+	return s
 }
+
+// sameDest compares a run's noted destination with where its plan goes now.
+// v1.14.5 noted an empty user and host, and port 0, for every repository.
+func sameDest(noted, now string) bool { return strings.TrimSuffix(noted, "|||0") == now }
 
 func replDest(t config.ReplTarget) string { return t.Kind + "|" + t.Host + t.System + "|" + t.Place() }
 
