@@ -643,7 +643,7 @@ func cmdStackChange(c *client, out *printer, q docker.Request, f poolFlags, wait
 		return err
 	}
 	defer unmute()
-	title := map[string]string{"edit": "Edit the compose file of", "env": "Edit the .env of", "create": "New stack", "adopt": "Adopt stack", "unmanage": "Stop managing stack", "start": "Start", "stop": "Stop", "restart": "Restart", "redeploy": "Update stack", "rollback": "Go back to the previous images of", "move": "Move stack", "delete-old": "Delete the old folder of", "delete": "Delete stack"}[action]
+	title := map[string]string{"edit": "Edit the compose file of", "env": "Edit the .env of", "create": "New stack", "adopt": "Adopt stack", "unmanage": "Stop managing stack", "start": "Start", "up": "Redeploy", "stop": "Stop", "restart": "Restart", "redeploy": "Update stack", "rollback": "Go back to the previous images of", "move": "Move stack", "delete-old": "Delete the old folder of", "delete": "Delete stack"}[action]
 	fmt.Printf("%s %s\n", title, pl.Name)
 	if mv := pl.Move; mv != nil {
 		printMove(mv)

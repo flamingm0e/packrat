@@ -406,6 +406,8 @@ Commands:
                        you to type the name)
   stack unmanage <name>   Stop managing it (it keeps running)
   stack start|stop|restart <name>   docker compose up -d / stop / restart
+  stack up <name> [--recreate]   Redeploy it: apply its compose file and .env as they are now, without looking for newer
+                       images; --recreate: make every container again, also those whose settings didn't change
   stack edit <name> --file FILE [--redeploy]   Replace a managed stack's compose file, after a check and review
   stack edit <name> --env FILE [--redeploy]    The same for its .env; the review names what changes, never the values
   stack env <name> [--values]   The names in a managed stack's .env; --values: the file itself, passwords too
@@ -704,6 +706,7 @@ func main() {
 	stacksFolder := fs.Bool("stacks-folder", false, "stack move: the whole folder where Dockge (the stack named) keeps its stacks")
 	stackValues := fs.Bool("values", false, "stack env: the file itself, with its values (passwords too)")
 	stackRedeploy := fs.Bool("redeploy", false, "stack edit: docker compose up -d after saving")
+	recreate := fs.Bool("recreate", false, "stack up: make every container again, also those whose settings didn't change")
 	shareUser := fs.Bool("share-user", false, "desktop show/reset/default set: the account is a share user (default: an admin)")
 	af := appFlags{container: fs.String("container", "", "apps add: the container (from pkr apps candidates)"),
 		group:       fs.String("group", "", "apps add/set: the group its tile is in; snapshot remove: every snapshot of another tool whose name starts this way"),
@@ -1182,6 +1185,8 @@ func main() {
 		err = cmdStackLogs(c, out, args[2:], lgf)
 	case "stack adopt", "stack unmanage", "stack start", "stack stop", "stack restart", "stack redeploy", "stack rollback":
 		err = cmdStackChange(c, out, docker.Request{Action: args[1], Name: at(args, 2), Dir: *dir}, po, *mf.wait)
+	case "stack up":
+		err = cmdStackChange(c, out, docker.Request{Action: "up", Name: at(args, 2), Recreate: *recreate}, po, false)
 	case "stack move":
 		q := docker.Request{Action: "move", Name: at(args, 2), Dir: *dir, NewDataset: *stf.newDataset, NewSubvolume: *stf.newSubvolume, StacksFolder: *stacksFolder}
 		if q.Name == "" || q.Dir == "" {

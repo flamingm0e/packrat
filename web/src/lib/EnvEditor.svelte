@@ -5,7 +5,7 @@
 	import { tick, untrack } from 'svelte';
 	import { api } from './api.js';
 
-	let { stack, readOnly = false, onsaved = () => {} } = $props();
+	let { stack, readOnly = false, onsaved = () => {}, onredeploy = () => {} } = $props();
 	let env = $state(null), shown = $state(null), loadErr = $state('');
 	let editing = $state(false), text = $state(''), was = $state(''), base = $state('');
 	let plan = $state(null), deploy = $state(null), err = $state(''), busy = $state(false), result = $state(null);
@@ -78,7 +78,12 @@
 		{:else if env?.names.length}<pre class="mono code">{#each env.names as n (n)}{n}=<span class="dots" aria-label="hidden">••••••</span>{'\n'}{/each}</pre>
 		{:else if env}<p class="small muted" style="margin: 0">{env.exists ? 'No variables in it.' : 'None. It holds values the compose file reads, such as passwords, beside it and readable by root only.'}</p>{/if}
 		{#if loadErr}<p class="note err" role="alert">{loadErr}</p>{/if}
-		{#if result?.ok}<p class="note ok" role="status">Saved{result.log.some((l) => l.includes('up -d')) ? ' and redeployed' : ''}.</p>{/if}
+		{#if result?.ok}
+			{#if result.log.some((l) => l.includes('up -d'))}<p class="note ok" role="status">Saved and redeployed.</p>
+			{:else if stack.running > 0}
+				<div class="note ok saved" role="status"><span>Saved. The containers keep their old settings until you redeploy.</span><button class="btn sm" disabled={readOnly} onclick={() => { result = null; onredeploy(); }}>Redeploy…</button></div>
+			{:else}<p class="note ok" role="status">Saved.</p>{/if}
+		{/if}
 	{:else}
 		{#if !plan}
 			<textarea class="mono" disabled={busy} bind:value={text} spellcheck="false" autocomplete="off" aria-label="The .env file" placeholder="TZ=America/Chicago"></textarea>
@@ -124,6 +129,7 @@
 	.primary { min-height: 44px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--ac); color: var(--on); font: inherit; font-weight: 600; cursor: pointer; }
 	.primary:disabled, .btn:disabled { opacity: 0.55; cursor: not-allowed; }
 	.note { margin: 0; padding: 10px 12px; border-radius: 8px; font-size: 13px; line-height: 1.5; }
+	.saved { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
 	.note.ok { background: var(--os); color: var(--ok); }
 	.note.info { background: var(--as); color: var(--at); }
 	.note.warn { background: var(--ws); color: var(--wn); }

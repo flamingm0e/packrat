@@ -166,7 +166,7 @@ func (m *Manager) upAfter(pl *Plan, r config.Stack, redeploy bool) {
 		pl.sops = append(pl.sops, stackOp{cmd: append([]string{"docker"}, s.args("up", "-d")...)})
 		pl.Notes = append(pl.Notes, "docker compose up -d recreates only the containers whose settings changed. Data in volumes and bind mounts stays.")
 	} else {
-		pl.Notes = append(pl.Notes, "Saved only: the containers keep running as they are until docker compose up -d runs (Save and redeploy, Start or Update stack). A restart isn't enough.")
+		pl.Notes = append(pl.Notes, "Saved only: the containers keep running as they are until docker compose up -d runs (Save and redeploy, or Redeploy later). A restart isn't enough.")
 	}
 	for _, o := range pl.sops {
 		if o.shown != "" {

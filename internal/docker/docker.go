@@ -1131,7 +1131,7 @@ type Request struct {
 	auto  bool
 	until time.Time
 
-	Action string `json:"action"` // create, edit, env, adopt, unmanage, start, stop, restart, redeploy, move, delete-old, delete
+	Action string `json:"action"` // create, edit, env, adopt, unmanage, start, up, stop, restart, redeploy, move, delete-old, delete
 	Name   string `json:"name"`
 	// Dir: adopt the stack in this folder (one Packrat didn't find);
 	// create: the new stack's folder, on a pool or a single disk; move:
@@ -1154,6 +1154,9 @@ type Request struct {
 	// EnvFile.Hash.
 	Base     string `json:"base,omitempty"`
 	Redeploy bool   `json:"redeploy,omitempty"`
+	// up: every container is made again, also those whose settings didn't
+	// change.
+	Recreate bool `json:"recreate,omitempty"`
 	// move: Name is Dockge, and its whole stacks folder moves.
 	StacksFolder bool `json:"stacks_folder,omitempty"`
 	// delete: also its folder, and its Docker volumes; Confirm is its name,
@@ -1291,7 +1294,7 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		if err := m.planRollback(ctx, q, pl, rec); err != nil {
 			return nil, err
 		}
-	case "start", "stop", "restart":
+	case "start", "up", "stop", "restart":
 		if i < 0 {
 			return nil, inputErr("Packrat doesn't manage %s yet: adopt it first (pkr stack adopt %s)", q.Name, q.Name)
 		}
@@ -1306,8 +1309,19 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 			pl.ops = [][]string{s.args("restart")}
 		}
 		pl.Pkr = "pkr stack " + q.Action + " " + q.Name
+		if q.Action == "up" { // Redeploy (owner, 2026-12-31)
+			if q.Recreate {
+				pl.ops = [][]string{s.args("up", "-d", "--force-recreate")}
+				pl.Pkr += " --recreate"
+				pl.Notes = append(pl.Notes, "Every container is stopped and made again, also those whose settings didn't change. Data in volumes and bind mounts stays.")
+			} else {
+				pl.ops = [][]string{s.args("up", "-d")}
+				pl.Notes = append(pl.Notes, "Applies the compose file and .env as they are now: only the containers whose settings changed are made again, and stopped ones start. Data in volumes and bind mounts stays.")
+			}
+			pl.Notes = append(pl.Notes, "It doesn't look for newer images: Update stack does.")
+		}
 	default:
-		return nil, inputErr("unknown action %q (create, edit, env, adopt, unmanage, start, stop, restart, redeploy, rollback, move, delete-old, delete)", q.Action)
+		return nil, inputErr("unknown action %q (create, edit, env, adopt, unmanage, start, up, stop, restart, redeploy, rollback, move, delete-old, delete)", q.Action)
 	}
 	for _, o := range pl.ops {
 		pl.Commands = append(pl.Commands, "docker "+strings.Join(o, " "))

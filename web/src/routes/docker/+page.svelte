@@ -26,6 +26,8 @@
 	let after = $state('stay');
 	// deleting a stack: what else goes, and its name typed
 	let delFolder = $state(false), delVolumes = $state(false), typed = $state('');
+	// Redeploy: every container again, not only the changed ones
+	let recreate = $state(false);
 	// the last delete: { name, id, folder, state: running | done | failed },
 	// shown above the stacks, since its own page is gone
 	let deleted = $state(null);
@@ -117,20 +119,22 @@
 	// one, or after Cancel, is dropped
 	let seq = 0;
 	function cancel() { seq++; plan = planned = null; planErr = typed = ''; }
-	async function ask(action) {
-		cancel(); result = null; after = 'stay';
+	async function ask(action, scroll = false) {
+		cancel(); result = null; after = 'stay'; recreate = false;
 		const n = seq, q = { action, name: cur.name };
 		try {
 			const p = await api.planStack(q);
 			if (n !== seq) return;
 			plan = p; planned = q;
-			if (action.startsWith('delete') || action === 'unmanage') { await tick(); document.getElementById('st-plan')?.scrollIntoView({ block: 'center' }); }
+			if (action.startsWith('delete') || action === 'unmanage' || scroll) { await tick(); document.getElementById('st-plan')?.scrollIntoView({ block: 'center' }); }
 		} catch (e) { if (n === seq) planErr = e.message; }
 	}
 	function askDelete() { delFolder = delVolumes = false; return ask('delete'); }
 	// a box ticked: the same plan, with what it adds
-	async function redelete() {
-		const n = ++seq, q = { action: 'delete', name: plan.name, folder: delFolder, volumes: delVolumes };
+	const redelete = () => replan({ action: 'delete', name: plan.name, folder: delFolder, volumes: delVolumes });
+	const reup = () => replan({ action: 'up', name: plan.name, recreate });
+	async function replan(q) {
+		const n = ++seq;
 		planned = null; planErr = '';
 		try { const p = await api.planStack(q); if (n === seq) { plan = p; planned = q; } }
 		catch (e) { if (n === seq) planErr = e.message; }
@@ -163,7 +167,7 @@
 		} catch (e) { result = { ok: false, log: [], error: e.message }; }
 		finally { busy = false; }
 	}
-	const TITLES = { adopt: 'Adopt', unmanage: 'Stop managing', start: 'Start', stop: 'Stop', restart: 'Restart', redeploy: 'Update stack', rollback: 'Go back to the previous images of', 'delete-old': 'Delete the old folder of', delete: 'Delete' };
+	const TITLES = { adopt: 'Adopt', unmanage: 'Stop managing', start: 'Start', up: 'Redeploy', stop: 'Stop', restart: 'Restart', redeploy: 'Update stack', rollback: 'Go back to the previous images of', 'delete-old': 'Delete the old folder of', delete: 'Delete' };
 	const BUTTONS = { ...TITLES, 'delete-old': 'Delete the old folder', rollback: 'Go back to these images' };
 
 	// a running container's shell opens in the page (DockerTerminal.dc.html);
@@ -276,6 +280,7 @@
 						{:else if cur.managed}
 							{#if cur.state !== 'running'}<button class="btn" disabled={readOnly} onclick={() => ask('start')}>Start</button>{/if}
 							{#if cur.state !== 'none'}<button class="btn" disabled={readOnly} onclick={() => ask('restart')}>Restart</button>{/if}
+							{#if cur.running > 0}<button class="btn" disabled={readOnly} onclick={() => ask('up')}>Redeploy…</button>{/if}
 							<button class="btn" class:open={cur.update === 'newer'} disabled={readOnly} onclick={() => ask('redeploy')}>Update stack</button>
 							{#if cur.running > 0}<button class="btn" disabled={readOnly} onclick={() => ask('stop')}>Stop</button>{/if}
 						{:else}
@@ -334,6 +339,9 @@
 									<label class="pick" class:off={!!d.no_volumes}><input type="checkbox" bind:checked={delVolumes} disabled={!!d.no_volumes || busy} onchange={redelete} /><span><strong>Delete its Docker volumes</strong><span class="small muted sub">{#if d.no_volumes}Can't be deleted: {d.no_volumes}{:else}{#each d.volumes as v, i (v.name)}{i ? ', ' : ''}<span class="mono">{v.name}</span> ({v.bytes < 0 ? 'size not known' : bytes(v.bytes)}){/each}{/if}</span></span></label>
 								{/if}
 							</div>
+						{/if}
+						{#if plan.action === 'up'}
+							<label class="pick"><input type="checkbox" bind:checked={recreate} disabled={busy} onchange={reup} /><span><strong>Recreate every container</strong><span class="small muted sub">For a change Docker doesn’t notice, such as in a config file a container reads from a folder. Everything in the stack stops for a moment.</span></span></label>
 						{/if}
 						{#if plan.action === 'adopt' && cur.off_pool}
 							<div class="stack-col" role="radiogroup" aria-label="Where its files live" style="gap: 8px">
@@ -399,8 +407,8 @@
 
 			{#if term && cur.containers.some((x) => x.name === term.name)}<TerminalCard container={term} onclose={() => (term = null)} />{/if}
 			<div class="two">
-				<ComposeEditor stack={cur} {readOnly} {ago} onsaved={load} />
-				{#if cur.managed}<EnvEditor stack={cur} {readOnly} onsaved={load} />{/if}
+				<ComposeEditor stack={cur} {readOnly} {ago} onsaved={load} onredeploy={() => ask('up', true)} />
+				{#if cur.managed}<EnvEditor stack={cur} {readOnly} onsaved={load} onredeploy={() => ask('up', true)} />{/if}
 				{#if cur.managed && ov.updates}
 					<section class="card" aria-labelledby="upd-h">
 						<h2 id="upd-h">Updates</h2>

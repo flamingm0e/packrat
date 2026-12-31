@@ -223,7 +223,7 @@ func dockerWrite(args []string) bool {
 		return false
 	}
 	switch strings.Join(rest, " ") {
-	case "up -d", "stop", "restart", "pull", "down":
+	case "up -d", "up -d --force-recreate", "stop", "restart", "pull", "down":
 		return true
 	}
 	return false

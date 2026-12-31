@@ -221,7 +221,8 @@ Both get Docker's socket, which is root on this NAS, and have their own login, w
 |---|---|
 | **Start** | `docker compose up -d`: creates and starts the containers |
 | **Stop** | `docker compose stop`: stops the containers and keeps them, with their data |
-| **Restart** | `docker compose restart` |
+| **Restart** | `docker compose restart`: the same containers, with the settings they were made with |
+| **Redeploy…** | `docker compose up -d` on a stack that runs: applies its compose file and `.env` as they are now. See [Redeploy](#redeploy). |
 | **Update stack** | `docker compose pull`, then `docker compose up -d`: newer images, and new containers where the image or settings changed. Data in volumes and bind mounts stays. See [Update stacks](#update-stacks). |
 
 Every command runs with the stack's own project name and files (`-p <name> -f <its compose file>`), the way `docker compose` and other managers run them, so every tool keeps seeing the same containers.
@@ -229,6 +230,20 @@ Every command runs with the stack's own project name and files (`-p <name> -f <i
 ![Update stack shows its two commands before it runs](images/docker-redeploy.png)
 
 Like every change, the actions need [managing mode](read-only-mode.md). In read-only mode the page and `pkr` still show the plan.
+
+### Redeploy
+
+A container keeps the settings it was made with, also through a restart. After a change to `.env` or the compose file, made here with **Save** or by another tool, **Redeploy…** applies it: only the containers whose settings changed are made again, and stopped ones start. Data in volumes and bind mounts stays. Unlike **Update stack**, it doesn't look for newer images.
+
+Docker doesn't notice a change inside a file a container reads from a folder, such as an app's own config file. Tick **Recreate every container** in the review for those (`--force-recreate`). Everything in the stack then stops for a moment.
+
+![Redeploy shows its command before it runs, and can recreate every container](images/docker-redeploy-up.png)
+
+```console
+$ sudo pkr stack up notes --recreate
+```
+
+In `pkr` the command is `stack up`; `pkr stack redeploy` is **Update stack**.
 
 ## A shell in a container
 
@@ -249,7 +264,7 @@ A stack Packrat manages has **Edit** on its compose file card. The editor takes 
 
 - Packrat checks it with `docker compose config` in the stack's folder, including its `.env` and any additional Compose files in their recorded order. A file that doesn't check out shows Docker's message, and nothing is saved.
 - Otherwise the review shows **what changes**, the storage each service uses (with the SnapRAID warning when a service writes to a SnapRAID pool), and where the version before is kept: `/etc/packrat/backup/stack-<name>-<file>.<time>`, the last 10 of them.
-- **Save** writes the file; the containers keep running as they are until `docker compose up -d` runs (**Save and redeploy**, **Start** or **Update stack**; a restart isn't enough). **Save and redeploy** also runs `docker compose up -d`, which recreates only the containers whose settings changed.
+- **Save** writes the file; the containers keep running as they are until `docker compose up -d` runs (**Save and redeploy**, or [**Redeploy…**](#redeploy) later; a restart isn't enough). **Save and redeploy** also runs `docker compose up -d`, which recreates only the containers whose settings changed.
 - Background refreshes keep your draft open. If the resolved configuration changes between review and save, review again before saving or redeploying.
 - If the file changed on disk after you opened it (another tool such as Dockge, or someone over SSH), Packrat won't save over it: copy your changes and open the new version.
 
@@ -281,7 +296,7 @@ A stack Packrat manages has a **.env** card beside its compose file: the values 
 - **Show values** shows the file as it is, passwords included. The values are sent to your browser only when you ask for them, here or with **Edit**.
 - **Edit** opens the file (**Add** when the stack has none), then **Review…** checks the compose files with the new values (`docker compose config`). If they don't check out, Docker's message is shown and nothing is saved.
 - The review lists **what changes by name only**: `+` added, `-` taken out, `~` a new value. It warns when a compose file still uses a variable you take out.
-- **Save** writes the file; running containers keep their old values. **Save and redeploy** also runs `docker compose up -d`, which recreates only the containers whose settings changed.
+- **Save** writes the file; running containers keep their old values until you [redeploy](#redeploy), which the message after it offers. **Save and redeploy** also runs `docker compose up -d`, which recreates only the containers whose settings changed.
 - The version before is kept as `/etc/packrat/backup/stack-<name>-.env.<time>`, readable by root only, the last 10 of them. **They hold the old passwords**, and stay when the stack is deleted: delete them yourself if they shouldn't.
 - As with the compose file, a `.env` that changed on disk after you opened it isn't saved over.
 

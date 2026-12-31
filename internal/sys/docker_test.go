@@ -16,7 +16,7 @@ func TestDockerShapes(t *testing.T) {
 			t.Errorf("%s: %v", c, err)
 		}
 	}
-	for _, c := range []string{"up -d", "stop", "restart", "pull"} {
+	for _, c := range []string{"up -d", "up -d --force-recreate", "stop", "restart", "pull"} {
 		a := strings.Fields("compose " + f + " " + c)
 		if AllowedWrite("docker", a) != nil || Allowed("docker", a) == nil {
 			t.Errorf("%s: a write, allowed only in managing mode", c)

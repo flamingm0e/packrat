@@ -1870,6 +1870,7 @@ pkr stack delete <name> [--folder] [--volumes] [--confirm <name>] [--wait]
                                         remove a managed stack's containers and network, and forget it (asks you to type the name)
 pkr stack unmanage <name>               stop managing it; it keeps running
 pkr stack start|stop|restart <name>     docker compose up -d / stop / restart
+pkr stack up <name> [--recreate]        redeploy it: apply its compose file and .env as they are now, without looking for newer images (Redeploy on the Docker page)
 pkr stack redeploy <name> [--wait]      update it, as a job: docker compose pull, a snapshot if its folder is a dataset or subvolume
                                         of its own, up -d, then two minutes of watching (Update stack on the Docker page)
 pkr stack update <name>… [--wait]       update these, one after the other; one that doesn't come up doesn't stop the rest
@@ -1885,6 +1886,7 @@ pkr stack rollback <name> [--wait]      go back to the images from before the la
 | `--env FILE` | `stack create`: a `.env` to put beside it (root only); `stack edit`: the stack's new `.env` (`-` reads it from stdin) |
 | `--values` | `stack env`: the file itself, with its values |
 | `--redeploy` | `stack edit`: `docker compose up -d` after saving |
+| `--recreate` | `stack up`: make every container again, also those whose settings didn't change (`--force-recreate`) |
 | `--new-dataset POOL/PATH` | `stack create`, `stack move`: make a new ZFS dataset for the stack (tuned for apps), in the pool or in any dataset (`tank/docker/notes`); `--dir` must be in it |
 | `--new-subvolume POOL/PATH` | `stack create`, `stack move`: make a new Btrfs subvolume (`fastPool/apps/jellyfin`); `--dir` must be in it |
 | `--template dockge\|dockhand` | `stack create`: a Docker manager instead of a file |

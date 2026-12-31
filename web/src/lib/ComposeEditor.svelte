@@ -6,7 +6,7 @@
 	import { tick } from 'svelte';
 	import { api } from './api.js';
 
-	let { stack, readOnly = false, ago = (t) => t, onsaved = () => {} } = $props();
+	let { stack, readOnly = false, ago = (t) => t, onsaved = () => {}, onredeploy = () => {} } = $props();
 	let editing = $state(false), text = $state(''), base = $state(''), opened = $state(null);
 	let plan = $state(null), err = $state(''), busy = $state(false), result = $state(null);
 
@@ -68,7 +68,12 @@
 	</div>
 	{#if !editing}
 		<pre class="mono code compose">{stack.compose || '(empty)'}</pre>
-		{#if result?.ok}<p class="note ok" role="status">Saved{result.log.some((l) => l.includes('up -d')) ? ' and redeployed' : ''}.</p>{/if}
+		{#if result?.ok}
+			{#if result.log.some((l) => l.includes('up -d'))}<p class="note ok" role="status">Saved and redeployed.</p>
+			{:else if stack.running > 0}
+				<div class="note ok saved" role="status"><span>Saved. The containers keep their old settings until you redeploy.</span><button class="btn sm" disabled={readOnly} onclick={() => { result = null; onredeploy(); }}>Redeploy…</button></div>
+			{:else}<p class="note ok" role="status">Saved.</p>{/if}
+		{/if}
 		{#if !stack.managed}<p class="small muted" style="margin: 0">Adopt the stack to edit its compose file here.</p>{/if}
 	{:else}
 		{#if !plan}
@@ -129,6 +134,7 @@
 	.primary { min-height: 44px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--ac); color: var(--on); font: inherit; font-weight: 600; cursor: pointer; }
 	.primary:disabled, .btn:disabled { opacity: 0.55; cursor: not-allowed; }
 	.note { margin: 0; padding: 10px 12px; border-radius: 8px; font-size: 13px; line-height: 1.5; }
+	.saved { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
 	.note.ok { background: var(--os); color: var(--ok); }
 	.note.info { background: var(--as); color: var(--at); }
 	.note.warn { background: var(--ws); color: var(--wn); }

@@ -118,6 +118,25 @@ func TestAdoptThenRedeploy(t *testing.T) {
 	if _, err := m.Plan(ctx, q); !errors.Is(err, ErrInput) {
 		t.Error("adopting twice should be refused")
 	}
+	// Redeploy: the files as they are now, without a pull
+	up := "docker compose -p dozzle -f " + stacks + "/dozzle/compose.yaml up -d"
+	plain, err := m.Plan(ctx, Request{Action: "up", Name: "dozzle"})
+	if err != nil || !slices.Equal(plain.Commands, []string{up}) || plain.Pkr != "pkr stack up dozzle" {
+		t.Errorf("up = %+v %v", plain, err)
+	}
+	all := Request{Action: "up", Name: "dozzle", Recreate: true}
+	if pl, err = m.Plan(ctx, all); err != nil || !slices.Equal(pl.Commands, []string{up + " --force-recreate"}) || pl.Pkr != "pkr stack up dozzle --recreate" {
+		t.Errorf("up, every container = %+v %v", pl, err)
+	}
+	f.Commands[up+" --force-recreate"] = ""
+	all.Revision = plain.Revision
+	if _, err := m.Apply(ctx, all, ""); err != ErrStale {
+		t.Errorf("the review was without recreate: %v", err)
+	}
+	all.Revision = pl.Revision
+	if res, err := m.Apply(ctx, all, ""); err != nil || !res.OK || res.Job != nil || !slices.Contains(f.Calls, up+" --force-recreate") {
+		t.Errorf("up = %+v %v", res, err)
+	}
 	q = Request{Action: "redeploy", Name: "dozzle"}
 	pl, _ = m.Plan(ctx, q)
 	want := []string{"docker compose -p dozzle -f " + stacks + "/dozzle/compose.yaml pull", "docker compose -p dozzle -f " + stacks + "/dozzle/compose.yaml up -d"}
