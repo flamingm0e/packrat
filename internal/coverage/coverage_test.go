@@ -519,3 +519,48 @@ func TestBtrfsReplicationNeedsWhatIsInside(t *testing.T) {
 	w.ran("repl-c", time.Hour)
 	w.want("share:raw", "bad", "Only on shelf")
 }
+
+// Another port may be another machine (#453): what went to the old one isn't
+// at the new one. The usual port, written or not, is the same place, and a
+// run from before ports were noted still counts.
+func TestAnotherPort(t *testing.T) {
+	w := setup(t)
+	w.b.Replication = []config.ReplicationPlan{{Name: "v", Datasets: []string{"tank/vm"}, Target: config.ReplTarget{Kind: "ssh", Host: "backup.example.com", Dataset: "b/c"}, Every: "daily", Enabled: true}}
+	w.s.Rsync = []config.RsyncJob{{Name: "d", Direction: "push", Local: "/tank/docs", Remote: config.Remote{Kind: "ssh", Host: "backup.example.com", Path: "/srv/docs"}, Every: "daily", Enabled: true}}
+	w.ran("repl-v", time.Hour)
+	w.ran("rsync-d", time.Hour)
+	port := func(p int) { w.b.Replication[0].Target.Port, w.s.Rsync[0].Remote.Port = p, p }
+	seen := func() (out []string) {
+		for _, id := range []string{"volume:tank/vm", "share:docs"} {
+			out = append(out, w.item(id).State)
+		}
+		return
+	}
+	was := seen()
+	port(22)
+	if got := seen(); !slices.Equal(got, was) {
+		t.Errorf("port 22 written out: %v, was %v", got, was)
+	}
+	port(2222)
+	for i, s := range seen() {
+		if s == was[i] {
+			t.Errorf("item %d on another port: still %s", i, s)
+		}
+	}
+	for pool, r := range w.runs { // as v1.14.12 noted them
+		r.Dest = strings.TrimSuffix(r.Dest, "|port=22")
+		w.runs[pool] = r
+	}
+	if got := seen(); !slices.Equal(got, was) {
+		t.Errorf("runs from before: %v, was %v", got, was)
+	}
+	d := func(kind string, port int) string {
+		return rsyncDest(config.Remote{Kind: kind, Host: "h", Module: "m", Port: port})
+	}
+	if d("daemon", 0) != d("daemon", 873) || d("daemon", 0) == d("daemon", 874) || d("ssh", 0) == d("ssh", 873) {
+		t.Error("the daemon's usual port is 873")
+	}
+	if s := replDest(config.ReplTarget{Kind: "linked", System: "vault-01", Dataset: "b/c"}); strings.Contains(s, "port") {
+		t.Errorf("linked: %s", s)
+	}
+}

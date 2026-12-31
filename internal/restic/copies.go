@@ -242,6 +242,16 @@ func validCopy(cfg config.Backups, c *config.ResticCopy) (from, to config.Restic
 			}
 		}
 	}
+	// a repository takes one copy (#450). Settings that already have two
+	// can still be changed, not made again
+	old := slices.IndexFunc(cfg.Copies, func(o config.ResticCopy) bool { return o.Name == c.Name })
+	if old < 0 || cfg.Copies[old].From != c.From || cfg.Copies[old].To != c.To {
+		for _, o := range cfg.Copies {
+			if at, ok := cfg.Repo(o.To); o.Name != c.Name && (o.To == c.To || ok && config.RepoKey(at.Repo) == config.RepoKey(to.Repo)) {
+				return from, to, inputErr("%s already takes the copy %s, of %s: a repository takes one copy. Change that one, or copy to another repository", c.To, o.Name, o.From)
+			}
+		}
+	}
 	if plan, src := copyInside(cfg, *c); plan != "" {
 		return from, to, inputErr("the repository %s can't be inside a folder the plan %s backs up (%s)", c.To, plan, src)
 	}
@@ -665,8 +675,10 @@ func (m *Manager) RunCopy(ctx context.Context, name, rev string, prune bool, say
 	}
 	// what is there now of each plan, for the 3-2-1 check: a run that copied
 	// nothing doesn't make its backups any newer (#430)
-	for _, p := range plans {
-		say(runHolds + p + " " + newestOf(p, slices.Concat(target, missing)))
+	holds := func(l []point) {
+		for _, p := range plans {
+			say(runHolds + p + " " + newestOf(p, l))
+		}
 	}
 	res := "Nothing new to copy: " + c.To + " has everything it keeps"
 	if len(missing) > 0 {
@@ -676,16 +688,33 @@ func (m *Manager) RunCopy(ctx context.Context, name, rev string, prune bool, say
 		res = c.From + " has no snapshots of " + strings.Join(plans, ", ") + " yet: nothing to copy"
 	}
 	if to.Repo.AppendOnly {
+		holds(slices.Concat(target, missing))
 		say(runResult + res)
 		return nil
 	}
 	// what the rule no longer keeps, from the list as it is now
+	had := slices.Concat(target, missing)
 	if target, err = m.points(ctx, to, plans); err != nil {
+		holds(had) // nothing was removed
 		say(runWarning + "old copies weren’t removed: " + err.Error())
 		say(runResult + res)
 		return nil
 	}
 	gone := toForget(target, c.Keep)
+	// said once the old ones are gone, from the list as it is then. When it
+	// can't be read, none of those to remove counts (#446)
+	sayHeld := func() {
+		if len(gone) > 0 {
+			if now, err := m.points(ctx, to, plans); err == nil {
+				target = now
+			} else {
+				target = slices.DeleteFunc(target, func(p point) bool {
+					return slices.ContainsFunc(gone, func(g point) bool { return g.ID == p.ID })
+				})
+			}
+		}
+		holds(target)
+	}
 	for left := gone; len(left) > 0; {
 		part := left[:min(len(left), sys.MaxResticIDs)]
 		left = left[len(part):]
@@ -694,11 +723,13 @@ func (m *Manager) RunCopy(ctx context.Context, name, rev string, prune bool, say
 			args = append(args, p.ID)
 		}
 		if err := run(to, args...); err != nil {
+			sayHeld()
 			say(runWarning + "removing old copies failed: " + explain(err))
 			say(runResult + res)
 			return nil
 		}
 	}
+	sayHeld()
 	if len(gone) > 0 {
 		res += "; removed " + map[bool]string{true: "1 old one", false: fmt.Sprintf("%d old ones", len(gone))}[len(gone) == 1]
 	}

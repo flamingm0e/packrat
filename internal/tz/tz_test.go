@@ -73,7 +73,7 @@ func TestStamp(t *testing.T) {
 	if got := Stamp(time.Date(2026, 3, 8, 8, 0, 0, 0, time.UTC)); got != "20260308-0300" {
 		t.Errorf("spring: %s", got)
 	}
-	for _, bad := range []string{"20261205-0100b", "2026", "20261101-0100c", ""} {
+	for _, bad := range []string{"2026", "20261101-0100c", ""} {
 		if !StampTime(bad).IsZero() {
 			t.Errorf("%q read as a time", bad)
 		}
@@ -116,6 +116,30 @@ func TestPackratdAsksHere(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// #451: names made in another time zone keep their order here: a "b" on an
+// hour that happens once, and an hour this zone skips.
+func TestStampFromAnotherZone(t *testing.T) {
+	t.Cleanup(func() { zone.Store(nil) })
+	for name, names := range map[string][]string{
+		"UTC":             {"20261025-010000", "20261025-020000", "20261025-023000", "20261025-025959", "20261025-020000b", "20261025-020200b", "20261025-025959b", "20261025-030000"},
+		"America/Chicago": {"20260308-015959", "20260308-020000", "20260308-023000", "20260308-025959", "20260308-030000"},
+	} {
+		z, err := time.LoadLocation(name)
+		if err != nil {
+			t.Skip(err)
+		}
+		zone.Store(z)
+		last := time.Time{}
+		for _, n := range names {
+			at := StampSecondsTime(n)
+			if !at.After(last) {
+				t.Errorf("%s: %s is %s, not after %s", name, n, at, last)
+			}
+			last = at
 		}
 	}
 }

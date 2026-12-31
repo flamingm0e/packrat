@@ -528,7 +528,8 @@ var (
 	poolName  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]{0,63}$`)
 	zpoolGUID = regexp.MustCompile(`^[0-9]{1,20}$`)
 	mdUUID    = regexp.MustCompile(`^[0-9a-fA-F]{8}(:[0-9a-fA-F]{8}){3}$`)
-	unitName  = regexp.MustCompile(`^[A-Za-z0-9@_.:-]{1,200}$`)
+	// \x2d is how systemd writes a dash in an instance name (#448)
+	unitName  = regexp.MustCompile(`^(?:[A-Za-z0-9@_.:-]|\\x[0-9a-f]{2}){1,200}$`)
 	mountDirs = []string{"/mnt/", "/srv/", "/media/"}
 )
 

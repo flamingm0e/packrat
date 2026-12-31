@@ -671,3 +671,70 @@ func TestAdoptFindsBtrfsScrub(t *testing.T) {
 		t.Errorf("another filesystem's scrub: %+v", pl.Schedules)
 	}
 }
+
+// A pool whose maintenance is off doesn't keep a shared schedule off (#447):
+// it comes back with the last pool that Packrat maintained, in either order.
+func TestMaintenanceOffDoesntKeepSchedulesOff(t *testing.T) {
+	ctx := context.Background()
+	const line, timerUnit = "0 3 * * 0 zpool scrub tank archive", "both.timer"
+	const wants = "/etc/systemd/system/*.wants/*.timer"
+	no := false
+	for _, kind := range []string{"cron", "timer"} {
+		for _, order := range []string{"after", "before", "recorded by v1.14.12"} {
+			t.Run(kind+", "+order, func(t *testing.T) {
+				m, f := setup(t)
+				inv, _ := m.Inventory(ctx)
+				inv.Pools = append(inv.Pools, inventory.Pool{ID: "zfs-archive", Name: "archive", Engine: "zfs", Imported: true, State: "ONLINE"})
+				f.Globs[wants] = nil
+				if kind == "cron" {
+					f.Files["/var/spool/cron/root"] = "crontab-two"
+				} else {
+					f.Files["/var/spool/cron/root"] = "empty"
+					f.Files["/etc/systemd/system/both.service"] = "both.service"
+					f.Globs[wants] = []string{"/etc/systemd/system/timers.target.wants/" + timerUnit}
+				}
+				f.Commands["systemctl disable --now "+timerUnit], f.Commands["systemctl enable --now "+timerUnit] = "", ""
+				do := func(o Options) *Plan {
+					t.Helper()
+					pl, err := m.Plan(ctx, o)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if res, err := applyReviewed(t, m, ctx, o, "admin"); err != nil || !res.OK {
+						t.Fatalf("%+v: %v %+v", o, err, res)
+					}
+					return pl
+				}
+				if order == "before" {
+					do(Options{Action: "adopt", Pool: "archive", Maintenance: &no})
+				}
+				tank := do(Options{Action: "adopt", Pool: "tank", DisableOld: true})
+				if kind == "timer" {
+					f.Globs[wants] = nil
+				}
+				if order != "before" {
+					if pl := do(Options{Action: "adopt", Pool: "archive", Maintenance: &no}); len(pl.Record.Disabled) != 0 {
+						t.Errorf("archive's record: %+v", pl.Record.Disabled)
+					}
+				}
+				if order == "recorded by v1.14.12" {
+					ps, _ := m.Store.Pools()
+					for _, p := range ps {
+						if p.Name == "archive" {
+							p.Disabled = tank.Record.Disabled
+							if err := m.Store.SavePool(p); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+				}
+				do(Options{Action: "unmanage", Pool: "tank"})
+				b, _ := f.ReadFile("/var/spool/cron/root")
+				if kind == "timer" && !slices.Contains(f.Calls, "systemctl enable --now "+timerUnit) ||
+					kind == "cron" && (strings.Contains(string(b), "#packrat-disabled(") || !strings.Contains(string(b), line)) {
+					t.Errorf("not back on: nothing scrubs either pool\n%s", b)
+				}
+			})
+		}
+	}
+}

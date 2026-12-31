@@ -1407,7 +1407,7 @@ pkr restic restore <repository> <snapshot> PATH… [--to DIR] [--wait]
 | `--keep` | `last` (or `frequent`), `hourly`, `daily`, `weekly`, `monthly`, `yearly` |
 | `--test monthly` | `create`/`set`: on the 1st of each month, restore a part of the newest snapshot to a scratch folder and check it; `off` stops. Off unless given. See [Test restores](backups.md#test-restores). |
 | `--match REPOSITORY` | `repo add`: when it creates the repository, make it to match this one, so a second copy of it stores what snapshots share once |
-| `--from`, `--to` | `copy create`/`set`: the repository to copy, and the one that gets the copy (both set up already) |
+| `--from`, `--to` | `copy create`/`set`: the repository to copy, and the one that gets the copy (both set up already). A repository takes one copy |
 | `--plans A,B` | `copy create`/`set`: only these of the plans that back up to the first repository; `all` (the default) for every one, also those made later |
 | `--after-backups` | `copy create`/`set`: copy after each backup to the first repository (the default), instead of `--every` |
 | `--plan PLAN` | `snapshots`: only this plan's restore points; `other`, the ones another restic client made |

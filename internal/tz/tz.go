@@ -150,7 +150,13 @@ func stampTime(s, layout string) time.Time {
 		}
 	}
 	if (stamp(t, layout) != base) != second {
-		return time.Time{} // "b" on a minute that happened once
+		// a "b" on an hour that happened once here, or an hour the clocks
+		// skipped: it was named in another time zone, before that changed
+		// (#451). It goes at the end of its hour, in order: after the first
+		// time the hour ran, before the next one
+		wall, _ := time.Parse(layout, base)
+		in := wall.Sub(wall.Truncate(time.Hour))
+		return time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour()+1, 0, 0, 0, Local()).Add(in/4000 + time.Millisecond - time.Second)
 	}
 	return t
 }

@@ -117,6 +117,7 @@ func TestAllowedWrite(t *testing.T) {
 		"mkdir -p /srv/fast",
 		"mount -o ro /dev/md/fast /mnt/fast",
 		"systemctl disable --now zfs-scrub-monthly@tank.timer",
+		`systemctl disable --now btrfs-scrub@mnt-vault\x2d01.timer`, `systemctl enable --now btrfs-scrub@mnt-vault\x2d01.timer`,
 		"systemctl daemon-reload",
 		"dracut -f",
 	}
@@ -131,7 +132,7 @@ func TestAllowedWrite(t *testing.T) {
 		"mdadm --zero-superblock /dev/sda1", "fsck -y /dev/md/fast", "fsck -n /dev/sda1",
 		"mkdir -p /etc/x", "mkdir -p /srv/../etc", "mkdir -p /srv/",
 		"mount /dev/sda1 /mnt/x", "mount /dev/md/fast /", "mount -o remount /dev/md/fast /mnt/x",
-		"systemctl stop sshd", "systemctl disable --now sshd.service", "dracut", "wipefs -a /dev/sda", "rm -rf /",
+		"systemctl stop sshd", "systemctl disable --now sshd.service", `systemctl disable --now a\b.timer`, `systemctl disable --now a\x2.timer`, `systemctl disable --now a\x2d01.service`, "dracut", "wipefs -a /dev/sda", "rm -rf /",
 	}
 	for _, c := range ok {
 		f := strings.Fields(c)

@@ -437,9 +437,12 @@ func (m *Manager) covers(d config.DisabledSchedule, owner config.ManagedPool, t 
 	if eng, shared := d.Shared(owner); shared {
 		return eng == t.Engine
 	}
-	es := schedule.Parse(m.Host, d.Text)
+	var es []schedule.Entry
 	if d.Kind == "timer" {
-		es = append(es, schedule.Timer(m.Host, d.File)...)
+		es = schedule.Timer(m.Host, d.File) // as systemd reads it
+	}
+	if len(es) == 0 {
+		es = schedule.Parse(m.Host, d.Text)
 	}
 	return len(schedule.ForPool(es, t)) > 0
 }
@@ -721,7 +724,11 @@ func (m *Manager) planSchedules(pl *Plan, o Options, managed []config.ManagedPoo
 	var active []schedule.Entry
 	for _, e := range pl.Schedules {
 		if e.DisabledFor != "" {
-			// Already turned off for another managed pool: keep it off.
+			// Already turned off for another managed pool: keep it off, but
+			// not for a pool Packrat won't maintain (#447).
+			if !maint {
+				continue
+			}
 			pl.Record.Disabled = append(pl.Record.Disabled, config.DisabledSchedule{Kind: e.Kind, File: e.File, Text: e.Text, Engine: e.Engine, Pool: e.Pool})
 			continue
 		}
@@ -1195,8 +1202,8 @@ func (m *Manager) planUnmanage(o Options, inv *inventory.Inventory, managed []co
 	// them being off: then they are handed over to that pool.
 	other := func(d config.DisabledSchedule) string {
 		for _, mp := range managed {
-			if mp.ID == me.ID {
-				continue
+			if mp.ID == me.ID || mp.Maintenance == "off" {
+				continue // off: it doesn't need them off (#447)
 			}
 			for _, x := range mp.Disabled {
 				if x.Kind == d.Kind && x.File == d.File && x.Text == d.Text {

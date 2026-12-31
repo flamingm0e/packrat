@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -235,12 +236,33 @@ func repoDest(r config.Repo) string {
 
 // sameDest compares a run's noted destination with where its plan goes now.
 // v1.14.5 noted an empty user and host, and port 0, for every repository.
-func sameDest(noted, now string) bool { return strings.TrimSuffix(noted, "|||0") == now }
+// Up to v1.14.12 a run didn't note the port of its server: those still count
+// for any port, as they did.
+func sameDest(noted, now string) bool {
+	noted = strings.TrimSuffix(noted, "|||0")
+	if !portNoted.MatchString(noted) {
+		now = portNoted.ReplaceAllString(now, "")
+	}
+	return noted == now
+}
 
-func replDest(t config.ReplTarget) string { return t.Kind + "|" + t.Host + t.System + "|" + t.Place() }
+var portNoted = regexp.MustCompile(`\|port=[0-9]+$`)
+
+// atPort ends a server's destination: another port may lead to another
+// machine (#453).
+func atPort(port, usual int) string { return "|port=" + strconv.Itoa(cmp.Or(port, usual)) }
+
+func replDest(t config.ReplTarget) string {
+	s := t.Kind + "|" + t.Host + t.System + "|" + t.Place()
+	if t.Host != "" { // a linked system's port is its link's
+		s += atPort(t.Port, 22)
+	}
+	return s
+}
 
 func rsyncDest(r config.Remote) string {
-	return r.Host + "|" + r.Module + "|" + r.Path + "|" + strings.Join(r.Paths, "|")
+	return r.Host + "|" + r.Module + "|" + r.Path + "|" + strings.Join(r.Paths, "|") +
+		atPort(r.Port, map[bool]int{true: 873, false: 22}[r.Kind == "daemon"])
 }
 
 func replReads(p config.ReplicationPlan) []string {

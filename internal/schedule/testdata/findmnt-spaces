@@ -1,0 +1,3 @@
+/ /dev/sda2 eeee-5
+/mnt/Media /dev/sdb1 aaaa-1
+/mnt/Media\x20Pool /dev/sdc1 bbbb-2

@@ -54,9 +54,9 @@ const Marker = "#packrat-disabled("
 var cronFiles = []string{"/var/spool/cron/root", "/var/spool/cron/crontabs/root", "/etc/crontab"}
 
 var (
-	zpoolCmd  = regexp.MustCompile(`\bzpool\s+(scrub|trim)\s+([^;|&)>#%\n]*)`)
+	zpoolCmd  = regexp.MustCompile(`(?:^|\W)zpool$`)
 	poolName  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]*$`)
-	btrfsCmd  = regexp.MustCompile(`\bbtrfs\s+scrub\s+start\s+([^;|&)>#%\n]*)`)
+	btrfsCmd  = regexp.MustCompile(`(?:^|\W)btrfs$`)
 	debianZFS = regexp.MustCompile(`(/usr/lib/zfs-linux/(scrub|trim))\b`)
 	// Options before the command, including those that take a value
 	// (snapraid -c /etc/snapraid.conf sync, --log FILE, -p 8).
@@ -131,7 +131,7 @@ func filesystems(r sys.Runner, es []Entry) {
 				if strings.HasPrefix(f[0], "/dev/") && id == f[0] || strings.Contains(id, "=") {
 					id = "" // some other filesystem: which one isn't known
 				}
-				at[sys.ShownMount(path.Clean(f[1]))] = id
+				at[sys.ShownMount(path.Clean(fstabEscapes.Replace(f[1])))] = id
 			}
 		}
 	}
@@ -167,27 +167,11 @@ func filesystems(r sys.Runner, es []Entry) {
 	}
 }
 
-// args are the words after a command's name that aren't options; valued are
-// the options that take the next word. A quote ends the command (sh -c '…').
-func args(text string, valued ...string) (words, options []string) {
-	f := strings.Fields(text)
-	for i := 0; i < len(f); i++ {
-		w := strings.TrimLeft(f[i], `"'`)
-		bare := strings.TrimRight(w, `"'`)
-		if strings.HasPrefix(bare, "-") {
-			options = append(options, bare)
-			if slices.Contains(valued, bare) {
-				i++
-			}
-		} else if bare != "" {
-			words = append(words, bare)
-		}
-		if bare != w && w == f[i] {
-			break // closes a quote opened before the command
-		}
-	}
-	return words, options
-}
+// fstabEscapes undoes how fstab writes the characters it can't hold.
+var fstabEscapes = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\043`, "#", `\134`, `\`)
+
+// hexEscape is a character as a unit file may write it.
+var hexEscape = regexp.MustCompile(`\\x[0-9a-f]{2}`)
 
 // Directories of scripts cron runs: EL and Debian's cron.hourly…monthly
 // (through anacron or /etc/crontab), and any run-parts directory named in
@@ -245,24 +229,25 @@ func isEnv(l string) bool {
 
 func match(text string, r sys.Runner) []Entry {
 	var out []Entry
-	for _, m := range zpoolCmd.FindAllStringSubmatch(text, -1) {
-		pools, options := args(m[2], "-r", "--rate", "-S", "-E")
+	for _, c := range commands(text, zpoolCmd, "scrub|trim") {
+		pools, options := c.split("-r", "--rate", "-S", "-E")
 		if slices.Contains(options, "-a") || slices.Contains(options, "--all") {
-			out = append(out, Entry{Engine: "zfs", Task: m[1]})
+			out = append(out, Entry{Engine: "zfs", Task: c.name})
 			continue
 		}
-		if m[1] == "trim" && len(pools) > 1 {
+		if c.name == "trim" && len(pools) > 1 {
 			pools = pools[:1] // the rest are the pool's devices
 		}
 		for _, p := range pools {
-			if poolName.MatchString(p) {
-				out = append(out, Entry{Engine: "zfs", Task: m[1], Pool: p})
+			if poolName.MatchString(p.text) {
+				out = append(out, Entry{Engine: "zfs", Task: c.name, Pool: p.text})
 			}
 		}
 	}
-	for _, m := range btrfsCmd.FindAllStringSubmatch(text, -1) {
-		if at, _ := args(m[1], "-c", "-n", "--limit"); len(at) > 0 && strings.HasPrefix(at[0], "/") {
-			out = append(out, Entry{Engine: "btrfs", Task: "scrub", Pool: sys.ShownMount(path.Clean(at[0]))})
+	for _, c := range commands(text, btrfsCmd, "scrub", "start") {
+		// a folder that can't be told isn't taken for one it starts with
+		if at, _ := c.split("-c", "-n", "--limit"); len(at) > 0 && !at[0].unsure && strings.HasPrefix(at[0].text, "/") {
+			out = append(out, Entry{Engine: "btrfs", Task: "scrub", Pool: sys.ShownMount(path.Clean(at[0].text))})
 		}
 	}
 	if m := debianZFS.FindStringSubmatch(text); m != nil {
@@ -341,11 +326,12 @@ func timer(r sys.Runner, unit string) []Entry {
 		}
 	}
 	for _, line := range lines {
-		line = strings.ReplaceAll(line, "%i", inst)
-		line = strings.ReplaceAll(line, "%I", unescape(inst))
-		line = strings.ReplaceAll(line, "%f", "/"+strings.TrimPrefix(unescape(inst), "/"))
+		line = hexEscape.ReplaceAllStringFunc(line, func(x string) string { return guard(unescape(x)) })
+		line = strings.ReplaceAll(line, "%i", guard(inst))
+		line = strings.ReplaceAll(line, "%I", guard(unescape(inst)))
+		line = strings.ReplaceAll(line, "%f", guard("/"+strings.TrimPrefix(unescape(inst), "/")))
 		for _, e := range match(line, r) {
-			e.Kind, e.Source, e.File, e.Text = "timer", unit, unit, line
+			e.Kind, e.Source, e.File, e.Text = "timer", unit, unit, plain(line)
 			out = append(out, e)
 		}
 	}

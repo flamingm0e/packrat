@@ -73,7 +73,7 @@ func TestCopySettles(t *testing.T) {
 		all := daily(day, start)
 		source := all[max(0, day-14):] // main keeps two weeks
 		for i, s := range toCopy(source, target, k, false) {
-			target = append(target, point{ID: fmt.Sprintf("c%d-%d", day, i), Original: s.ID, Time: s.Time, Hostname: s.Hostname, Paths: s.Paths})
+			target = append(target, point{ID: fmt.Sprintf("c%d-%d", day, i), Original: s.ID, Time: s.Time, Hostname: s.Hostname, Paths: s.Paths, Tags: s.Tags})
 		}
 		gone := toForget(target, k)
 		target = slices.DeleteFunc(target, func(p point) bool {

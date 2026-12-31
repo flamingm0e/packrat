@@ -186,3 +186,75 @@ func TestDetectBtrfs(t *testing.T) {
 		}
 	}
 }
+
+// A command is read as the shell reads it (#449, #452): Parse's pools and
+// folders, "" for none.
+func TestQuotes(t *testing.T) {
+	for text, want := range map[string]string{
+		// #449: an option without its value, and what ended in a quote
+		"0 2 * * 0 cmd='zpool scrub -S'":         "",
+		"0 2 * * 0 zpool scrub -S":               "",
+		`0 2 * * 0 sh -c "btrfs scrub start -c"`: "",
+		"cmd='zpool scrub tank'":                 "tank",
+		"zpool scrub 'tank' \"archive\"":         "tank,archive",
+		"/sbin/zpool scrub tank 2>&1 # don't":    "tank",
+		"echo $(date +%F); zpool scrub tank":     "tank",
+		"r=$(zpool scrub tank)":                  "tank",
+		`r="$(zpool scrub tank)"`:                "tank",
+		"zpool scrub ta*":                        "",
+		// #452: spaces
+		`0 2 * * 0 btrfs scrub start "/mnt/Media Pool"`:                     "/mnt/Media Pool",
+		`0 2 * * 0 btrfs scrub start -B '/mnt/Media Pool/'`:                 "/mnt/Media Pool",
+		`0 2 * * 0 btrfs scrub start /mnt/Media\ Pool >/dev/null`:           "/mnt/Media Pool",
+		`0 2 * * 0 btrfs scrub start /mnt/"Media Pool" && echo ok`:          "/mnt/Media Pool",
+		`0 2 * * 0 sh -c "btrfs scrub start '/mnt/Media Pool'"`:             "/mnt/Media Pool",
+		`0 2 * * 0 sh -c "btrfs scrub start \"/mnt/Media Pool\"; echo x" y`: "/mnt/Media Pool",
+		`0 2 * * 0 sh -c 'btrfs scrub start '\''/mnt/Media Pool'\'' /mnt/x`: "/mnt/Media Pool",
+		`0 2 * * 0 btrfs scrub start "/mnt/50\% off"`:                       "/mnt/50% off",
+		`0 2 * * 0 btrfs scrub start "/mnt/a;b"`:                            "/mnt/a;b",
+		// not known, so not taken for /mnt/Media or /mnt
+		`btrfs scrub start "/mnt/Media Pool`: "",
+		`btrfs scrub start "/mnt/$POOL"`:     "",
+		`btrfs scrub start /mnt/$POOL`:       "",
+		`btrfs scrub start /mnt/*`:           "",
+		// the first and last lines of a longer quote
+		"sh -c 'zpool scrub tank": "tank",
+		"zpool scrub tank'":       "tank",
+	} {
+		var got []string
+		for _, e := range Parse(&sys.Fake{}, text) {
+			got = append(got, e.Pool)
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("%s\n  got  %q\n  want %q", text, got, want)
+		}
+	}
+}
+
+// Two filesystems whose folders start with the same word (#452), also by
+// fstab and in a timer's instance name.
+func TestSpacesInFolders(t *testing.T) {
+	f := &sys.Fake{Dir: "testdata",
+		Files: map[string]string{"/var/spool/cron/root": "crontab-spaces", "/etc/fstab": "fstab-spaces",
+			"/usr/lib/systemd/system/btrfs-scrub@.service": "btrfs-scrub@.service"},
+		Commands: map[string]string{"findmnt -rn -o TARGET,SOURCE,UUID": "findmnt-spaces"},
+		Globs:    map[string][]string{"/etc/systemd/system/*.wants/*.timer": {`/etc/systemd/system/timers.target.wants/btrfs-scrub@mnt-Media\x20Pool.timer`}},
+	}
+	all := Detect(f)
+	for id, want := range map[string]string{
+		"aaaa-1": "cron btrfs scrub /mnt/Media",
+		"bbbb-2": "cron btrfs scrub /mnt/Media Pool\ntimer btrfs scrub /mnt/Media Pool",
+		"cccc-3": "cron btrfs scrub /mnt/Media Away",
+	} {
+		if got := lines(ForPool(all, Target{Engine: "btrfs", Name: "x", FSUUID: id})); got != want {
+			t.Errorf("%s:\n%s\nwant\n%s", id, got, want)
+		}
+	}
+}
+
+func FuzzParse(f *testing.F) {
+	for _, s := range []string{"cmd='zpool scrub -S'", `btrfs scrub start "/mnt/a b"`, `sh -c "zpool trim -r`, "\\"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) { match(s, &sys.Fake{}) })
+}

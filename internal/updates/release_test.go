@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,7 +27,7 @@ type feed struct {
 	priv     ed25519.PrivateKey
 	releases []feedRelease
 	srv      *httptest.Server
-	auth     string
+	auth     atomic.Value // the last request's Authorization
 	hits     atomic.Int32
 	// assets: another server the release list points the files at (nil:
 	// the feed's own)
@@ -47,7 +48,11 @@ func packages(ver string) []string {
 }
 
 func (f *feed) handler(w http.ResponseWriter, r *http.Request) {
-	f.auth = r.Header.Get("Authorization")
+	f.auth.Store(r.Header.Get("Authorization"))
+	f.serve(w, r)
+}
+
+func (f *feed) serve(w http.ResponseWriter, r *http.Request) {
 	f.hits.Add(1)
 	base := f.srv.URL
 	if f.assets != nil {
@@ -239,8 +244,8 @@ func TestReleaseFeedToken(t *testing.T) {
 		t.Fatalf("token file = %q", f.Written[feedTokenFile])
 	}
 	m.CheckReleases(context.Background())
-	if fd.auth != "token s3cret" {
-		t.Errorf("Authorization = %q", fd.auth)
+	if fd.auth.Load() != "token s3cret" {
+		t.Errorf("Authorization = %q", fd.auth.Load())
 	}
 }
 
@@ -248,12 +253,13 @@ func TestReleaseFeedToken(t *testing.T) {
 // feed points elsewhere (#165).
 func TestReleaseFeedTokenStaysWithTheFeed(t *testing.T) {
 	m, _, fd := releaseRig(t, feedRelease{tag: "v0.10.0", version: "0.10.0", channel: "stable"})
+	var mu sync.Mutex // requests come in on goroutines of their own (#454)
 	var elsewhere []string
 	fd.assets = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		elsewhere = append(elsewhere, r.Header.Get("Authorization"))
-		auth := fd.auth
-		fd.handler(w, r)
-		fd.auth = auth
+		mu.Unlock()
+		fd.serve(w, r)
 	}))
 	t.Cleanup(fd.assets.Close)
 	tok := "s3cret"
@@ -264,9 +270,11 @@ func TestReleaseFeedTokenStaysWithTheFeed(t *testing.T) {
 	if v.Latest == nil {
 		t.Fatalf("no release: %+v", v)
 	}
-	if fd.auth != "token s3cret" {
-		t.Errorf("the feed itself: Authorization = %q", fd.auth)
+	if fd.auth.Load() != "token s3cret" {
+		t.Errorf("the feed itself: Authorization = %q", fd.auth.Load())
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	if len(elsewhere) == 0 {
 		t.Fatal("nothing was fetched from the other server")
 	}

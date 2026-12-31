@@ -14,6 +14,7 @@ import (
 	"packrat/internal/config"
 	"packrat/internal/subvols"
 	"packrat/internal/sys"
+	"packrat/internal/tz"
 )
 
 // btrfsModel is a tiny Btrfs, here and on one SSH target: folders with
@@ -572,5 +573,40 @@ func TestBtrfsPlanReview(t *testing.T) {
 func TestRevisionUnchangedForZFS(t *testing.T) {
 	if got := revision(config.ReplicationPlan{Name: "a", Datasets: []string{"tank/a"}, Target: config.ReplTarget{Kind: "local", Dataset: "b/c"}, Keep: config.Keep{Daily: 1}}); got != "ac7526e52bdd1ca4" {
 		t.Errorf("revision %s", got)
+	}
+}
+
+// A copy named in the hour the clocks repeat is still this plan's after the
+// time zone changes: the next run builds on it (#451).
+func TestBtrfsAfterZoneChange(t *testing.T) {
+	was := tz.Local()
+	t.Cleanup(func() { tz.Use(was) })
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, frequent := range []int{1, 3} {
+		tz.Use(berlin)
+		r := newRuns(t, "local")
+		r.p.Keep = config.Keep{Frequent: frequent}
+		r.st = storeWith(t, r.p)
+		run := func(at time.Time) {
+			t.Helper()
+			r.log = nil
+			if err := Run(context.Background(), r.b, r.st, nil, fakeSubvols{}, "cold", revision(r.p), at, func(l string) { r.log = append(r.log, l) }); err != nil {
+				t.Fatalf("keep %d: %v\n%s", frequent, err, strings.Join(r.log, "\n"))
+			}
+		}
+		run(time.Date(2026, 10, 25, 0, 1, 0, 0, time.UTC))
+		run(time.Date(2026, 10, 25, 1, 2, 0, 0, time.UTC))
+		tz.Use(time.UTC)
+		run(time.Date(2026, 10, 25, 2, 3, 0, 0, time.UTC))
+		if log := strings.Join(r.log, "\n"); !strings.Contains(log, "-020200b") {
+			t.Errorf("keep %d: didn't build on the last copy:\n%s", frequent, log)
+		}
+		run(time.Date(2026, 10, 26, 2, 3, 0, 0, time.UTC)) // the clock is past the old names
+		if n := len(in(r.b.there, "/mnt/cold/nas/photos")); n != frequent {
+			t.Errorf("keep %d: %d copies", frequent, n)
+		}
 	}
 }

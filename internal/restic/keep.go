@@ -1,6 +1,7 @@
 package restic
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -78,6 +79,27 @@ func kept(points []point, k config.Keep) map[string]bool {
 	return out
 }
 
+// keptOf is kept for each plan on its own, as each plan's snapshots are in
+// the first repository: two plans of the same folders don't take each
+// other's places (#446).
+func keptOf(points []point, k config.Keep) map[string]bool {
+	plans := map[string][]point{}
+	for _, p := range points {
+		of := slices.DeleteFunc(slices.Clone(p.Tags), func(t string) bool { return !strings.HasPrefix(t, "packrat-") })
+		if len(of) == 0 {
+			of = []string{""}
+		}
+		for _, t := range of {
+			plans[t] = append(plans[t], p)
+		}
+	}
+	out := map[string]bool{}
+	for _, l := range plans {
+		maps.Copy(out, kept(l, k))
+	}
+	return out
+}
+
 // toCopy lists the source's snapshots the target should get, newest first:
 // those the copy keeps and doesn't have. all: the target keeps everything.
 func toCopy(source, target []point, k config.Keep, all bool) []point {
@@ -92,7 +114,7 @@ func toCopy(source, target []point, k config.Keep, all bool) []point {
 		}
 	}
 	if !all {
-		keep := kept(append(slices.Clone(target), missing...), k)
+		keep := keptOf(append(slices.Clone(target), missing...), k)
 		missing = slices.DeleteFunc(missing, func(s point) bool { return !keep[s.origin()] })
 	}
 	slices.SortStableFunc(missing, func(a, b point) int { return b.Time.Compare(a.Time) })
@@ -102,7 +124,7 @@ func toCopy(source, target []point, k config.Keep, all bool) []point {
 // toForget lists the target's copies its rule doesn't keep. Only copies: a
 // snapshot made there itself is never removed, whatever its tag.
 func toForget(target []point, k config.Keep) []point {
-	keep := kept(target, k)
+	keep := keptOf(target, k)
 	var out []point
 	for _, t := range target {
 		if t.Original != "" && !keep[t.origin()] {

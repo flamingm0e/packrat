@@ -738,9 +738,9 @@ The repaired snapshot keeps its plan's tag, so it stays under that plan's restor
 - **Which snapshots:** those of every plan on the repository, also plans you add later, or only the plans you pick. Only plans' snapshots made by this NAS are copied, not another restic client's.
 - **Not inside what it copies.** A second repository on this NAS can't be in a folder those plans back up, or each backup would hold the copies of the ones before. Packrat checks this when you set up the copy and when you change a plan or add one. If the settings say so anyway, the copy's run fails and copies nothing.
 - **When:** after each backup to the first repository, every hour, daily, or only by hand. A copy waits for backups and checks of either repository.
-- **Keep** is the copy's own rule, so it can keep more or fewer than the first. Snapshots the first has already removed stay until this rule removes them, and it only ever removes copies. On an append-only server nothing is removed.
+- **Keep** is the copy's own rule, so it can keep more or fewer than the first. It counts for each plan on its own: two plans of the same folders both keep theirs. Snapshots the first has already removed stay until this rule removes them, and it only ever removes copies. On an append-only server nothing is removed.
 
-A repository takes copies of one other repository. The one that gets the copy says so (**second copy**), with the last copy's result and, for each restore point, whether it's **also in** the first repository. **Copy now** runs it, **Edit the copy** changes it, and **Stop copying…** ends it: what was copied stays. The second repository is checked weekly and pruned like any other, and [browsing and restoring](#restore) work the same. Neither repository can be removed while the copy exists.
+A repository takes one copy, of one other repository, in the web UI and with `pkr`. The one that gets the copy says so (**second copy**), with the last copy's result and, for each restore point, whether it's **also in** the first repository. **Copy now** runs it, **Edit the copy** changes it, and **Stop copying…** ends it: what was copied stays. The second repository is checked weekly and pruned like any other, and [browsing and restoring](#restore) work the same. Neither repository can be removed while the copy exists.
 
 ![The repository offsite, a second copy of main: two restore points are no longer in main](images/backups-second.png)
 
@@ -1211,7 +1211,7 @@ It lists each [share](shares.md) and each [stack](docker.md) Packrat manages, an
 
 - Snapshots and a pool's redundancy don't count: they are on the same disks. Neither does a copy on the same pool, or one through a server on this NAS (`localhost`), because Packrat can't tell which disk it's on. These are shown as **Not counted**.
 - A copy on another pool of this NAS counts as another device, never as offsite.
-- A copy counts only if the plan's last good run had that folder, and went where the plan goes now. A folder you added to a plan this morning has no copy until it runs.
+- A copy counts only if the plan's last good run had that folder, and went where the plan goes now. The same server at another port counts as another place. A folder you added to a plan this morning has no copy until it runs.
 - A job that brings files here from another place (a pull, or rclone from a remote) shows as **Comes from**: the other place has them too.
 - A [second copy](#a-second-copy) of a restic repository counts as a copy of its own, as old as the newest backup in it: a new backup here doesn't count until it's copied. It's overdue when the copying stops, and also when the backups it copies stop. A daily copy gets a day more for that, as the backup it takes can be a day old already.
 - Two copies in one place count once. So do two on one cloud account, also when one goes there through an encrypted (crypt) or alias remote.
