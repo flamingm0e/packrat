@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"packrat/internal/config"
+	"packrat/internal/datasets"
 	"packrat/internal/disks"
 	"packrat/internal/docker"
 	"packrat/internal/inventory"
@@ -199,6 +200,14 @@ func TestDestroyZFS(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// #456: unread mount points aren't "nothing uses it"
+	const mounts = "zfs list -H -r -t filesystem,volume -o name,mountpoint,mounted fast"
+	m.Holders = &datasets.Manager{Host: f, ProcRoot: t.TempDir()}
+	f.Exit = map[string]int{mounts: 1}
+	if pl, err := m.Plan(ctx, Options{Action: "destroy", Pool: "fast"}); err != nil || !strings.Contains(pl.Blocked, "mount points can't be read") {
+		t.Fatalf("unread mounts: %v %+v", err, pl)
+	}
+	m.Holders, f.Exit = nil, nil
 	pl, err := m.Plan(ctx, Options{Action: "destroy", Pool: "fast", WipeDisks: true})
 	if err != nil {
 		t.Fatal(err)
@@ -563,6 +572,33 @@ func TestDestroyStacksDockerStopped(t *testing.T) {
 	pl, err := m.Plan(ctx, Options{Action: "destroy", Pool: "vault"})
 	if err != nil || pl.Blocked != "" || !strings.Contains(pl.Text, "- stack app") || strings.Contains(pl.Text, "stack other") {
 		t.Fatalf("not installed: %v %q\n%s", err, pl.Blocked, pl.Text)
+	}
+	// #458: a plan loses a forgotten stack, and goes when nothing is left
+	b, err := m.Store.Backups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := config.Repo{Kind: "b2", Bucket: "b"}
+	b.Restic = []config.ResticPlan{
+		{Name: "nightly", Sources: []string{"/srv/docs"}, Stacks: []config.PlanStack{{Name: "app"}, {Name: "other"}}, Repo: repo, Every: "daily"},
+		{Name: "app-only", Stacks: []config.PlanStack{{Name: "app"}}, Repo: repo, Every: "daily"},
+		{Name: "rest", Stacks: []config.PlanStack{{Name: "other"}}, Repo: repo, Every: "daily"}}
+	if err := m.Store.SaveBackups(b); err != nil {
+		t.Fatal(err)
+	}
+	pl, err = m.Plan(ctx, Options{Action: "destroy", Pool: "vault"})
+	if err != nil || !strings.Contains(pl.Text, "~ restic plan nightly: - stack app") || !strings.Contains(pl.Text, "- restic plan app-only") || strings.Contains(pl.Text, "plan rest") {
+		t.Fatalf("plans: %v\n%s", err, pl.Text)
+	}
+	for _, o := range pl.Ops {
+		if strings.HasSuffix(o.Path, "/backups.toml") {
+			if err := o.apply(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if b, err = m.Store.Backups(); err != nil || len(b.Restic) != 2 || len(b.Restic[0].Stacks) != 1 || b.Restic[0].Stacks[0].Name != "other" || len(b.Restic[0].Sources) != 1 || b.Restic[1].Name != "rest" {
+		t.Fatalf("saved plans: %v %+v", err, b.Restic)
 	}
 	// installed but stopped: blocked
 	f.Missing = nil

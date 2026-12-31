@@ -939,7 +939,7 @@ pkr dataset rename <dataset> <new-name> same pool only
 pkr dataset destroy <dataset> [--recursive] [--confirm <dataset>]
 ```
 
-Changes show the plan first and ask before applying; `--dry-run` stops after the plan and `--yes` skips the question. `destroy` always asks you to type the name, even with `--yes`; in a script, give it with `--confirm <dataset>` instead (a name that doesn't match destroys nothing). `create --encrypt passphrase` asks for the passphrase twice, so it's refused with `--json`. See [Datasets](datasets.md).
+Changes show the plan first and ask before applying; `--dry-run` stops after the plan and `--yes` skips the question. `destroy` stops if it cannot verify mount points and requires a new review if a dataset or snapshot was replaced. It always asks you to type the name, even with `--yes`; in a script, give it with `--confirm <dataset>` instead (a name that doesn't match destroys nothing). `create --encrypt passphrase` asks for the passphrase twice, so it's refused with `--json`. See [Datasets](datasets.md).
 
 ```console
 $ pkr dataset list NASPool
@@ -1869,6 +1869,7 @@ pkr stack delete-old <name> [--confirm <name>] [--wait]
 pkr stack delete <name> [--folder] [--volumes] [--confirm <name>] [--wait]
                                         remove a managed stack's containers and network, and forget it (asks you to type the name)
 pkr stack unmanage <name>               stop managing it; it keeps running
+                                        for delete and unmanage, remove the stack from backup plans first
 pkr stack start|stop|restart <name>     docker compose up -d / stop / restart
 pkr stack up <name> [--recreate]        redeploy it: apply its compose file and .env as they are now, without looking for newer images (Redeploy on the Docker page)
 pkr stack redeploy <name> [--wait]      update it, as a job: docker compose pull, a snapshot if its folder is a dataset or subvolume
@@ -1902,7 +1903,7 @@ pkr stack rollback <name> [--wait]      go back to the images from before the la
 | `--level error\|warning` | `stack logs`: only errors, or warnings and errors. Lines that don't say their level are left out, and it says of which containers |
 | `--search TEXT` | `stack logs`: only lines with this text, upper or lower case |
 | `--since`, `--until` | `stack logs`: a time in the NAS's time zone (`"2026-12-28 14:30"`), or how long ago (`90m`, `24h`, `7d`); `--since start`: since each container's last start |
-| `--follow` | `stack logs`: keep showing new lines, until Ctrl+C. Not with `--until` |
+| `--follow` | `stack logs`: keep showing new lines until Ctrl+C, honoring `--since` on every read. Incompatible with `--until` |
 | `--json` | `stack logs`: as the API returns it, oldest first, with each line's level and a JSON line's fields; with `--follow`, a line of JSON for each |
 
 `start`, `stop`, `restart` and `redeploy` need an adopted stack and managing mode, and show their commands first. `create` shows its check and plan first too. `move`, `delete` and `delete-old` run as jobs, which check again as they start that everything is as reviewed. `delete-old` needs no name when the old folder is gone already: Packrat only forgets it. If a moved stack doesn't start, the job puts it back ([Move a stack to a pool](docker.md#move-a-stack-to-a-pool)). See [Docker](docker.md).

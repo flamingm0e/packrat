@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { around, fromURL, gaps, logName, logsHref, mark, merge, oldest, picked, pieces, rowOf, shorten, toCommand, toQuery, trim, when } from '../src/lib/dockerlogs.js';
+import { around, fromURL, gaps, liveQuery, logName, logsHref, mark, merge, oldest, picked, pieces, rowOf, shorten, toCommand, toQuery, trim, when } from '../src/lib/dockerlogs.js';
 
 const F = { of: ['photos'], level: 'all', time: 'latest', since: '', until: '', search: '', line: '' };
 
@@ -84,4 +84,14 @@ test('a linked system from before the viewer sends no log names: each container 
 	const old = [{ name: 'photos', containers: [{ name: 'photos_server', service: 'server' }, { name: 'photos_db', service: 'db' }] }];
 	assert.equal(logName(old[0].containers[0]), 'photos_server');
 	assert.deepEqual(picked(['photos'], old), ['photos/photos_server', 'photos/photos_db']);
+});
+
+test('live reads keep container starts and never widen time filters', () => {
+	const now = Date.parse('2026-12-28T15:00:00Z'), cutoff = now - 5000;
+	assert.equal(liveQuery({ ...F, time: 'start' }, now, cutoff).since, 'start');
+	assert.equal(liveQuery({ ...F, time: 'start' }, now, cutoff).newer, new Date(cutoff).toISOString());
+	for (const since of ['2026-12-28T14:59', '2026-12-28T14:59:59Z']) {
+		assert.equal(liveQuery({ ...F, time: 'range', since }, now, cutoff).since, since);
+	}
+	assert.equal(liveQuery({ ...F, time: '1h' }, now, cutoff).since, new Date(cutoff).toISOString());
 });

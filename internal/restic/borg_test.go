@@ -77,6 +77,52 @@ func TestBorgCreate(t *testing.T) {
 	}
 }
 
+// An empty folder gets a repository; one that holds something else is left
+// alone, and so is either when only an existing repository will do. Over
+// SSH, Borg names the same errors without "Repository." (#462).
+func TestBorgFolder(t *testing.T) {
+	for _, c := range []struct{ kind, prefix, arg string }{{"", "Repository.", "/mnt/disk/borg"}, {"ssh", "", "ssh://backup@borg.example.com:22/./nas"}} {
+		list := strings.Replace(borgList, "/mnt/disk/borg", c.arg, 1)
+		initc := "borg --log-json --lock-wait 600 init -e repokey-blake2 --make-parent-dirs " + c.arg
+		add := func(existing bool, initErr string) (*RepoResult, *sys.Fake) {
+			t.Helper()
+			m, f := borgSetup(t)
+			m.SSH = fakeSSH{}
+			q := RepoRequest{Action: "create", ResticRepo: borgRepo(c.kind), Existing: existing}
+			if c.kind == "ssh" {
+				q.TrustKey = "SHA256:x"
+			}
+			if existing {
+				q.Password = "short"
+			}
+			f.Commands[list], f.Commands[initc] = "", ""
+			f.Exit[list], f.Stderr = 15, map[string]string{list: borgErr(c.prefix+"InvalidRepository", "x is not a valid repository. Check repo config.")}
+			if initErr != "" {
+				f.Exit[initc], f.Stderr[initc] = 12, borgErr(c.prefix+initErr, "x")
+			}
+			return addRepo(t, m, q), f
+		}
+		if res, _ := add(false, ""); !res.OK || res.Repository != "created" || res.Password == "" {
+			t.Errorf("%s: empty: %+v", c.arg, res)
+		}
+		if res, _ := add(false, "PathAlreadyExists"); res.OK || !strings.Contains(res.Error, "give an empty one") {
+			t.Errorf("%s: holds something: %+v", c.arg, res)
+		}
+		if res, _ := add(false, "AlreadyExists"); res.OK || !strings.Contains(res.Error, "damaged") {
+			t.Errorf("%s: no config: %+v", c.arg, res)
+		}
+		res, f := add(true, "")
+		if res.OK || !strings.Contains(res.Error, "no Borg repository in that folder") {
+			t.Errorf("%s: existing: %+v", c.arg, res)
+		}
+		for _, call := range f.Calls {
+			if strings.Contains(call, " init ") {
+				t.Error("made a repository:", call)
+			}
+		}
+	}
+}
+
 // existing: a mistyped address or password never makes a repository.
 func TestBorgExisting(t *testing.T) {
 	m, f := borgSetup(t)

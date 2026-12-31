@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -68,9 +69,12 @@ func TestLineText(t *testing.T) {
 
 // fakeLogs are containers' logs as Docker gives them.
 func fakeLogs(m *Manager, logs map[string][]string) *[]string {
+	var mu sync.Mutex
 	asked := &[]string{}
 	m.OpenLog = func(_ context.Context, id string, tail int, piece func(bool, []byte)) error {
+		mu.Lock()
 		*asked = append(*asked, fmt.Sprint(id, " ", tail))
+		mu.Unlock()
 		ls, ok := logs[id]
 		if !ok {
 			return errors.New("docker: configured logging driver does not support reading")
@@ -279,5 +283,50 @@ func TestLogNamesOfTheirOwn(t *testing.T) {
 		if g := strings.Join(got, ", "); g != want {
 			t.Errorf("%s: %s, want %s", of, g, want)
 		}
+	}
+}
+
+func TestDownloadRequiresEveryLog(t *testing.T) {
+	m, _ := setup(t)
+	cs, err := m.listContainers(t.Context(), false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeLogs(m, map[string][]string{cs["whoami"][0].ID: {"2026-12-28T13:58:35Z available\n"}})
+	for _, of := range [][]string{{"missing", "gone"}, {"whoami", "dozzle"}, {"dozzle", "whoami"}} {
+		var b bytes.Buffer
+		err := m.DownloadLines(t.Context(), LogQuery{Of: of}, time.UTC, func() { t.Error("download started") }, &b)
+		if err == nil || b.Len() != 0 {
+			t.Fatalf("%v: %v", of, err)
+		}
+	}
+}
+
+// #459: a live read with a far start and a filter that finds nothing reads
+// only the newest lines.
+func TestNewerBoundsLiveReads(t *testing.T) {
+	m, _ := setup(t)
+	cs, err := m.listContainers(t.Context(), false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	var ls []string
+	for i := range 3000 {
+		ls = append(ls, start.Add(time.Duration(i)*time.Second).Format(time.RFC3339Nano)+" INFO: request\n")
+	}
+	asked := fakeLogs(m, map[string][]string{cs["whoami"][0].ID: ls})
+	q := LogQuery{Of: []string{"whoami"}, Since: start, Newer: start.Add(2995 * time.Second), Tail: 1000}
+	if p, err := m.Lines(t.Context(), q); err != nil || len(p.Lines) != 5 || p.Of[0].More {
+		t.Fatalf("%v %+v", err, p)
+	}
+	*asked, q.Level = nil, "error"
+	if p, err := m.Lines(t.Context(), q); err != nil || len(p.Lines) != 0 || len(*asked) != 1 {
+		t.Fatalf("%v, reads %v", err, *asked)
+	}
+	// it never widens since
+	q.Level, q.Since, q.Newer = "", start.Add(2998*time.Second), start
+	if p, err := m.Lines(t.Context(), q); err != nil || len(p.Lines) != 2 {
+		t.Fatalf("%v %+v", err, p)
 	}
 }

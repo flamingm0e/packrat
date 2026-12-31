@@ -38,11 +38,11 @@ For the selected stack:
 - **New lines** appear at the bottom within about 2 seconds. Scroll up, open a line or press **Pause**, and new ones wait until **Jump to newest** (or until you scroll back down).
 - **Older lines:** the page starts with the last 300 lines of one container, or the last 100 of each of several, so a busy one can't push the others out. **Show older lines** reads further back. Where a container's loaded lines begin in the middle of the others', the page says so and offers them.
 - **Level:** everything, warnings and errors, or only errors. The level is what the line itself says (`ERROR`, `[warn]`, `level=error`, a JSON line's `level`). Lines that don't say are left out, and the page names the containers that have such lines.
-- **Time:** the latest lines, the last hour or 24 hours, since each container's last start, or from one moment to another.
+- **Time:** the latest lines, the last hour or 24 hours, since each container's last start, or from one moment to another. Live reads honor the start you chose, including `pkr stack logs photos --since start --follow` after a quick restart.
 - **Find text:** only lines with this text, upper or lower case.
 - **Times** are the NAS's, to the second, with the day in front when it isn't today; point at one for Docker's full timestamp.
 - **Click a line** to open it: its full time, its container, **Lines around it** (everything the same containers wrote in the minute before and after) and **Copy the line**. A JSON line shows its message and fields in the list, and each field by itself when it's open.
-- **Download…** saves every line the filters match as a text file, oldest first: at most the newest 50,000 lines of each container, and 20 MB.
+- **Download…** saves every line the filters match as a text file, oldest first: at most the newest 50,000 lines of each container, and 20 MB. If any selected log cannot be read, the download fails. Deselect the unavailable container or fix the reported problem and try again.
 
 ![A JSON line opened: its fields one by one, while new lines wait](images/docker-logs-fields.png)
 
@@ -95,6 +95,8 @@ $ sudo pkr stack adopt --dir /NASPool/apps/dockhand
 ```
 
 The stack is named after its folder (`dockhand`); add a name to choose another (`pkr stack adopt --dir /NASPool/apps/dockhand tools`). If a Compose project with that name already lives in another folder, Packrat refuses and asks for another name, because starting this stack would otherwise recreate that project's containers.
+
+Before **Stop managing** or **Delete**, remove the stack from any [backup plans](backups.md) that list it under **Stacks to back up**, including disabled plans. Packrat names the plans that need editing. This also applies to `pkr stack unmanage` and `pkr stack delete`.
 
 **Stop managing** forgets the stack again. It keeps running as it is. To remove it, see [Delete a stack](#delete-a-stack).
 

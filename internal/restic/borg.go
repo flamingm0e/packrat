@@ -63,7 +63,13 @@ func (borgProgram) create(r config.ResticRepo) []string {
 	return borgRun("init", "-e", "repokey-blake2", "--make-parent-dirs", RepoArg(r.Repo))
 }
 
-func (borgProgram) absent(err error) bool { return borgError(err).id == "Repository.DoesNotExist" }
+// absent: Borg calls an empty folder an invalid repository, as it does one
+// that holds something else. Creating tells them apart: borg init takes an
+// empty folder and refuses any other (#462).
+func (borgProgram) absent(err error) bool {
+	id := borgError(err).id
+	return id == "DoesNotExist" || id == "InvalidRepository"
+}
 
 func (borgProgram) backup(p config.ResticPlan, host string) []string {
 	a := borgRun("create", "--json", "--exclude-caches", "--keep-exclude-tags", "--compression=auto,zstd")
@@ -132,7 +138,8 @@ func borgLog(text string) borgSaid {
 		switch m.Levelname {
 		case "ERROR", "CRITICAL":
 			if m.Msgid != "" || s.text == "" {
-				s.id, s.text = m.Msgid, m.Message
+				// over SSH, Borg leaves Repository. off some of them (#462)
+				s.id, s.text = strings.TrimPrefix(m.Msgid, "Repository."), m.Message
 			}
 			if strings.HasPrefix(m.Message, "Traceback") { // its last line says what went wrong
 				ls := strings.Split(strings.TrimSpace(m.Message), "\n")
@@ -163,17 +170,18 @@ func borgError(err error) borgSaid {
 }
 
 var borgWords = map[string]string{
-	"PassphraseWrong":                       "wrong repository password",
-	"PasscommandFailure":                    "the repository's password can't be read",
-	"Repository.DoesNotExist":               "the repository doesn't exist",
-	"Repository.InvalidRepository":          "that folder holds something else, not a Borg repository",
-	"Repository.PathAlreadyExists":          "that folder holds something else: give an empty one, or one that isn't there",
-	"Repository.InsufficientFreeSpaceError": "there isn't enough free space where the repository is",
-	"Repository.StorageQuotaExceeded":       "the repository has reached the storage quota it has there",
-	"LockTimeout":                           "the repository is locked by another borg (a run that's still going, or a lock a machine left behind)",
-	"PathNotAllowed":                        "that machine only lets this NAS's key into another folder: check the path, and the key's line in authorized_keys",
-	"Cache.CacheInitAbortedError":           "the repository isn't encrypted: Packrat only uses encrypted ones",
-	"KeyfileNotFoundError":                  "the repository's key is in a file on another machine: Packrat only uses repositories that keep it inside (repokey)",
+	"PassphraseWrong":             "wrong repository password",
+	"PasscommandFailure":          "the repository's password can't be read",
+	"DoesNotExist":                "the repository doesn't exist",
+	"InvalidRepository":           "there is no Borg repository in that folder",
+	"AlreadyExists":               "the Borg repository in that folder is damaged: its config file is missing or can't be read",
+	"PathAlreadyExists":           "that folder holds something else: give an empty one, or one that isn't there",
+	"InsufficientFreeSpaceError":  "there isn't enough free space where the repository is",
+	"StorageQuotaExceeded":        "the repository has reached the storage quota it has there",
+	"LockTimeout":                 "the repository is locked by another borg (a run that's still going, or a lock a machine left behind)",
+	"PathNotAllowed":              "that machine only lets this NAS's key into another folder: check the path, and the key's line in authorized_keys",
+	"Cache.CacheInitAbortedError": "the repository isn't encrypted: Packrat only uses encrypted ones",
+	"KeyfileNotFoundError":        "the repository's key is in a file on another machine: Packrat only uses repositories that keep it inside (repokey)",
 }
 
 func (b borgProgram) words(err error) string {

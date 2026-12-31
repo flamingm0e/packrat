@@ -549,12 +549,17 @@ func cmdStackLogs(c *client, out *printer, args []string, f logFlags) error {
 		}
 	}
 	next(p)
+	since := q.Get("since")
 	q.Set("tail", "1000")
 	failed := 0
 	for {
 		time.Sleep(2 * time.Second)
 		// a little back: containers' lines don't arrive in time order
-		q.Set("since", newest.Add(-logBack).UTC().Format(time.RFC3339Nano))
+		cutoff := newest.Add(-logBack)
+		// newer spares the NAS a read back to since each time; an older
+		// linked system ignores it, so the lines are filtered here too
+		q.Set("since", followSince(since, cutoff))
+		q.Set("newer", cutoff.UTC().Format(time.RFC3339Nano))
 		var n docker.LogPage
 		if _, err := c.get("/api/v1/docker/lines?"+q.Encode(), &n); err != nil {
 			// packratd restarting: a few tries before giving up
@@ -564,12 +569,36 @@ func cmdStackLogs(c *client, out *printer, args []string, f logFlags) error {
 			continue
 		}
 		failed = 0
+		// The NAS resolves start and local dates. Only count a gap if the
+		// truncated page did not already reach the overlap.
+		for _, l := range n.Lines {
+			if !l.Time.Before(cutoff) {
+				break
+			}
+			for i := range n.Of {
+				if n.Of[i].Of == l.Of {
+					n.Of[i].More = false
+				}
+			}
+		}
+		n.Lines = slices.DeleteFunc(n.Lines, func(l docker.LogLine) bool { return l.Time.Before(cutoff) })
 		if !out.json && slices.ContainsFunc(n.Of, func(s docker.LogSource) bool { return s.More }) {
 			fmt.Fprintln(os.Stderr, "… more than 1000 new lines at once: some aren't shown")
 		}
 		show(n, seen)
 		next(n)
 	}
+}
+
+// Keep NAS-local times and each container's start on the server. Absolute
+// timestamps can be narrowed to the overlap without changing the filter.
+func followSince(since string, cutoff time.Time) string {
+	if since != "" {
+		if at, err := time.Parse(time.RFC3339Nano, since); err != nil || at.After(cutoff) {
+			return since
+		}
+	}
+	return cutoff.UTC().Format(time.RFC3339Nano)
 }
 
 // logStamp is Docker's own, with all nine digits.

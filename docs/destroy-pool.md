@@ -18,7 +18,7 @@ On **Storage › Pools**, press **Destroy…** at the bottom of the pool's card 
   | What | What happens |
   |---|---|
   | A Packrat [share](shares.md) in the pool | Stopped and removed (smb.conf, `/etc/exports` and rsync keys follow). SMB clients using it are disconnected. |
-  | A [Docker](docker.md) stack whose compose file is on the pool | Taken down (`docker compose down`) and, if Packrat manages it, forgotten. A managed stack with no containers is only forgotten. If Docker is installed but stopped and Packrat manages a stack on the pool, the destroy waits: start Docker first, or its containers would come back when Docker starts. |
+  | A [Docker](docker.md) stack whose compose file is on the pool | Taken down (`docker compose down`) and, if Packrat manages it, forgotten. A managed stack with no containers is only forgotten. If Docker is installed but stopped and Packrat manages a stack on the pool, the destroy waits: start Docker first, or its containers would come back when Docker starts. A [backup plan](backups.md) that lists a forgotten stack loses it, and is removed when it has nothing else to back up. |
   | A stack that only mounts a folder on the pool | Stopped (`docker compose stop`). Its compose file isn't changed, so it won't start again until you edit that volume. |
   | A [snapshot plan](backups.md) | Removed. A plan that also covers other pools keeps them and only loses this one. |
   | A [restic plan](backups.md) | Removed when all its folders are on the pool (or its repository is). A plan with folders elsewhere keeps those. A repository somewhere else (S3, B2, another pool) is kept, with its snapshots and its password file. |

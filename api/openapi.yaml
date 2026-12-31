@@ -1074,7 +1074,7 @@ paths:
         "400": { description: Unknown stack, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/docker/lines:
     get:
-      summary: "Lines of one or several containers of any stacks, oldest first (the Docker log viewer, owner 2026-12-30): the newest of each that match, from Docker's API. With level or search it looks through at most the newest 50,000 lines of each. For new lines, ask again from the newest line's time on; a line has the same id in every answer. Works in read-only mode, for found stacks too. Admins only; over a link, only one with full control (403 watch_only), as the download and /api/v1/docker/logs."
+      summary: "Lines of one or several containers of any stacks, oldest first (the Docker log viewer, owner 2026-12-30): the newest of each that match, from Docker's API. With level or search it looks through at most the newest 50,000 lines of each. For new lines, ask again with newer set to the newest line's time; a line has the same id in every answer. Works in read-only mode, for found stacks too. Admins only; over a link, only one with full control (403 watch_only), as the download and /api/v1/docker/logs."
       operationId: containerLines
       parameters:
         - { name: of, in: query, required: true, description: "stack/name (a service, or the container's own name when a service has several: a container's log_name), or stack for all of a stack's; can be repeated, 100 containers at most", schema: { type: array, items: { type: string } }, style: form, explode: true }
@@ -1082,6 +1082,7 @@ paths:
         - { name: search, in: query, description: "Text found anywhere in the line, upper or lower case", schema: { type: string, maxLength: 200 } }
         - { name: since, in: query, description: "RFC 3339, or a day and time as the NAS's clock shows it; start: since each container's own last start", schema: { type: string } }
         - { name: until, in: query, description: "As since; that moment included", schema: { type: string } }
+        - { name: newer, in: query, description: "As since (not start), and narrows it: only lines from this time on too. For a live view, a little before its newest line, so that each read doesn't go back to since", schema: { type: string } }
         - { name: tail, in: query, description: "Lines of each container: 200 unless given, 100 with several containers", schema: { type: integer, minimum: 1, maximum: 5000 } }
         - { name: before, in: query, description: "A line's id: of its container only older lines; can be repeated, one for each container", schema: { type: array, items: { type: string } }, style: form, explode: true }
       responses:

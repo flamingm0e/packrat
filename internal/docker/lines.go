@@ -38,6 +38,9 @@ type LogQuery struct {
 	Text  string // found anywhere in the line, upper or lower case
 	Since time.Time
 	Until time.Time // itself included
+	// Newer narrows Since and Started further, for a live view that has the
+	// lines before it: without it, each read could go back to the start (#459).
+	Newer time.Time
 	// Started: only since each container's own last start.
 	Started bool
 	// Tail is how many lines of each container (default 200, of several
@@ -134,7 +137,7 @@ func (m *Manager) DownloadLines(ctx context.Context, q LogQuery, loc *time.Locat
 	var ls []line
 	width := 0
 	for i, r := range raw {
-		if e := p.Of[i].Error; e != "" && len(p.Of) == 1 {
+		if e := p.Of[i].Error; e != "" {
 			return fmt.Errorf("%s: %s", p.Of[i].Of, e)
 		}
 		width = max(width, len(p.Of[i].Of))
@@ -305,6 +308,9 @@ func (m *Manager) containerLines(ctx context.Context, s *LogSource, q LogQuery, 
 	since := q.Since
 	if q.Started && s.started.After(since) {
 		since = s.started
+	}
+	if q.Newer.After(since) {
+		since = q.Newer
 	}
 	beforeAt := time.Time{}
 	if before != "" {

@@ -30,22 +30,32 @@ type Holder struct {
 	Share string `json:"share,omitempty"`
 }
 
-// mounts lists the mount points of ds and its children: only the mounted
-// ones (all false: open files can only be in those), or every one
-// configured, mounted or not (all true: a share's folder, #104).
-func (m *Manager) mounts(ctx context.Context, ds string, all bool) []string {
-	out, err := m.Host.Run(ctx, "zfs", "list", "-H", "-r", "-t", "filesystem", "-o", "name,mountpoint,mounted", ds)
+// Read both sets together so share checks and plan cleanup use the same
+// configured paths. Include volumes so even a volume-only result has a root.
+func (m *Manager) mounts(ctx context.Context, ds string) (mounted, configured []string, err error) {
+	out, err := m.Host.Run(ctx, "zfs", "list", "-H", "-r", "-t", "filesystem,volume", "-o", "name,mountpoint,mounted", ds)
 	if err != nil {
-		return nil
+		return nil, nil, err
 	}
-	var mps []string
-	for _, l := range strings.Split(string(out), "\n") {
-		f := strings.Split(l, "\t")
-		if len(f) == 3 && (all || f[2] == "yes") && strings.HasPrefix(f[1], "/") {
-			mps = append(mps, filepath.Clean(f[1]))
+	found := false
+	for _, line := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) != 3 || f[1] == "" {
+			return nil, nil, fmt.Errorf("incomplete mount list for %s", ds)
+		}
+		found = found || f[0] == ds
+		if strings.HasPrefix(f[1], "/") {
+			mp := filepath.Clean(f[1])
+			configured = append(configured, mp)
+			if f[2] == "yes" {
+				mounted = append(mounted, mp)
+			}
 		}
 	}
-	return mps
+	if !found {
+		return nil, nil, fmt.Errorf("missing %s in mount list", ds)
+	}
+	return mounted, configured, nil
 }
 
 func under(p string, mps []string) bool {
@@ -61,8 +71,13 @@ func under(p string, mps []string) bool {
 // Holders lists what uses ds (and its children): Packrat shares, NFS
 // exports, SMB clients with files open, containers and other processes
 // with files open or their working folder in it. Read-only.
-func (m *Manager) Holders(ctx context.Context, ds string) []Holder {
-	return m.holders(ctx, ds, m.mounts(ctx, ds, false), m.mounts(ctx, ds, true))
+// An error means the mount points can't be read, not that nothing uses it.
+func (m *Manager) Holders(ctx context.Context, ds string) ([]Holder, error) {
+	mounted, configured, err := m.mounts(ctx, ds)
+	if err != nil {
+		return nil, err
+	}
+	return m.holders(ctx, ds, mounted, configured), nil
 }
 
 // HoldersAt lists what uses a folder and everything under it (a Btrfs

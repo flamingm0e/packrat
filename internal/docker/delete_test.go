@@ -76,13 +76,13 @@ func TestDeleteStack(t *testing.T) {
 func TestDeleteOwnDataset(t *testing.T) {
 	ctx := context.Background()
 	const mounted = "30 25 0:30 / /opt/stacks/app rw - zfs tank/apps/app rw\n"
-	const loss = "zfs list -Hp -t filesystem,volume,snapshot -r -o name,used,creation tank/apps/app"
+	const loss = "zfs list -Hp -t filesystem,volume,snapshot -r -o name,used,creation,guid tank/apps/app"
 	own := func(t *testing.T) (*Manager, *sys.Fake, *fakeJobs) {
 		m, f, j := deleteSetup(t)
 		f.Written["/proc/self/mountinfo"] = mounted
 		f.Commands["zfs list -H -o name tank/apps/app"] = ""
 		f.Commands[loss] = "move/own-loss.txt"
-		f.Commands["zfs list -H -o mountpoint -r tank/apps/app"] = "move/own-mountpoint.txt"
+		f.Commands["zfs list -H -r -t filesystem,volume -o name,mountpoint,mounted tank/apps/app"] = "move/own-mountpoint.txt"
 		m.Datasets = &datasets.Manager{Host: f, Store: m.Store, ProcRoot: t.TempDir()}
 		return m, f, j
 	}
@@ -388,5 +388,24 @@ func TestVolumeOfAStackThatIsDown(t *testing.T) {
 	f.Commands["docker version --format json"] = ""
 	if _, err := m.PlanResource(ctx, q); err == nil {
 		t.Error("planned without the stacks")
+	}
+}
+
+func TestBackupPreventsForgettingStack(t *testing.T) {
+	m, _, _ := deleteSetup(t)
+	q := Request{Action: "delete", Name: "app", Confirm: "app"}
+	p, err := m.Plan(t.Context(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Revision = p.Revision
+	if err := m.Store.SaveBackups(config.Backups{Restic: []config.ResticPlan{{Name: "nightly", Sources: []string{"/tank/docs"}, Stacks: []config.PlanStack{{Name: "app"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Apply(t.Context(), q, "alex"); err == nil || !strings.Contains(err.Error(), "nightly") {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := m.Plan(t.Context(), Request{Action: "unmanage", Name: "app"}); err == nil || !strings.Contains(err.Error(), "nightly") {
+		t.Fatalf("unmanage: %v", err)
 	}
 }

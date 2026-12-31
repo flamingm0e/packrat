@@ -13,7 +13,7 @@ GOFLAGS := -trimpath
 BIN     := bin
 RUN_DIR := .run
 
-.PHONY: help web site build build-linux package release test lint ci run clean \
+.PHONY: help web site build build-linux package release test lint check-scripts ci run clean \
         vm vm-provision vm-snapshot vm-reset vm-destroy vm-ssh vm-ip vm-deploy vm-status \
         docs-screenshots bump-tools
 
@@ -75,7 +75,10 @@ lint: ## Check formatting, run go vet, check the UI's API client for repeated na
 	@# (the datasets page once fetched snapshot plans that way).
 	@dup=$$(grep -oE '^[[:space:]]+[A-Za-z]+:' web/src/lib/api.js | tr -d ' \t:' | sort | uniq -d); if [ -n "$$dup" ]; then echo "web/src/lib/api.js defines these twice: $$dup"; exit 1; fi
 
-ci: lint test build site ## Everything CI runs
+check-scripts: ## Check that the scripts in dev/ parse (runs none of them)
+	dev/tools/check-scripts.sh
+
+ci: lint check-scripts test build site ## Everything CI runs
 	node --test web/test/*.test.js
 	@# the programs start (a flag defined twice panics before any command)
 	dev/privacy/check.sh

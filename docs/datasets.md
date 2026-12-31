@@ -72,7 +72,9 @@ The backup plans and sync jobs that use it are updated once it's gone, and the p
 - A [restic plan](backups.md#restic-plans) loses its folders in it, and is removed when it has none left or its repository was in it. A repository elsewhere keeps its snapshots.
 - A [sync job](sync.md) whose folder on this NAS was in it is removed.
 
-If the delete fails, no plan changes.
+Packrat checks the full mount path, including spaces. For example, deleting `/tank/family photos` leaves jobs under `/tank/family` alone. If the delete fails, no plan changes.
+
+If a dataset or snapshot changes after review, even a replacement with the same name, review the new plan before trying again. If Packrat cannot verify the configured mount points, it stops before deletion so it can check for shared folders first. [Destroying a ZFS pool](destroy-pool.md) stops for the same reason; a rename's review warns that it couldn't check what uses the dataset.
 
 From `pkr`, destroy always asks you to type the name, even with `--yes`, and needs `--recursive` when there is anything inside. A script gives the name with `--confirm <dataset>` instead of typing it.
 

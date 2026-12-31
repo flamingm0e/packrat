@@ -1,2 +1,1 @@
-/NASPool/photos
-/NASPool/photos/2026
+NASPool/photos	/NASPool/family photos	yes

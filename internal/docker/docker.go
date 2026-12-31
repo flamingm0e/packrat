@@ -1229,6 +1229,23 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 	if err := m.free(q.Name, q.self); err != nil {
 		return nil, err
 	}
+	// A missing stack stops the entire backup, including unrelated sources.
+	// Recheck at apply and when a queued delete starts (#458).
+	if q.Action == "delete" || q.Action == "unmanage" {
+		b, err := m.Store.Backups()
+		if err != nil {
+			return nil, err
+		}
+		var plans []string
+		for _, p := range b.Restic {
+			if slices.ContainsFunc(p.Stacks, func(st config.PlanStack) bool { return st.Name == q.Name }) {
+				plans = append(plans, p.Name)
+			}
+		}
+		if len(plans) > 0 {
+			return nil, inputErr("remove %s from these backup plans first: %s", q.Name, strings.Join(plans, ", "))
+		}
+	}
 	switch q.Action {
 	case "move":
 		if err := m.planMove(ctx, q, pl, rec); err != nil {

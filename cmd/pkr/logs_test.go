@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // #423: the command the Logs page shows for Follow must be one pkr takes.
@@ -40,6 +41,15 @@ func TestStackLogsOf(t *testing.T) {
 		got, err := logsOf(strings.Fields(in))
 		if strings.Join(got, " ") != want || (err != nil) != (want == "") {
 			t.Errorf("%q = %q %v, not %q", in, got, err, want)
+		}
+	}
+}
+
+func TestFollowSince(t *testing.T) {
+	cutoff := time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC)
+	for since, want := range map[string]string{"start": "start", "2026-12-28 15:01": "2026-12-28 15:01", "2026-12-28T15:00:03Z": "2026-12-28T15:00:03Z", "2026-12-28T14:00:00Z": "2026-12-28T15:00:00Z", "": "2026-12-28T15:00:00Z"} {
+		if got := followSince(since, cutoff); got != want {
+			t.Errorf("%q: got %q, want %q", since, got, want)
 		}
 	}
 }

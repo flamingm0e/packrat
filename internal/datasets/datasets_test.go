@@ -18,7 +18,8 @@ func setup() (*Manager, *sys.Fake) {
 		"zfs get -Hp -t filesystem,volume -r -o name,property,value,source " + strings.Join(Props, ",") + " NASPool": "zfs-get.txt",
 		"zfs list -H -t snapshot -o name -r NASPool":                                                                 "snaps.txt",
 		"zfs list -Hp -t snapshot -d 1 -o name,creation,used,referenced NASPool/photos":                              "photos-snaps.txt",
-		"zfs list -Hp -t filesystem,volume,snapshot -r -o name,used,creation NASPool/photos":                         "photos-loss.txt",
+		"zfs list -Hp -t filesystem,volume,snapshot -r -o name,used,creation,guid NASPool/photos":                    "photos-loss.txt",
+		"zfs list -H -r -t filesystem,volume -o name,mountpoint,mounted NASPool/photos":                              "photos-unmounted.txt",
 		"zfs list -H -o name NASPool":                     "",
 		"zfs list -H -o name NASPool/photos":              "",
 		"zfs list -H -o name NASPool/apps":                "",
@@ -204,7 +205,7 @@ func TestKeyFilesNeverShared(t *testing.T) {
 func TestDestroySaysWhatUsesIt(t *testing.T) {
 	m, f := setup()
 	ctx := context.Background()
-	f.Commands["zfs list -H -r -t filesystem -o name,mountpoint,mounted NASPool/photos"] = "photos-mounts.txt"
+	f.Commands["zfs list -H -r -t filesystem,volume -o name,mountpoint,mounted NASPool/photos"] = "photos-mounts.txt"
 	f.Commands["smbstatus --json"] = "smbstatus-open.json"
 	f.Files = map[string]string{}
 	root := t.TempDir()
@@ -270,7 +271,7 @@ func TestDestroySaysWhatUsesIt(t *testing.T) {
 func TestDestroyBlockedByShareOnUnmountedDataset(t *testing.T) {
 	m, f := setup()
 	ctx := context.Background()
-	f.Commands["zfs list -H -r -t filesystem -o name,mountpoint,mounted NASPool/photos"] = "photos-unmounted.txt"
+	f.Commands["zfs list -H -r -t filesystem,volume -o name,mountpoint,mounted NASPool/photos"] = "photos-unmounted.txt"
 	f.Files = map[string]string{}
 	m.ProcRoot = t.TempDir()
 	m.Shares = func() (config.Shares, error) {
@@ -313,7 +314,7 @@ func TestDestroyUpdatesPlans(t *testing.T) {
 	m, f := setup()
 	ctx := context.Background()
 	m.Store = &config.Store{Dir: t.TempDir()}
-	f.Commands["zfs list -H -o mountpoint -r NASPool/photos"] = "photos-mountpoints.txt"
+
 	f.Commands["zfs destroy -r NASPool/photos"] = ""
 	m.Store.SaveBackups(config.Backups{ //nolint:errcheck
 		Snapshots:   []config.SnapshotPlan{{Name: "hourly", Datasets: []string{"NASPool/photos", "NASPool/apps"}, Every: "hourly"}},
@@ -402,12 +403,71 @@ func TestDestroyReviewBindsDataset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.Commands["zfs list -Hp -t filesystem,volume,snapshot -r -o name,used,creation NASPool/photos"] = "photos-loss-recreated.txt"
+	f.Commands["zfs list -Hp -t filesystem,volume,snapshot -r -o name,used,creation,guid NASPool/photos"] = "photos-loss-recreated.txt"
 	pl2, err := m.Plan(context.Background(), q)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if pl.Revision == pl2.Revision {
 		t.Fatal("a recreated dataset got the same destroy revision")
+	}
+}
+
+// #455: even a replacement with the same name and creation second is new.
+func TestDestroySnapshotReplacement(t *testing.T) {
+	m, f := setup()
+	q := Request{Action: "destroy", Name: "NASPool/photos", Confirm: "NASPool/photos"}
+	p, err := m.Plan(t.Context(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Revision = p.Revision
+	f.Commands["zfs list -Hp -t filesystem,volume,snapshot -r -o name,used,creation,guid NASPool/photos"] = "photos-loss-replaced.txt"
+	if _, err = m.Apply(t.Context(), q); !errors.Is(err, ErrStale) {
+		t.Fatalf("replacement: %v", err)
+	}
+}
+
+func TestDestroyMounts(t *testing.T) {
+	m, f := setup()
+	m.Store = &config.Store{Dir: t.TempDir()}
+	const list = "zfs list -H -r -t filesystem,volume -o name,mountpoint,mounted NASPool/photos"
+	q := Request{Action: "destroy", Name: "NASPool/photos", Confirm: "NASPool/photos"}
+	if err := m.Store.SaveSyncs(config.Syncs{Rsync: []config.RsyncJob{{Name: "unrelated", Local: "/NASPool/family/other"}, {Name: "affected", Local: "/NASPool/family photos/album"}}}); err != nil {
+		t.Fatal(err)
+	}
+	f.Commands[list] = "photos-mountpoints.txt"
+	m.ProcRoot = t.TempDir()
+	p, err := m.Plan(t.Context(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := strings.Join(p.Commands, "\n")
+	if !strings.Contains(commands, "- rsync job affected") || strings.Contains(commands, "unrelated") {
+		t.Fatal(commands)
+	}
+	q.Revision = p.Revision
+	m.Shares = func() (config.Shares, error) {
+		return config.Shares{Shares: []config.Share{{Name: "pics", Path: "/NASPool/family photos/album"}}}, nil
+	}
+	f.Exit[list] = 1
+	if _, err = m.Apply(t.Context(), q); err == nil || !strings.Contains(err.Error(), "mount points") {
+		t.Fatalf("failed lookup: %v", err)
+	}
+	f.Exit[list] = 0
+	f.Commands[list] = ""
+	if _, err = m.Plan(t.Context(), q); err == nil {
+		t.Fatal("accepted an empty mount list")
+	}
+}
+
+// #456: a rename whose mount points can't be read says so; it doesn't look
+// like nothing uses the dataset.
+func TestRenameUnreadMounts(t *testing.T) {
+	m, f := setup()
+	f.Exit["zfs list -H -r -t filesystem,volume -o name,mountpoint,mounted NASPool/photos"] = 1
+	pl, err := m.Plan(t.Context(), Request{Action: "rename", Name: "NASPool/photos", NewName: "NASPool/pictures"})
+	if err != nil || !strings.Contains(strings.Join(pl.Warnings, "\n"), "can't check what uses it") {
+		t.Fatalf("%v %+v", err, pl)
 	}
 }

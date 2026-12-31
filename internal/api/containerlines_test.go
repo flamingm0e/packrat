@@ -103,6 +103,14 @@ func TestContainerLinesOverALink(t *testing.T) {
 			rec := do(t, a, req{method: "GET", path: "/api/v1/systems/vault-b" + p, cookie: cookie})
 			return rec.Code, rec.Body.String()
 		}
+		if access == systems.Full {
+			if code, body := get("/api/v1/docker/lines?of=dozzle&newer=2026-12-28T13:58:41Z"); code != http.StatusOK || strings.Contains(body, "a secret name") {
+				t.Errorf("newer: %d %s", code, body)
+			}
+			if code, _ := get("/api/v1/docker/lines?of=dozzle&newer=soon"); code != http.StatusBadRequest {
+				t.Errorf("newer=soon: %d", code)
+			}
+		}
 		for _, p := range []string{"/api/v1/docker/lines?of=dozzle", "/api/v1/docker/lines/download?of=dozzle", "/api/v1/docker/logs?stack=dozzle"} {
 			code, body := get(p)
 			if access == systems.Watch && (code != http.StatusForbidden || !strings.Contains(body, "watch_only")) || access == systems.Full && code == http.StatusForbidden {

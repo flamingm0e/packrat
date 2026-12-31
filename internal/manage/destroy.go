@@ -965,17 +965,25 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 		for _, rp := range b.Restic {
 			repoHere := rp.Repo.Kind == "local" && onPool(rp.Repo.Path)
 			keep := slices.DeleteFunc(slices.Clone(rp.Sources), onPool)
-			if !repoHere && len(keep) == len(rp.Sources) {
+			// a stack forgotten here would fail every later run of the plan,
+			// its other sources included (#458)
+			forgotten := func(s config.PlanStack) bool { return slices.Contains(forget, s.Name) }
+			keepStacks := slices.DeleteFunc(slices.Clone(rp.Stacks), forgotten)
+			if !repoHere && len(keep) == len(rp.Sources) && len(keepStacks) == len(rp.Stacks) {
 				follow(&rp, gone, uses, &diff)
 				nb.Restic = append(nb.Restic, rp)
 				continue
 			}
-			if repoHere || len(keep)+len(rp.Stacks) == 0 {
+			if repoHere || len(keep)+len(keepStacks) == 0 {
 				act := "Plan removed"
 				if !repoHere {
 					act += "; its repository and snapshots stay (" + repoText(rp.Repo) + "), and so does its password file"
 				}
-				det := rp.Repo.Tool() + " plan, sources " + short(rp.Sources, 3)
+				from := slices.Clone(rp.Sources)
+				for _, s := range rp.Stacks {
+					from = append(from, "stack "+s.Name)
+				}
+				det := rp.Repo.Tool() + " plan, sources " + short(from, 3)
 				if repoHere {
 					det = rp.Repo.Tool() + " plan whose repository is on the pool (" + rp.Repo.Path + ")"
 				}
@@ -983,9 +991,19 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 				diff = append(diff, "- "+rp.Repo.Tool()+" plan "+rp.Name)
 				continue
 			}
-			*uses = append(*uses, Use{Kind: "backup", Name: rp.Name, Detail: rp.Repo.Tool() + " plan; it also backs up folders on other pools", Action: "This pool's folders taken out of it; the rest stays"})
-			diff = append(diff, "~ "+rp.Repo.Tool()+" plan "+rp.Name+": "+strings.Join(prefixed("- ", slices.DeleteFunc(slices.Clone(rp.Sources), func(s string) bool { return !onPool(s) })), ", "))
-			rp.Sources = keep
+			lost := slices.DeleteFunc(slices.Clone(rp.Sources), func(s string) bool { return !onPool(s) })
+			det, act := " plan; it also backs up folders on other pools", "This pool's folders taken out of it; the rest stays"
+			if len(keepStacks) < len(rp.Stacks) {
+				for _, s := range rp.Stacks {
+					if forgotten(s) {
+						lost = append(lost, "stack "+s.Name)
+					}
+				}
+				det, act = " plan; it also backs up other things", "Taken out of it: "+strings.Join(lost, ", ")+". The rest stays"
+			}
+			*uses = append(*uses, Use{Kind: "backup", Name: rp.Name, Detail: rp.Repo.Tool() + det, Action: act})
+			diff = append(diff, "~ "+rp.Repo.Tool()+" plan "+rp.Name+": "+strings.Join(prefixed("- ", lost), ", "))
+			rp.Sources, rp.Stacks = keep, keepStacks
 			follow(&rp, gone, uses, &diff)
 			nb.Restic = append(nb.Restic, rp)
 		}
@@ -1220,7 +1238,11 @@ func (m *Manager) destroyOpen(ctx context.Context, pl *Plan, d *destroyCtx, stac
 	}
 	var hs []datasets.Holder
 	if d.p.Engine == "zfs" {
-		hs = m.Holders.Holders(ctx, d.p.Name)
+		var err error
+		if hs, err = m.Holders.Holders(ctx, d.p.Name); err != nil {
+			pl.Blocked = joinBlocked(pl.Blocked, "Packrat can't check what uses the pool: its mount points can't be read ("+err.Error()+").")
+			return
+		}
 	} else {
 		for _, mp := range d.mounts {
 			hs = append(hs, m.Holders.HoldersAt(ctx, mp)...)

@@ -566,6 +566,8 @@ Only the services that were running are stopped and started again. They start ag
 
 Each run reads the compose file again, so a folder or volume you add to a stack is backed up from the next run, unless it's one of the kinds that start unticked. The job's log says what was added.
 
+Before deleting a stack or stopping management, edit each plan that includes it. Clear the stack under **Stacks to back up** and save the plan. If it was the only source, choose another source or remove the plan.
+
 **A run fails, and removes no old snapshots, when something is missing:** a stack Packrat doesn't manage any more, a compose file it can't read, or a folder whose disk isn't mounted. Otherwise an empty folder would slowly push the good backups out.
 
 Not backed up: volumes without a name (Docker makes a new one with each container: name it in the compose file), volumes on a network share or from a volume plugin, and images, which Docker downloads again. The form names those volumes.
@@ -914,7 +916,7 @@ Borg isn't on a NAS until you want it: setting up the first Borg repository inst
 
 and whether it's there already:
 
-- **Make a new one:** Packrat makes a passphrase and shows it **once**, or takes yours. Keep a copy away from the NAS: without it, nothing can be restored. It's encrypted (`repokey-blake2`).
+- **Make a new one:** in a folder that's empty or isn't there yet; one with anything else in it is refused. Packrat makes a passphrase and shows it **once**, or takes yours. Keep a copy away from the NAS: without it, nothing can be restored. It's encrypted (`repokey-blake2`).
 - **It already exists:** give its passphrase. Nothing is made if the address is wrong. Archives that other Borg clients made there stay as they are: they're listed under **Other**, can be browsed and restored, and no plan ever removes them.
 
 ![Opening a Borg repository that's already there, on another machine](images/backups-borg-repo-new.png)

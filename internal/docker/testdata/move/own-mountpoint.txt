@@ -1,1 +1,1 @@
-/opt/stacks/app
+tank/apps/app	/opt/stacks/app	yes

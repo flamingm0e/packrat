@@ -219,7 +219,7 @@ func (p *Plan) Destroy() (Destroy, bool) {
 	if p.Action != "destroy" || p.Loses == nil || len(p.ops) != 1 {
 		return Destroy{}, false
 	}
-	d := Destroy{Cmd: p.ops[0].cmd, Follows: p.Commands[1:], Identity: append(slices.Clone(p.Loses.created), p.Loses.snaps...)}
+	d := Destroy{Cmd: p.ops[0].cmd, Follows: p.Commands[1:], Identity: slices.Clone(p.Loses.identity)}
 	if g, ok := p.follow.(*gone.Gone); ok {
 		d.Gone = *g
 	}
@@ -238,11 +238,9 @@ type Loss struct {
 	Children  []string `json:"children"`
 	Snapshots int      `json:"snapshots"`
 	Oldest    string   `json:"oldest_snapshot,omitempty"`
-	// created: each dataset's name and creation time, for the revision:
-	// one destroyed and made again under the same name is another (#249)
-	created []string
-	// snaps: each snapshot's name and creation time (Destroy)
-	snaps []string
+	// Bind both destroy reviews to every dataset and snapshot, including
+	// replacements made in the same second under the same name.
+	identity []string
 }
 
 type op struct {
@@ -311,9 +309,9 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	var created []string
+	var identity []string
 	if pl.Loses != nil {
-		created = pl.Loses.created
+		identity = pl.Loses.identity
 	}
 	h := sha256.New()
 	b, _ := json.Marshal(struct {
@@ -321,7 +319,7 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		C    []string
 		L    *Loss
 		I    []string
-	}{pl.Action, pl.Name, pl.Commands, pl.Loses, created})
+	}{pl.Action, pl.Name, pl.Commands, pl.Loses, identity})
 	h.Write(b)
 	pl.Revision = hex.EncodeToString(h.Sum(nil))[:16]
 	return pl, nil
@@ -446,7 +444,10 @@ func (m *Manager) plan(ctx context.Context, q Request) (*Plan, error) {
 		}
 		pl.ops = append(pl.ops, op{cmd: []string{"zfs", "rename", q.Name, q.NewName}})
 		pl.Warnings = append(pl.Warnings, "If its mount point is inherited, it moves with the name: shares and containers using the old path need updating.")
-		pl.InUse = m.Holders(ctx, q.Name)
+		var err error
+		if pl.InUse, err = m.Holders(ctx, q.Name); err != nil {
+			pl.Warnings = append(pl.Warnings, "Packrat can't check what uses it: its mount points can't be read ("+err.Error()+").")
+		}
 		pl.Pkr = "pkr dataset rename " + q.Name + " " + q.NewName
 		if m.Store != nil {
 			mv, warn := m.move(ctx, q.Name, q.NewName)
@@ -474,14 +475,14 @@ func (m *Manager) plan(ctx context.Context, q Request) (*Plan, error) {
 			pl.Pkr += " --recursive"
 		}
 		pl.Warnings = append(pl.Warnings, "This deletes the data for good. Snapshots go with it, so nothing can be restored from them.")
-		if m.Store != nil {
-			g := &gone.Gone{Datasets: []string{q.Name}}
-			if out, err := m.Host.Run(ctx, "zfs", "list", "-H", "-o", "mountpoint", "-r", q.Name); err == nil {
-				g.Paths = strings.Fields(string(out))
-			}
-			pl.follow = g
+		mounted, configured, err := m.mounts(ctx, q.Name)
+		if err != nil {
+			return nil, inputErr("cannot verify the mount points of %s: %v", q.Name, err)
 		}
-		pl.InUse = m.Holders(ctx, q.Name)
+		if m.Store != nil {
+			pl.follow = &gone.Gone{Datasets: []string{q.Name}, Paths: configured}
+		}
+		pl.InUse = m.holders(ctx, q.Name, mounted, configured)
 		var shares []string
 		busy, unread := 0, ""
 		for _, h := range pl.InUse {
@@ -646,26 +647,25 @@ func (m *Manager) exists(ctx context.Context, ds string) (bool, error) {
 
 // loss lists what destroying ds takes with it.
 func (m *Manager) loss(ctx context.Context, ds string) (*Loss, error) {
-	out, err := m.Host.Run(ctx, "zfs", "list", "-Hp", "-t", "filesystem,volume,snapshot", "-r", "-o", "name,used,creation", ds)
+	out, err := m.Host.Run(ctx, "zfs", "list", "-Hp", "-t", "filesystem,volume,snapshot", "-r", "-o", "name,used,creation,guid", ds)
 	if err != nil {
 		return nil, err
 	}
 	l := &Loss{Children: []string{}}
 	var oldest int64
-	for _, line := range strings.Split(string(out), "\n") {
+	found := false
+	for _, line := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) < 3 {
-			continue
+		if len(f) != 4 || f[3] == "" || f[3] == "-" {
+			return nil, fmt.Errorf("incomplete ZFS inventory for %s", ds)
 		}
-		if !strings.Contains(f[0], "@") {
-			l.created = append(l.created, f[0]+"@"+f[2])
-		}
+		found = found || f[0] == ds
+		l.identity = append(l.identity, f[0]+"@"+f[2]+":"+f[3])
 		switch {
 		case f[0] == ds:
 			l.Used, _ = strconv.ParseInt(f[1], 10, 64)
 		case strings.Contains(f[0], "@"):
 			l.Snapshots++
-			l.snaps = append(l.snaps, f[0]+"@"+f[2])
 			if c, _ := strconv.ParseInt(f[2], 10, 64); oldest == 0 || c < oldest {
 				oldest = c
 			}
@@ -673,6 +673,10 @@ func (m *Manager) loss(ctx context.Context, ds string) (*Loss, error) {
 			l.Children = append(l.Children, f[0])
 		}
 	}
+	if !found {
+		return nil, fmt.Errorf("missing %s in ZFS inventory", ds)
+	}
+	slices.Sort(l.identity)
 	if oldest > 0 {
 		l.Oldest = time.Unix(oldest, 0).UTC().Format(time.RFC3339)
 	}
@@ -730,8 +734,11 @@ func (m *Manager) Apply(ctx context.Context, q Request) (*Result, error) {
 			res.OK, res.Error = false, err.Error()
 			if strings.Contains(err.Error(), "busy") && (q.Action == "destroy" || q.Action == "rename") {
 				// say why: what has files open in it now
-				if res.InUse = onlyBusy(m.Holders(ctx, q.Name)); len(res.InUse) > 0 {
+				hs, herr := m.Holders(ctx, q.Name)
+				if res.InUse = onlyBusy(hs); len(res.InUse) > 0 {
 					res.Error += " · in use by " + describe(res.InUse)
+				} else if herr != nil {
+					res.Error += " · Packrat can't check what uses it: " + herr.Error()
 				} else {
 					res.Error += " · nothing Packrat can see has files open in it now (a kernel user such as an NFS client, or something that just closed): try again"
 				}

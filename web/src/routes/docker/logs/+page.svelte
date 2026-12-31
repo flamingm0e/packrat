@@ -7,7 +7,7 @@
 	import { tick, untrack } from 'svelte';
 	import { api, containerLinesDownloadURL } from '#lib/api.js';
 	import { poll } from '#lib/poll.js';
-	import { LEVELS, TIMES, around, fromURL, gaps, logName, logsHref, mark, merge, oldest, picked, rowOf, shorten, toCommand, toQuery, trim, when } from '#lib/dockerlogs.js';
+	import { LEVELS, TIMES, around, fromURL, gaps, liveQuery, logName, logsHref, mark, merge, oldest, picked, rowOf, shorten, toCommand, toQuery, trim, when } from '#lib/dockerlogs.js';
 	import Modal from '#lib/Modal.svelte';
 
 	const KEEP = 3000; // lines on the page while new ones come
@@ -71,11 +71,15 @@
 		return poll(async () => {
 			const n = mine, q = f, newest = (waiting.at(-1) ?? lines.at(-1))?.time;
 			try {
-				const r = await api.containerLines({ ...toQuery(q, Date.now()), ...(newest ? { since: new Date(Date.parse(newest) - BACK).toISOString(), tail: 1000 } : {}) });
+				const cutoff = newest ? Date.parse(newest) - BACK : -Infinity;
+				const r = await api.containerLines(newest ? liveQuery(q, Date.now(), cutoff) : toQuery(q, Date.now()));
 				if (n !== mine) return;
 				sources(r, src);
 				error = '';
-				const gap = newest && r.of.some((s) => s.more);
+				// A server-side start filter can return older history too.
+				const reached = new Set(r.lines.filter((l) => Date.parse(l.time) < cutoff).map((l) => l.of));
+				const gap = newest && r.of.some((s) => s.more && !reached.has(s.of));
+				r.lines = r.lines.filter((l) => Date.parse(l.time) >= cutoff);
 				const have = new Set([...lines, ...waiting].map((l) => l.id)), add = r.lines.filter((l) => !have.has(l.id));
 				if (!add.length) return;
 				if (paused) {

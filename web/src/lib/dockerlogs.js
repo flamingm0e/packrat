@@ -39,6 +39,15 @@ export function toQuery(f, now) {
 	return q;
 }
 
+// Keep the original boundary when only the NAS knows it (a local date
+// or each container's own start). Never widen an absolute time range.
+// newer spares the NAS a read back to that boundary each time.
+export function liveQuery(f, now, cutoff) {
+	const q = toQuery(f, now);
+	if (!q.since || (q.since.endsWith('Z') && Date.parse(q.since) < cutoff)) q.since = new Date(cutoff).toISOString();
+	return { ...q, newer: new Date(cutoff).toISOString(), tail: 1000 };
+}
+
 const quoted = (s) => (/^[\w.@:/-]+$/.test(s) && !s.startsWith('-') ? s : `'${s.replaceAll("'", `'\\''`)}'`);
 
 /** The same from a terminal. */

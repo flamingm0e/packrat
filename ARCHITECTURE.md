@@ -54,6 +54,6 @@ Few, on purpose. Go: a TOML parser, SQLite in pure Go, and `x/crypto`'s ACME cli
 
 ## Testing
 
-- `make ci` runs formatting checks, `go vet`, the unit tests, and the application and site builds.
+- `make ci` runs formatting checks, `go vet`, a syntax check of the development scripts, the unit tests, and the application and site builds.
 - Unit tests run against a fake host with recorded or made-up command output (`internal/**/testdata/`). A test checks that every served route is in the OpenAPI spec.
 - Everything that touches real disks runs in a virtual machine with virtual disks ([dev/vm/](dev/vm/README.md)).

@@ -163,6 +163,10 @@ func (s *Server) containerLines(w http.ResponseWriter, r *http.Request) {
 		writeLogsError(w, r, err)
 		return
 	}
+	if q.Newer, err = logTime("newer", r.URL.Query().Get("newer")); err != nil {
+		writeLogsError(w, r, err)
+		return
+	}
 	p, err := s.Docker.Lines(r.Context(), q)
 	if err != nil {
 		if r.Context().Err() == nil {
