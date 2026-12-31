@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -198,6 +199,34 @@ type Plan struct {
 	follow follower
 }
 
+// Destroy is a planned destroy, for a job that runs it as one of its own
+// steps (deleting a stack with its dataset).
+type Destroy struct {
+	Cmd []string
+	// Gone takes the dataset out of the backup plans and sync jobs, once
+	// it's destroyed; Follows says what changes in them (none: nothing).
+	Gone    gone.Gone
+	Follows []string
+	// Identity: the datasets and snapshots that go, by name and creation
+	// time.
+	Identity []string
+	// Busy says what has files open in it, besides containers ("": nothing).
+	Busy string
+}
+
+// Destroy returns the steps of a destroy plan.
+func (p *Plan) Destroy() (Destroy, bool) {
+	if p.Action != "destroy" || p.Loses == nil || len(p.ops) != 1 {
+		return Destroy{}, false
+	}
+	d := Destroy{Cmd: p.ops[0].cmd, Follows: p.Commands[1:], Identity: append(slices.Clone(p.Loses.created), p.Loses.snaps...)}
+	if g, ok := p.follow.(*gone.Gone); ok {
+		d.Gone = *g
+	}
+	d.Busy = describe(slices.DeleteFunc(onlyBusy(p.InUse), func(h Holder) bool { return h.Kind == "container" }))
+	return d, true
+}
+
 // follower updates the backup plans and sync jobs after a change.
 type follower interface {
 	Apply(config.Backups, config.Syncs) (config.Backups, config.Syncs, []string, []string)
@@ -212,6 +241,8 @@ type Loss struct {
 	// created: each dataset's name and creation time, for the revision:
 	// one destroyed and made again under the same name is another (#249)
 	created []string
+	// snaps: each snapshot's name and creation time (Destroy)
+	snaps []string
 }
 
 type op struct {
@@ -634,6 +665,7 @@ func (m *Manager) loss(ctx context.Context, ds string) (*Loss, error) {
 			l.Used, _ = strconv.ParseInt(f[1], 10, 64)
 		case strings.Contains(f[0], "@"):
 			l.Snapshots++
+			l.snaps = append(l.snaps, f[0]+"@"+f[2])
 			if c, _ := strconv.ParseInt(f[2], 10, 64); oldest == 0 || c < oldest {
 				oldest = c
 			}

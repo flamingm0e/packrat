@@ -317,19 +317,25 @@ The change:
 
 **Delete <name>…** at the bottom of a managed stack's page removes its containers and its network (`docker compose down`), and Packrat forgets it. That's all it does unless you tick more:
 
-- **Delete its folder**: the stack's own folder, with the compose file and everything the apps keep in it.
+- **Delete its folder**: the stack's own folder, with the compose file and everything the apps keep in it. When the folder is a ZFS dataset of its own, as a [new stack](#new-stack) gets by default, this is **Delete its folder and dataset**: the dataset is destroyed, **with all its snapshots**. The review names the dataset and says how many snapshots go and how old the oldest is.
 - **Delete its Docker volumes**: the volumes Compose made for it, with their data, and the unnamed ones its containers made (listed by their long ID). They include volumes Compose made for it earlier that its compose file no longer names, or names only for a service behind a profile. Exactly the volumes in the review are deleted, by name. Volumes marked `external` in the compose file always stay.
 
 Both are off at first and show their size. Type the stack's name to confirm. You're then back on the main Docker page, which says when the stack is deleted. If you kept its folder in a place Packrat looks for stacks, it's still listed there, as **found**.
 
 ![Deleting a stack: its folder and volumes are kept unless ticked](images/docker-delete.png)
 
+![Deleting a stack in a dataset of its own: the dataset and its snapshots are named before they go](images/docker-delete-dataset.png)
+
 - **Folders outside the stack's own**, such as your media, are never touched. The review names them.
 - A folder or volume that **something else uses** can't be deleted: another stack or container, a share, or another stack's files in the folder. The review says what uses it. For volumes, that includes a stack that is down but names the volume in its compose file, as `external` or by the same name: take it out of that file first.
 - When Packrat **can't tell**, it doesn't delete: if Docker's volumes can't be listed, or another stack's compose file can't be read, the volumes stay, and the review says why. The stack can still be deleted without them.
 - What goes is what you reviewed. If the volumes change after the review (one more, one fewer, or another one made under the same name), nothing is deleted and you review it again. A job that had to wait checks this again right before it starts.
-- If the folder is the stack's own ZFS dataset, its files go and the empty dataset stays. Destroy it from the pool's page if you no longer need it.
-- Snapshots taken earlier keep what they hold.
+- **To keep the snapshots of the stack's own dataset, don't tick its folder.** You can destroy the dataset later from the [pool's page](datasets.md). Copies made elsewhere, by replication or a backup, always stay.
+- If the dataset's snapshots change after the review (a snapshot plan took one, for example), nothing is deleted and you review it again.
+- A dataset with **other datasets inside it** isn't destroyed: the review names them. Move or destroy them first.
+- [Snapshot plans, backup plans and sync jobs](backups.md) that use the dataset are updated once it's gone, as when you destroy it from the pool's page. The review lists what changes in them.
+- If ZFS can't destroy the dataset, because a program still has a file open in it for example, the job fails and says why. The stack is then down but still managed, with its files: close what uses it and delete the stack again.
+- A folder inside a larger dataset is deleted as a folder, and the dataset stays. Its snapshots keep what they hold.
 - Images stay: remove them on the [Images tab](#images-volumes-and-networks). So do the firewall ports Packrat opened for the stack; the review lists them.
 
 If you keep the folder, the stack can come back: `docker compose up -d` in it, then adopt it. A stack Packrat doesn't manage has to be [adopted](#adopt-a-stack) before it can be deleted.

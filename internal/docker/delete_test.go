@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"packrat/internal/config"
+	"packrat/internal/datasets"
 	"packrat/internal/jobs"
 	"packrat/internal/sys"
 )
@@ -61,10 +63,111 @@ func TestDeleteStack(t *testing.T) {
 	if !slices.Equal(cmds, []string{"", "docker compose -p app -f /opt/stacks/app/compose.yaml down", "docker volume rm app_cache", "rm -rf --one-file-system -- /opt/stacks/app", ""}) || !slices.Equal(j.got.Steps[4].Record.Drop, []string{"app"}) {
 		t.Errorf("%q", cmds)
 	}
-	// its own dataset is emptied, not removed
+	// a mount that isn't a dataset inside a pool is emptied, not removed
 	f.Written["/proc/self/mountinfo"] = "30 25 0:30 / /opt/stacks/app rw - zfs x rw\n"
 	if pa, err = m.Plan(ctx, all); err != nil || !strings.Contains(strings.Join(pa.Commands, "\n"), "find /opt/stacks/app -xdev -mindepth 1 -delete") {
 		t.Errorf("a mount point: %v %v", err, pa)
+	}
+}
+
+// A stack in a ZFS dataset of its own (owner, 2026-12-31): deleting the
+// folder destroys the dataset with the reviewed snapshots, and the backup
+// plans that use it follow.
+func TestDeleteOwnDataset(t *testing.T) {
+	ctx := context.Background()
+	const mounted = "30 25 0:30 / /opt/stacks/app rw - zfs tank/apps/app rw\n"
+	const loss = "zfs list -Hp -t filesystem,volume,snapshot -r -o name,used,creation tank/apps/app"
+	own := func(t *testing.T) (*Manager, *sys.Fake, *fakeJobs) {
+		m, f, j := deleteSetup(t)
+		f.Written["/proc/self/mountinfo"] = mounted
+		f.Commands["zfs list -H -o name tank/apps/app"] = ""
+		f.Commands[loss] = "move/own-loss.txt"
+		f.Commands["zfs list -H -o mountpoint -r tank/apps/app"] = "move/own-mountpoint.txt"
+		m.Datasets = &datasets.Manager{Host: f, Store: m.Store, ProcRoot: t.TempDir()}
+		return m, f, j
+	}
+	cmdOf := func(j *jobs.DiskJob) string {
+		for _, s := range j.Steps {
+			if len(s.Cmd) > 0 && s.Cmd[0] != "docker" {
+				return strings.Join(s.Cmd, " ")
+			}
+		}
+		return ""
+	}
+	m, f, j := own(t)
+	if err := m.Store.UpdateBackups(func(b *config.Backups) (bool, error) {
+		b.Snapshots = []config.SnapshotPlan{{Name: "apps", Datasets: []string{"tank/apps/app"}, Every: "daily", Time: "03:00", Keep: config.Keep{Daily: 7}}}
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := Request{Action: "delete", Name: "app"}
+	pl, err := m.Plan(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := pl.Delete; d.Dataset != "tank/apps/app" || d.Snapshots != 2 || d.Oldest == "" || d.NoFolder != "" || strings.Contains(strings.Join(pl.Commands, "\n"), "zfs") {
+		t.Fatalf("not ticked: it's offered, and stays: %+v %q", d, pl.Commands)
+	}
+	q.Folder, q.Confirm = true, "app"
+	if pl, err = m.Plan(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	if c := strings.Join(pl.Commands, "\n"); !strings.Contains(c, "zfs destroy -r tank/apps/app") || !strings.Contains(c, "- snapshot plan apps") || !strings.Contains(strings.Join(pl.Notes, "\n"), "its 2 snapshots") {
+		t.Errorf("%s\n%q", c, pl.Notes)
+	}
+	// as many snapshots, but another one: reviewed again
+	q.Revision = pl.Revision
+	f.Commands[loss] = "move/own-loss-again.txt"
+	if _, err := m.Apply(ctx, q, ""); err != ErrStale || j.got != nil {
+		t.Errorf("another snapshot: %v", err)
+	}
+	f.Commands[loss] = "move/own-loss.txt"
+	if _, err := m.Apply(ctx, q, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := cmdOf(j.got); got != "zfs destroy -r tank/apps/app" {
+		t.Errorf("%q", got)
+	}
+	if n := len(j.got.Steps); j.got.Steps[n-2].Kind != "plans-gone" || !slices.Equal(j.got.Steps[n-2].Gone.Datasets, []string{"tank/apps/app"}) || j.got.Steps[n-1].Kind != "stack-record" {
+		t.Errorf("%+v", j.got.Steps)
+	}
+
+	// no snapshots: without -r, so one taken meanwhile stops it
+	m, f, j = own(t)
+	f.Commands[loss] = "move/own-loss-bare.txt"
+	q.Revision = ""
+	if pl, err = m.Plan(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	q.Revision = pl.Revision
+	if _, err := m.Apply(ctx, q, ""); err != nil || cmdOf(j.got) != "zfs destroy tank/apps/app" {
+		t.Errorf("no snapshots: %v %+v", err, j.got)
+	}
+
+	// a dataset inside it, not mounted
+	m, f, _ = own(t)
+	f.Commands[loss] = "move/own-loss-child.txt"
+	if _, err := m.Plan(ctx, q); err == nil || !strings.Contains(err.Error(), "tank/apps/app/db") {
+		t.Errorf("a dataset inside: %v", err)
+	}
+	if pl, err := m.Plan(ctx, Request{Action: "delete", Name: "app"}); err != nil || pl.Delete.NoFolder == "" {
+		t.Errorf("keeping the folder: %v", err)
+	}
+
+	// not the whole dataset, or mounted elsewhere too, or a pool's top: never destroyed
+	for _, mi := range []string{
+		"30 25 0:30 /sub /opt/stacks/app rw - zfs tank/apps/app rw\n",
+		mounted + "31 25 0:30 / /srv/x rw - zfs tank/apps/app rw\n",
+		mounted + "31 30 0:31 / /opt/stacks/app rw - ext4 /dev/sdb1 rw\n",
+		"30 25 0:30 / /opt/stacks/app rw - zfs tank rw\n",
+	} {
+		m, f, _ = own(t)
+		f.Written["/proc/self/mountinfo"] = mi
+		pl, err := m.Plan(ctx, q)
+		if err != nil || pl.Delete.Dataset != "" || strings.Contains(strings.Join(pl.Commands, "\n"), "zfs") {
+			t.Errorf("%s%v %+v", mi, err, pl)
+		}
 	}
 }
 

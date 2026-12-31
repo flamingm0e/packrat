@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"packrat/internal/config"
+	"packrat/internal/datasets"
 	"packrat/internal/files"
 	"packrat/internal/inventory"
 	"packrat/internal/jobs"
@@ -98,6 +99,11 @@ type Manager struct {
 	// Subvolume is the pool's mount point when dir is a Btrfs subvolume of
 	// its own, else "".
 	Subvolume func(ctx context.Context, dir string) string
+	// Datasets plans destroying a stack's own dataset with its folder (nil:
+	// the dataset is emptied).
+	Datasets interface {
+		Plan(ctx context.Context, q datasets.Request) (*datasets.Plan, error)
+	}
 	// sizes: folders measured in the last minutes, so a plan and its apply
 	// don't both walk them
 	sizeMu sync.Mutex

@@ -2,8 +2,9 @@ package docker
 
 // Deleting a stack (owner, 2026-12-22): its containers and network go and
 // Packrat forgets it; its folder and its Docker volumes only when asked,
-// each with its size, and never while something else uses them. Folders
-// outside the stack's own are never touched.
+// each with its size, and never while something else uses them. A folder
+// that is a ZFS dataset of its own is destroyed, with its snapshots (owner,
+// 2026-12-31). Folders outside the stack's own are never touched.
 
 import (
 	"context"
@@ -14,6 +15,7 @@ import (
 	"strings"
 
 	"packrat/internal/config"
+	"packrat/internal/datasets"
 	"packrat/internal/jobs"
 	"packrat/internal/sys"
 )
@@ -27,6 +29,11 @@ type DeletePlan struct {
 	Files    int64  `json:"files"`
 	Partial  bool   `json:"partial,omitempty"`
 	NoFolder string `json:"no_folder,omitempty"`
+	// Dataset is the ZFS dataset the folder is, destroyed with it, and its
+	// snapshots.
+	Dataset   string `json:"dataset,omitempty"`
+	Snapshots int    `json:"snapshots,omitempty"`
+	Oldest    string `json:"oldest_snapshot,omitempty"`
 	// Volumes are its own Docker volumes; NoVolumes says why they can't be
 	// deleted.
 	Volumes   []DeleteVolume `json:"volumes"`
@@ -81,6 +88,12 @@ func (m *Manager) planDelete(ctx context.Context, q Request, pl *Plan, rec confi
 	} else if mount, err = m.unused(ctx, q, ov, dir, s.Name); err != nil {
 		d.NoFolder = strings.TrimPrefix(err.Error(), ErrInput.Error()+": ")
 	}
+	var destroy *datasets.Destroy
+	if mount && d.NoFolder == "" {
+		if destroy, err = m.ownDataset(ctx, dir, d); err != nil {
+			return err
+		}
+	}
 	if q.Folder && d.NoFolder != "" {
 		return inputErr("the folder can't be deleted: %s", d.NoFolder)
 	}
@@ -111,13 +124,34 @@ func (m *Manager) planDelete(ctx context.Context, q Request, pl *Plan, rec confi
 	if q.Folder {
 		job.Disks = append(job.Disks, jobs.StackFolder(dir))
 		pl.Pkr += " --folder"
-		cmd := sys.StackRemoveCmd(dir)
-		if mount {
+		cmd, label := sys.StackRemoveCmd(dir), "Delete "+dir
+		if destroy != nil {
+			cmd, label = destroy.Cmd, "Destroy "+d.Dataset
+			// the datasets and snapshots that go are the reviewed ones
+			ids, err := json.Marshal(destroy.Identity)
+			if err != nil {
+				return err
+			}
+			pl.content += string(ids)
+			note := dir + " is the ZFS dataset " + d.Dataset + ": it is destroyed, with everything in it."
+			if d.Snapshots > 0 {
+				note = dir + " is the ZFS dataset " + d.Dataset + ": it is destroyed, with everything in it and its " + count(d.Snapshots, "snapshot") + ", so nothing can be restored from them."
+			}
+			pl.Notes = append(pl.Notes, note)
+			if destroy.Busy != "" {
+				pl.Warnings = append(pl.Warnings, "In use now: "+destroy.Busy+". ZFS can't destroy a dataset with files open: close them first, or the stack ends up down with its dataset still there.")
+			}
+		} else if mount {
 			cmd = sys.StackEmptyCmd(dir)
-			pl.Notes = append(pl.Notes, dir+" is a dataset of its own (or a mount): its files go, and it stays, empty. Destroy it from the pool's page if you no longer need it.")
+			pl.Notes = append(pl.Notes, dir+" is a mount point: its files go, and it stays, empty.")
 		}
-		pl.Notes = append(pl.Notes, "Snapshots taken earlier keep what they hold.")
-		job.Steps = append(job.Steps, jobs.Step{Kind: "unit", Label: "Delete " + dir, Cmd: cmd})
+		job.Steps = append(job.Steps, jobs.Step{Kind: "unit", Label: label, Cmd: cmd})
+		if destroy == nil {
+			pl.Notes = append(pl.Notes, "Snapshots taken earlier keep what they hold.")
+		} else if len(destroy.Follows) > 0 {
+			job.Steps = append(job.Steps, jobs.Step{Kind: "plans-gone", Label: "Update the backup plans and sync jobs", Gone: &destroy.Gone, New: strings.Join(destroy.Follows, "\n")})
+			pl.Notes = append(pl.Notes, "The backup plans and sync jobs that use the dataset are updated once it's gone.")
+		}
 	} else {
 		pl.Notes = append(pl.Notes, "Its folder stays: "+dir+". You can start it again from there, or with New stack.")
 	}
@@ -142,6 +176,78 @@ func (m *Manager) planDelete(ctx context.Context, q Request, pl *Plan, rec confi
 	}
 	pl.job = job
 	return nil
+}
+
+// ownDataset plans destroying the ZFS dataset mounted at dir, and says in d
+// what goes with it, or why it can't. Nil: dir isn't one (another
+// filesystem, a pool's top dataset, or a dataset mounted elsewhere too).
+func (m *Manager) ownDataset(ctx context.Context, dir string, d *DeletePlan) (*datasets.Destroy, error) {
+	if m.Datasets == nil {
+		return nil, nil
+	}
+	name, err := m.datasetAt(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading the mounts: %w", err)
+	}
+	if name == "" {
+		return nil, nil
+	}
+	p, err := m.Datasets.Plan(ctx, datasets.Request{Action: "destroy", Name: name})
+	if err != nil {
+		d.NoFolder = "the dataset " + name + " can't be checked (" + strings.TrimPrefix(err.Error(), datasets.ErrInput.Error()+": ") + ")"
+		return nil, nil
+	}
+	des, ok := p.Destroy()
+	if !ok {
+		return nil, fmt.Errorf("no plan to destroy %s", name)
+	}
+	d.Dataset, d.Snapshots, d.Oldest = name, p.Loses.Snapshots, p.Loses.Oldest
+	switch {
+	case len(p.Loses.Children) > 0:
+		// not mounted here, or unused would have named their folders
+		d.NoFolder = "other datasets are inside " + name + ": " + strings.Join(p.Loses.Children, ", ") + ". Move or destroy them first"
+	case p.Blocked != "":
+		d.NoFolder = name + ": " + p.Blocked
+	}
+	return &des, nil
+}
+
+// datasetAt is the ZFS dataset inside a pool that is mounted at dir, whole
+// and nowhere else.
+func (m *Manager) datasetAt(dir string) (string, error) {
+	b, err := m.Host.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return "", err
+	}
+	name, at, of := "", 0, map[string]int{}
+	for _, l := range strings.Split(string(b), "\n") {
+		pre, post, ok := strings.Cut(l, " - ")
+		f, g := strings.Fields(pre), strings.Fields(post)
+		if !ok || len(f) < 5 || len(g) < 2 {
+			continue
+		}
+		if g[0] == "zfs" {
+			of[g[1]]++
+		}
+		if strings.ReplaceAll(f[4], `\040`, " ") == dir {
+			at++
+			name = ""
+			if g[0] == "zfs" && f[3] == "/" && sys.ChildDataset(g[1]) {
+				name = g[1]
+			}
+		}
+	}
+	if at != 1 || of[name] != 1 {
+		return "", nil
+	}
+	return name, nil
+}
+
+func count(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
 }
 
 // deleteVolumes lists the volumes that go with a stack, the ones Compose

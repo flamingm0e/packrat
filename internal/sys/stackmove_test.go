@@ -19,6 +19,8 @@ func TestStackMoveCommands(t *testing.T) {
 		StackEmptyCmd("/opt/stacks/app"),
 		{"docker", "compose", "-p", "app", "-f", "/opt/stacks/app/compose.yaml", "down"},
 		{"docker", "volume", "rm", "app_cache"},
+		{"zfs", "destroy", "tank/apps/app"},
+		{"zfs", "destroy", "-r", "tank/apps/app"},
 		{"docker", "compose", "-p", "app", "-f", "/opt/stacks/app/compose.yaml", "stop"},
 		{"docker", "compose", "-p", "app", "-f", "/tank/apps/app/compose.yaml", "up", "-d", "--force-recreate"},
 	} {
@@ -46,6 +48,10 @@ func TestStackMoveCommands(t *testing.T) {
 		{"docker", "volume", "rm", "a", "b"},
 		{"docker", "volume", "prune", "-f"},
 		{"docker", "run", "x"},
+		{"zfs", "destroy", "tank"},
+		{"zfs", "destroy", "-R", "tank/apps/app"},
+		{"zfs", "destroy", "-r", "tank/apps/app@x"},
+		{"zfs", "rollback", "tank/apps/app"},
 	} {
 		if unit(c) {
 			t.Errorf("allowed: %v", c)

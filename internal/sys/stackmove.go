@@ -40,8 +40,8 @@ func StackRemoveCmd(dir string) []string {
 	return []string{"rm", "-rf", "--one-file-system", "--", dir}
 }
 
-// StackEmptyCmd empties a folder that is a mount point (a stack's own
-// dataset), which can't be removed itself.
+// StackEmptyCmd empties a folder that is a mount point (but not a ZFS
+// dataset of the stack's own, which is destroyed).
 func StackEmptyCmd(dir string) []string {
 	return []string{"find", dir, "-xdev", "-mindepth", "1", "-delete"}
 }
@@ -59,6 +59,9 @@ func stackJobCommand(c []string) bool {
 		return slices.Equal(c, StackEmptyCmd(c[1])) && StackHome(c[1]) && strings.Count(c[1], "/") > 1 && slices.Contains(stackFolders(), c[1])
 	case len(c) == 4 && slices.Equal(c[:3], []string{"docker", "volume", "rm"}):
 		return dockerVolume.MatchString(c[3])
+	case len(c) > 0 && c[0] == "zfs":
+		// the stack's own dataset
+		return (len(c) == 3 || len(c) == 4 && c[2] == "-r") && c[1] == "destroy" && ChildDataset(c[len(c)-1])
 	case len(c) > 0 && c[0] == "docker":
 		rest, ok := composeArgs(c[1:])
 		return ok && slices.Contains([]string{"stop", "pull", "up -d", "up -d --force-recreate", "create --force-recreate", "down"}, strings.Join(rest, " "))

@@ -4544,6 +4544,9 @@ components:
             files: { type: integer }
             partial: { type: boolean }
             no_folder: { type: string, description: Why the folder can't be deleted }
+            dataset: { type: string, description: "The ZFS dataset the folder is: deleting the folder destroys it, with its snapshots" }
+            snapshots: { type: integer, description: How many snapshots the dataset has }
+            oldest_snapshot: { type: string, format: date-time }
             volumes: { type: array, items: { type: object, properties: { name: { type: string }, bytes: { type: integer, description: "-1: not known" } } } }
             no_volumes: { type: string, description: Why the volumes can't be deleted }
             stays: { type: array, items: { type: string }, description: Folders outside its own }

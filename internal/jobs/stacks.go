@@ -11,6 +11,7 @@ import (
 
 	"packrat/internal/composepath"
 	"packrat/internal/config"
+	plans "packrat/internal/gone"
 )
 
 // Moving a stack to a pool (owner, 2026-12-22; planned in
@@ -147,6 +148,28 @@ func (r *Runner) stackFile(j *Job, s Step) error {
 	}
 	j.logf(r.now(), stackText(s))
 	return r.Host.WriteFile(s.Dir, []byte(text))
+}
+
+// plansGone takes a dataset the job destroyed out of the backup plans and
+// sync jobs. The dataset is gone either way, so one that can't be updated
+// is said, and the job goes on.
+func (r *Runner) plansGone(j *Job, s Step) {
+	for _, x := range []struct {
+		file   string
+		update func(*config.Store, plans.Follower) ([]string, error)
+	}{{"backups.toml", plans.UpdateBackups}, {"syncs.toml", plans.UpdateSyncs}} {
+		lines, err := x.update(r.Config, *s.Gone)
+		if err != nil {
+			j.logf(r.now(), "Updating "+x.file+" failed: "+err.Error()+". Check the plans and jobs that used it")
+			continue
+		}
+		if len(lines) > 0 {
+			j.logf(r.now(), "~ /etc/packrat/"+x.file)
+		}
+		for _, l := range lines {
+			j.logf(r.now(), "    "+l)
+		}
+	}
 }
 
 // stackCheck resolves the stack from its new folder and refuses one that

@@ -524,6 +524,8 @@ const SHOTS = [
 	// docker-delete: notes, managed, with a Docker volume
 	{ name: 'docker-delete-old', extra: true, path: '/docker?stack=notes', size: desk, theme: 'aurora', full: true, steps: [click('Delete the old folder…'), 'new Promise((r) => setTimeout(r, 2500))'] },
 	{ name: 'docker-delete', extra: true, path: '/docker?stack=notes', size: desk, theme: 'aurora', full: true, steps: [click('Delete notes…'), 'new Promise((r) => setTimeout(r, 2500))'] },
+	// docker-delete-dataset: recipes, managed, in a ZFS dataset of its own with two snapshots
+	{ name: 'docker-delete-dataset', extra: true, path: '/docker?stack=recipes', size: desk, theme: 'aurora', full: true, steps: [click('Delete recipes…'), 'new Promise((r) => setTimeout(r, 2500))', `[...document.querySelectorAll('.pick')].find((l) => l.textContent.includes('Delete its folder')).querySelector('input').click()`, 'new Promise((r) => setTimeout(r, 2500))'] },
 	{ name: 'docker-redeploy', extra: true, path: '/docker?stack=whoami', size: desk, theme: 'aurora', full: true, steps: [click('Update stack')] },
 	// docker-update-*: stacks with newer images, one of them stopped; a stack `two` whose update crashes; one updated before
 	{ name: 'docker-update-all', extra: true, path: '/docker', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 1500))', click('Update all…'), 'new Promise((r) => setTimeout(r, 4000))'] },

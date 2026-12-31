@@ -11,6 +11,7 @@ import (
 
 	"packrat/internal/composepath"
 	"packrat/internal/config"
+	plans "packrat/internal/gone"
 	"packrat/internal/sys"
 )
 
@@ -242,5 +243,28 @@ func TestStackReviewStep(t *testing.T) {
 		if dirs, _ := g.r.StackFolders(); len(dirs) != 0 {
 			t.Errorf("%s: an ended job still holds %v", name, dirs)
 		}
+	}
+}
+
+// Deleting a stack with its dataset takes it out of the backup plans.
+func TestPlansGone(t *testing.T) {
+	g := setup(t)
+	if err := g.r.Config.UpdateBackups(func(b *config.Backups) (bool, error) {
+		b.Snapshots = []config.SnapshotPlan{
+			{Name: "app", Datasets: []string{"tank/apps/app"}, Every: "daily", Time: "03:00", Keep: config.Keep{Daily: 7}},
+			{Name: "all", Datasets: []string{"tank/apps/app", "tank/photos"}, Every: "daily", Time: "03:00", Keep: config.Keep{Daily: 7}}}
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.r.SubmitDiskJob(context.Background(), DiskJob{Task: "delete-stack", Title: "Delete app", Disks: []string{StackLock("app")}, Steps: []Step{
+		{Kind: "plans-gone", Label: "Update the plans", Gone: &plans.Gone{Datasets: []string{"tank/apps/app"}}, New: "~ /etc/packrat/backups.toml"},
+	}}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	g.r.Tick(context.Background())
+	b, err := g.r.Config.Backups()
+	if err != nil || len(b.Snapshots) != 1 || b.Snapshots[0].Name != "all" || !slices.Equal(b.Snapshots[0].Datasets, []string{"tank/photos"}) {
+		t.Errorf("%v %+v", err, b.Snapshots)
 	}
 }

@@ -1892,7 +1892,7 @@ pkr stack rollback <name> [--wait]      go back to the images from before the la
 | `--stacks-dir DIR` | `stack create --template dockge`: where Dockge keeps its stacks, on a pool or a single disk |
 | `--open-port` | `stack create`: open the web port in firewalld (with `--template`, or with `--port` for a file) |
 | `--stacks-folder` | `stack move`: `<name>` is Dockge; its whole stacks folder moves, with the stacks in it |
-| `--folder` | `stack delete`: its own folder too, with everything in it |
+| `--folder` | `stack delete`: its own folder too, with everything in it. A folder that is a ZFS dataset of its own is destroyed, with its snapshots ([Delete a stack](docker.md#delete-a-stack)) |
 | `--volumes` | `stack delete`: its Docker volumes too |
 | `--confirm <name>` | `stack delete`, `stack delete-old`: the name, given here instead of typed (for scripts, with `--yes`; `--yes` alone isn't enough) |
 | `--wait` | `stack move`, `stack delete`, `stack delete-old`: follow the job until it ends |

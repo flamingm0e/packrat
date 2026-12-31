@@ -912,6 +912,23 @@ func printDelete(d *docker.DeletePlan, q docker.Request) {
 		}
 	}
 	fmt.Printf("  %-11s %s%s: %s\n", "Folder", d.Dir, size, fate(q.Folder, d.NoFolder, "--folder"))
+	if d.Dataset != "" {
+		snaps := "no snapshots"
+		if d.Snapshots > 0 {
+			snaps = fmt.Sprintf("%d snapshots", d.Snapshots)
+			if d.Snapshots == 1 {
+				snaps = "1 snapshot"
+			}
+			if t, err := time.Parse(time.RFC3339, d.Oldest); err == nil {
+				snaps += ", the oldest from " + t.Local().Format("2 Jan 2006")
+			}
+		}
+		fate := "stays with the folder"
+		if q.Folder {
+			fate = "destroyed, snapshots included"
+		}
+		fmt.Printf("  %-11s %s, %s: %s\n", "Dataset", d.Dataset, snaps, fate)
+	}
 	if len(d.Volumes) == 0 && d.NoVolumes != "" { // they couldn't be listed
 		fmt.Printf("  %-11s %s\n", "Volumes", fate(false, d.NoVolumes, ""))
 	}

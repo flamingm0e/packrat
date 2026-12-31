@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"packrat/internal/config"
+	plans "packrat/internal/gone"
 	"packrat/internal/platform"
 	"packrat/internal/sys"
 	"path"
@@ -33,7 +34,8 @@ type Step struct {
 	// stack-review, stack-file, stack-record, stack-check and stack-wait
 	// (stacks.go), mount, unmount, lines, unlines, pool-record,
 	// pool-spindown and pool-forget (poolcreate.go), stack-note, stack-swap, stack-watch and
-	// stack-updated (stackupdate.go; Pool is the stack).
+	// stack-updated (stackupdate.go; Pool is the stack), plans-gone
+	// (stacks.go).
 	Kind   string   `json:"kind"`
 	Label  string   `json:"label"` // shown in the job's progress list
 	Cmd    []string `json:"cmd,omitempty"`
@@ -46,6 +48,7 @@ type Step struct {
 	// a stack's move (stacks.go); stack-check: Old is the folder it left
 	File     *StackFile   `json:"file,omitempty"`
 	Record   *StackRecord `json:"record,omitempty"`
+	Gone     *plans.Gone  `json:"gone,omitempty"`     // plans-gone: what was destroyed; New says what changes
 	Services []string     `json:"services,omitempty"` // stack-wait: project/service
 	Review   string       `json:"review,omitempty"`   // stack-review: what was reviewed
 	// a new pool (poolcreate.go): the lines to change in Dir, the pool to record
@@ -71,6 +74,8 @@ func (s Step) Text() string {
 		return stackText(s)
 	case "mount", "unmount", "lines", "unlines", "pool-record", "pool-spindown", "pool-forget":
 		return createText(s)
+	case "plans-gone":
+		return s.New
 	case "file":
 		return "+ " + s.Dir + "\n  " + strings.ReplaceAll(strings.TrimRight(s.New, "\n"), "\n", "\n  ")
 	}
@@ -295,6 +300,8 @@ func (r *Runner) diskStart(ctx context.Context, j *Job) error {
 			if err := r.Config.PutStacks(s.Record.Put, s.Record.Drop); err != nil {
 				return fmt.Errorf("%s: %w", s.Label, err)
 			}
+		case "plans-gone":
+			r.plansGone(j, s)
 		case "stack-check":
 			if err := r.stackCheck(ctx, j, s); err != nil {
 				return fmt.Errorf("%s: %w", s.Label, err)

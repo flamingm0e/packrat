@@ -541,7 +541,7 @@ func main() {
 	shareMgr := &shares.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 10 * time.Minute}, Store: store, Platform: plat, Accounts: accMgr, WebPort: portOf(*listen)}
 	svMgr.Shares = shareMgr
 	prober := &apps.Prober{} // which ports answer HTTPS: the Docker page and the reverse proxy share it
-	dockerMgr = &docker.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 30 * time.Minute}, Platform: plat, Store: store, Inventory: invSvc.Get, LAN: shares.DefaultLAN, Jobs: runner, KV: jobStore, Probe: prober.Probe}
+	dockerMgr = &docker.Manager{Host: sys.Host{ReadOnly: readOnlyNow, Timeout: 30 * time.Minute}, Platform: plat, Store: store, Inventory: invSvc.Get, LAN: shares.DefaultLAN, Jobs: runner, KV: jobStore, Probe: prober.Probe, Datasets: dsMgr}
 	runner.StackReview, runner.StackStep = dockerMgr.Recheck, dockerMgr.StackStep
 	resticMgr.AppData = dockerMgr.AppData
 	covMgr = &coverage.Manager{Subvolumes: svMgr.All, Store: store, Inventory: invSvc.Get, Stacks: dockerMgr.AppData, Remotes: remoteMgr.List, KV: jobStore, LastCheck: resticMgr.LastCheck, Failing: jobStore.Failing,

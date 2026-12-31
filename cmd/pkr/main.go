@@ -402,7 +402,8 @@ Commands:
                        Delete the folder a moved stack came from (asks you to type the name)
   stack delete <name> [--folder] [--volumes] [--confirm <name>]
                        Remove a managed stack's containers and network, and forget it; --folder and --volumes: its
-                       own folder and Docker volumes too (asks you to type the name)
+                       own folder (and the ZFS dataset it is, with its snapshots) and Docker volumes too (asks
+                       you to type the name)
   stack unmanage <name>   Stop managing it (it keeps running)
   stack start|stop|restart <name>   docker compose up -d / stop / restart
   stack edit <name> --file FILE [--redeploy]   Replace a managed stack's compose file, after a check and review
@@ -698,7 +699,7 @@ func main() {
 		forget:     fs.Bool("forget", false, "pangolin key: forget the saved API key")}
 	wgNet := fs.String("network", "", "wireguard setup: the VPN network (default 10.8.0.0/24)")
 	reachLAN := fs.String("reach-lan", "", "wireguard setup: LAN networks devices reach through the NAS (192.168.1.0/24,…)")
-	delFolder := fs.Bool("folder", false, "stack delete: its folder too, with everything in it")
+	delFolder := fs.Bool("folder", false, "stack delete: its folder too, with everything in it; a ZFS dataset of its own is destroyed, with its snapshots")
 	delVolumes := fs.Bool("volumes", false, "stack delete: its Docker volumes too")
 	stacksFolder := fs.Bool("stacks-folder", false, "stack move: the whole folder where Dockge (the stack named) keeps its stacks")
 	stackValues := fs.Bool("values", false, "stack env: the file itself, with its values (passwords too)")
