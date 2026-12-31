@@ -532,8 +532,10 @@ const SHOTS = [
 	{ name: 'docker-auto-update', extra: true, path: '/docker?stack=one', size: desk, theme: 'aurora', clip: '#upd-h', steps: ['new Promise((r) => setTimeout(r, 1500))'] },
 	{ name: 'docker-auto-back', extra: true, path: '/docker?stack=two', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 1500))'] },
 	{ name: 'docker-rollback', extra: true, path: '/docker?stack=two', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 1500))', click('Go back to the previous images…'), 'new Promise((r) => setTimeout(r, 2500))'] },
-	// docker-logs: a whole stack's logs; needs the "logdemo" stack (docs/docker.md, Screenshots)
-	{ name: 'docker-logs', extra: true, path: '/docker?stack=logdemo', size: desk, theme: 'aurora', steps: [clickExact('Logs'), 'new Promise((r) => setTimeout(r, 2500))'] },
+	// docker-logs*: the log viewer; needs the "logdemo" stack (dev/vm/scenarios/docs-docker-logs.sh)
+	{ name: 'docker-logs', extra: true, path: '/docker/logs?of=logdemo', size: desk, theme: 'aurora', steps: ['new Promise((r) => setTimeout(r, 4500))'] },
+	{ name: 'docker-logs-fields', extra: true, path: '/docker/logs?of=logdemo/api&of=logdemo/db', size: desk, theme: 'aurora', steps: ['new Promise((r) => setTimeout(r, 3000))', `[...document.querySelectorAll('.line .time')].filter((b) => b.closest('.line').textContent.includes('request slow')).at(-1).click()`, 'new Promise((r) => setTimeout(r, 2500))'] },
+	{ name: 'phone-docker-logs', extra: true, path: '/docker/logs?of=logdemo', size: phone, theme: 'aurora', steps: ['new Promise((r) => setTimeout(r, 4000))'] },
 	{ name: 'docker-phone', extra: true, path: '/docker?stack=whoami', size: phone, theme: 'aurora', full: true },
 	// docker-new*: New stack (#128): Dockge from its template on NASPool, and a compose file with its check
 	{ name: 'docker-new-dockge', extra: true, path: '/docker/new?template=dockge', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 2500))'] },

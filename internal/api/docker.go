@@ -2,12 +2,16 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"packrat/internal/docker"
+	"packrat/internal/syslogs"
+	"packrat/internal/tz"
 )
 
 func writeDockerError(w http.ResponseWriter, err error) {
@@ -32,6 +36,16 @@ func (s *Server) dockerOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Docker.SetSchemes(r.Context(), ov)
+	if watching(r.Context()) {
+		// what a container wrote before its update failed
+		for i, st := range ov.Stacks {
+			if st.Updated != nil {
+				u := *st.Updated
+				u.Log = nil
+				ov.Stacks[i].Updated = &u
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, ov)
 }
 
@@ -105,7 +119,9 @@ func (s *Server) applyStack(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// stackLogs works in read-only mode.
+// stackLogs is the log as text, from before the log viewer: a linked
+// system that hasn't been updated still asks for it. It works in read-only
+// mode.
 func (s *Server) stackLogs(w http.ResponseWriter, r *http.Request) {
 	tail, _ := strconv.Atoi(r.URL.Query().Get("tail"))
 	out, err := s.Docker.Logs(r.Context(), r.URL.Query().Get("stack"), r.URL.Query().Get("service"), tail)
@@ -114,6 +130,66 @@ func (s *Server) stackLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"log": out})
+}
+
+// logLinesQuery reads the log viewer's filters. since=start: since each
+// container's own start.
+func logLinesQuery(v url.Values) (docker.LogQuery, error) {
+	q := docker.LogQuery{Of: v["of"], Level: v.Get("level"), Text: v.Get("search"), Before: v["before"]}
+	since := v.Get("since")
+	if since == "start" {
+		q.Started, since = true, ""
+	}
+	var err error
+	if q.Since, err = logTime("since", since); err != nil {
+		return q, err
+	}
+	if q.Until, err = logTime("until", v.Get("until")); err != nil {
+		return q, err
+	}
+	if t := v.Get("tail"); t != "" {
+		if q.Tail, err = strconv.Atoi(t); err != nil || q.Tail < 1 {
+			return q, fmt.Errorf("%w: tail is a number of lines, not %q", syslogs.ErrInput, t)
+		}
+	}
+	return q, nil
+}
+
+// containerLines is a page of the Docker log viewer. It works in read-only
+// mode.
+func (s *Server) containerLines(w http.ResponseWriter, r *http.Request) {
+	q, err := logLinesQuery(r.URL.Query())
+	if err != nil {
+		writeLogsError(w, r, err)
+		return
+	}
+	p, err := s.Docker.Lines(r.Context(), q)
+	if err != nil {
+		if r.Context().Err() == nil {
+			writeDockerError(w, err)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+// downloadContainerLines is the lines that match as a text file.
+func (s *Server) downloadContainerLines(w http.ResponseWriter, r *http.Request) {
+	q, err := logLinesQuery(r.URL.Query())
+	if err != nil {
+		writeLogsError(w, r, err)
+		return
+	}
+	now := tz.Now()
+	started := false
+	err = s.Docker.DownloadLines(r.Context(), q, now.Location(), func() {
+		started = true
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="docker-logs-`+now.Format("2006-01-02-1504")+`.txt"`)
+	}, w)
+	if err != nil && !started && r.Context().Err() == nil {
+		writeDockerError(w, err)
+	}
 }
 
 // checkStackUpdates asks the registries for newer images now and returns

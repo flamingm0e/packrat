@@ -22,29 +22,48 @@ For the selected stack:
 
 - **Open ↗** opens the stack's web UI in a new tab: a Dockhand or Dockge you installed, Jellyfin, anything that publishes a port. It's there while a container runs and publishes a TCP port on the network (not only on `127.0.0.1`), and opens `http://<the name you reached Packrat by>:<port>` (`https` when the port answers HTTPS, as Frigate's 8971 does; a port that doesn't answer yet goes by its number: `https` for 443, 8443 and 9443). `pkr stack show <name>` lists the same addresses. A stack with several such ports gets one **Open :port** button each, and the published ports in the containers table are links too. If the page doesn't load, check that the port is open in the firewall (Network › Firewall).
 
-- **Logs**, at the top, shows what the whole stack wrote ([A stack's logs](#a-stacks-logs)).
-- **Containers**: what the registry has ([Newer images](#newer-images)), state, CPU, memory, published ports and image, refreshed every 15 seconds. CPU and memory come from Packrat's [system monitor](monitor.md), as on its page: CPU is the container's share of the whole NAS (0–100%, not a share of one core as `docker stats` shows it), memory is what its processes use (less than `docker stats`, which also counts file cache). **Logs** shows the container's last 300 lines and refreshes every 5 seconds. **Shell** opens a terminal in the container ([A shell in a container](#a-shell-in-a-container)); for a stopped container, or in read-only mode, it shows the `docker exec` command to run on the NAS over SSH instead.
+- **Logs**, at the top, shows what the whole stack writes ([Container logs](#container-logs)).
+- **Containers**: what the registry has ([Newer images](#newer-images)), state, CPU, memory, published ports and image, refreshed every 15 seconds. CPU and memory come from Packrat's [system monitor](monitor.md), as on its page: CPU is the container's share of the whole NAS (0–100%, not a share of one core as `docker stats` shows it), memory is what its processes use (less than `docker stats`, which also counts file cache). **Logs** opens the container in the [log viewer](#container-logs). **Shell** opens a terminal in the container ([A shell in a container](#a-shell-in-a-container)); for a stopped container, or in read-only mode, it shows the `docker exec` command to run on the NAS over SSH instead.
 - **Devices** passed to containers, such as `/dev/dri` for a GPU.
 - **The compose file**, and when it last changed. A stack Packrat manages can be edited here ([Edit a stack's compose file](#edit-a-stacks-compose-file)); edit an adopted stack's file where you always have (a text editor, or the tool you manage it with).
 - **Storage used by this stack**: every folder and volume its services use, read only or read-write, and where it lives: a ZFS dataset, a SnapRAID pool, another pool, a single disk, Docker's data root, or not on a pool.
 
-### A stack's logs
+### Container logs
 
-**Logs** beside the stack's name shows the last 100 lines of each of its containers, stopped ones included, together in time order. Each line starts with the service that wrote it, or the container when a service has several (`web-1`, `web-2`). It refreshes every 5 seconds and follows the newest lines unless you scroll up. It works for stacks Packrat only found, and in read-only mode. For one service alone, use **Logs** on its container.
+**Logs** beside a stack's name, or on one of its containers, opens the log viewer (`/docker/logs`): what the containers write, as they write it. **Container logs** at the top of the Docker page opens it with nothing picked. It works for stacks Packrat only found, for stopped containers, and in read-only mode.
 
-![The logs of a stack with two web containers and a database](images/docker-logs.png)
+![The log viewer with a whole stack: two web containers, an API, a database, and an import that stopped with an error](images/docker-logs.png)
 
-From a terminal, leave out the service; `--tail` counts lines per container:
+- **What to show:** pick containers in the list, from any stacks, or **Whole stack**, which also takes in a container the stack gets later. Each has its color, and its lines start with its name when you show several. A service with several containers has each by its own name (`web-1`, `web-2`).
+- **New lines** appear at the bottom within about 2 seconds. Scroll up, open a line or press **Pause**, and new ones wait until **Jump to newest** (or until you scroll back down).
+- **Older lines:** the page starts with the last 300 lines of one container, or the last 100 of each of several, so a busy one can't push the others out. **Show older lines** reads further back. Where a container's loaded lines begin in the middle of the others', the page says so and offers them.
+- **Level:** everything, warnings and errors, or only errors. The level is what the line itself says (`ERROR`, `[warn]`, `level=error`, a JSON line's `level`). Lines that don't say are left out, and the page names the containers that have such lines.
+- **Time:** the latest lines, the last hour or 24 hours, since each container's last start, or from one moment to another.
+- **Find text:** only lines with this text, upper or lower case.
+- **Times** are the NAS's, to the second, with the day in front when it isn't today; point at one for Docker's full timestamp.
+- **Click a line** to open it: its full time, its container, **Lines around it** (everything the same containers wrote in the minute before and after) and **Copy the line**. A JSON line shows its message and fields in the list, and each field by itself when it's open.
+- **Download…** saves every line the filters match as a text file, oldest first: at most the newest 50,000 lines of each container, and 20 MB.
+
+![A JSON line opened: its fields one by one, while new lines wait](images/docker-logs-fields.png)
+
+A level or a text is looked for in at most the newest 50,000 lines of each container; the page says when there are older ones it didn't look through. Packrat reads what Docker keeps: a container that was recreated (by an update, for example) starts with an empty log, and one whose logging driver can't be read back says so. Logs can hold names, addresses and passwords, so look through a file before you share it. A [linked system](systems.md) shows them over a link with full control, and refuses them over a watch-only one.
+
+From a terminal, `pkr stack logs` shows the same lines, with Docker's full timestamps, in UTC. Name a stack, a stack and some of its services, or `stack/service` for containers of several stacks (`stack/` is the whole stack):
 
 ```
-$ sudo pkr stack logs logdemo --tail 2
-tool  | 2026-12-28T15:20:22.237939550Z one-time import done
-db    | 2026-12-28T15:23:04.298688245Z checkpoint complete
-web-1 | 2026-12-28T15:23:04.607801933Z GET /photos/82 200
-web-2 | 2026-12-28T15:23:04.721201139Z GET /photos/82 200
-web-1 | 2026-12-28T15:23:06.610336063Z GET /photos/83 200
-web-2 | 2026-12-28T15:23:06.723683163Z GET /photos/83 200
-db    | 2026-12-28T15:23:07.301438814Z checkpoint complete
+$ sudo pkr stack logs logdemo --tail 1
+import | 2026-12-31T04:25:54.348918869Z Starting import
+api    | 2026-12-31T04:31:29.344533102Z {"level":"warn","msg":"request slow","method":"POST","path":"/api/search","status":200,"ms":4210,"user":"robin"}
+web-1  | 2026-12-31T04:31:30.632381329Z INFO GET /photos/113 200
+db     | 2026-12-31T04:31:30.662398909Z checkpoint complete
+web-2  | 2026-12-31T04:31:30.879993042Z INFO GET /photos/113 200
+$ sudo pkr stack logs logdemo --level error --tail 2
+import | 2026-12-31T04:25:54.348805165Z ERROR cannot open /import/list.csv: permission denied
+api    | 2026-12-31T04:30:29.327658579Z {"level":"error","msg":"search failed","path":"/api/search","status":500,"err":"timeout after 30 s"}
+api    | 2026-12-31T04:31:04.336450702Z {"level":"error","msg":"search failed","path":"/api/search","status":500,"err":"timeout after 30 s"}
+logdemo/db: lines that don't say their level were left out.
+logdemo/import: lines that don't say their level were left out.
+$ sudo pkr stack logs photos/server media/jellyfin --follow   # two stacks, until Ctrl+C
 ```
 
 ### SnapRAID warning
@@ -510,24 +529,25 @@ All commands are in the [command line reference](cli.md#pkr-docker-and-pkr-stack
 
 ## On a phone
 
-The containers become a list with a **Logs** button each; logs and the shell command open full screen.
+The containers become a list with a **Logs** button each; the shell command opens full screen. In the log viewer, **Change** opens the list of containers, and each line's text has its own row.
+
+![The log viewer on a phone](images/phone-docker-logs.png)
 
 ![The Docker page on a phone](images/docker-phone.png)
 
 ## Not yet supported
 
 - Not yet: moving the data in Docker volumes to a pool, a Containers tab, and containers that don't belong to a Compose project.
-- Logs refresh every few seconds rather than streaming live.
 
 ## Screenshots
 
 The screenshots come from the dev VM in managing mode, with `whoami` (from an older image: `docker pull traefik/whoami:v1.10`, `docker tag` it `traefik/whoami:latest`, `docker compose up -d`) and `dozzle` adopted and the stopped `media` stack (it writes to the SnapRAID pool) left found:
 
 ```sh
-make docs-screenshots SHOTS="docker docker-media docker-redeploy docker-logs docker-phone docker-new docker-new-dockge"
+make docs-screenshots SHOTS="docker docker-media docker-redeploy docker-logs docker-logs-fields phone-docker-logs docker-phone docker-new docker-new-dockge"
 ```
 
-`docker-logs` needs a stack named `logdemo` for as long as it's taken: `web` with two replicas and `db`, both `busybox` containers that `echo` a line every few seconds, and `tool`, which writes one line and exits.
+`docker-logs`, `docker-logs-fields` and `phone-docker-logs` need the stack `logdemo` for as long as they're taken: `dev/vm/scenarios/docs-docker-logs.sh` makes it, half a minute before, and with `remove` takes it away.
 
 `docker-adopt`, `docker-move`, `docker-move-directory` and `docker-moved` need a running stack `notes` in `/opt/stacks/notes` with a full path in its compose file: found for the first, adopted for the next two, moved for the last. The pictures of the move take another stack's name from `PACKRAT_MOVE_STACK`. `docker-delete-old` needs it moved too.
 

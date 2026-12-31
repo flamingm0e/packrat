@@ -65,6 +65,9 @@ type Manager struct {
 	// Shared lists the shares and NFS exports in a folder (nil: none), so
 	// it isn't deleted under them.
 	Shared func(ctx context.Context, dir string) []string
+	// OpenLog reads the newest lines of a container's log (nil: Docker's
+	// API; tests).
+	OpenLog func(ctx context.Context, container string, tail int, piece func(stderr bool, b []byte)) error
 	// Jobs runs a stack's move or delete (nil: refused).
 	Jobs Jobs
 	// Tree measures a folder, Free the space left where a folder is or
@@ -197,6 +200,9 @@ type Container struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Service string `json:"service"`
+	// LogName is its name in the log viewer, after its stack's: the
+	// service, or the container's own when the service has several.
+	LogName string `json:"log_name"`
 	Image   string `json:"image"`
 	// Update: newer (the registry has another image for the tag), current,
 	// pinned (to a digest), built (on this system), unchecked (UpdateNote
@@ -215,6 +221,7 @@ type Container struct {
 	// Homepage: its homepage.* labels (name, icon, description, group),
 	// so Overview › Apps can start from a Homepage setup.
 	Homepage map[string]string `json:"-"`
+	full     string            // the whole ID
 }
 
 // Mount is a folder or volume a service uses, and where it lives.
@@ -683,7 +690,7 @@ func (m *Manager) listContainers(ctx context.Context, withStats, loose bool) (ma
 		if p == "" && !loose {
 			continue
 		}
-		ct := Container{ID: c.ID[:min(12, len(c.ID))], Name: strings.Split(c.Names, ",")[0], Service: lb["com.docker.compose.service"], Image: c.Image,
+		ct := Container{ID: c.ID[:min(12, len(c.ID))], full: c.ID, Name: strings.Split(c.Names, ",")[0], Service: lb["com.docker.compose.service"], Image: c.Image,
 			State: c.State, Status: c.Status, Ports: ports(c.Ports), Shell: "docker exec -it " + c.Names + " sh"}
 		if c.State == "running" {
 			ct.Web = webPorts(c.Ports)
@@ -703,6 +710,13 @@ func (m *Manager) listContainers(ctx context.Context, withStats, loose bool) (ma
 	}
 	for p := range res {
 		sort.Slice(res[p], func(i, j int) bool { return res[p][i].Name < res[p][j].Name })
+		names := logNames(p, res[p])
+		for i, c := range res[p] {
+			res[p][i].LogName = strings.TrimPrefix(c.Name, p+"-")
+			if s := names[res[p][i].LogName]; s != "" {
+				res[p][i].LogName = s
+			}
+		}
 	}
 	return res, nil
 }

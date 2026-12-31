@@ -1063,7 +1063,7 @@ paths:
         "409": { description: Read-only mode (code read_only), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/docker/logs:
     get:
-      summary: "The last lines a stack's service wrote (docker compose logs). Without service, the last ones of each of the stack's containers, in time order, each line starting with its service (the container, when the service has several) and |. Works in read-only mode, for found stacks too."
+      summary: "The last lines a stack's service wrote (docker compose logs). Without service, the last ones of each of the stack's containers, in time order, each line starting with its service (the container, when the service has several) and |. Works in read-only mode, for found stacks too. The log viewer and pkr use /api/v1/docker/lines; this stays for linked systems on an older version."
       operationId: stackLogs
       parameters:
         - { name: stack, in: query, required: true, schema: { type: string } }
@@ -1072,6 +1072,34 @@ paths:
       responses:
         "200": { description: Log text, content: { application/json: { schema: { type: object, properties: { log: { type: string } } } } } }
         "400": { description: Unknown stack, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/docker/lines:
+    get:
+      summary: "Lines of one or several containers of any stacks, oldest first (the Docker log viewer, owner 2026-12-30): the newest of each that match, from Docker's API. With level or search it looks through at most the newest 50,000 lines of each. For new lines, ask again from the newest line's time on; a line has the same id in every answer. Works in read-only mode, for found stacks too. Admins only; over a link, only one with full control (403 watch_only), as the download and /api/v1/docker/logs."
+      operationId: containerLines
+      parameters:
+        - { name: of, in: query, required: true, description: "stack/name (a service, or the container's own name when a service has several: a container's log_name), or stack for all of a stack's; can be repeated, 100 containers at most", schema: { type: array, items: { type: string } }, style: form, explode: true }
+        - { name: level, in: query, description: "error, warning (and errors) or all. Lines that don't say their level are left out, and the source's unmarked says so", schema: { type: string, enum: [error, warning, all] } }
+        - { name: search, in: query, description: "Text found anywhere in the line, upper or lower case", schema: { type: string, maxLength: 200 } }
+        - { name: since, in: query, description: "RFC 3339, or a day and time as the NAS's clock shows it; start: since each container's own last start", schema: { type: string } }
+        - { name: until, in: query, description: "As since; that moment included", schema: { type: string } }
+        - { name: tail, in: query, description: "Lines of each container: 200 unless given, 100 with several containers", schema: { type: integer, minimum: 1, maximum: 5000 } }
+        - { name: before, in: query, description: "A line's id: of its container only older lines; can be repeated, one for each container", schema: { type: array, items: { type: string } }, style: form, explode: true }
+      responses:
+        "200": { description: The lines, content: { application/json: { schema: { $ref: "#/components/schemas/ContainerLines" } } } }
+        "400": { description: A filter that can't be used, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/docker/lines/download:
+    get:
+      summary: "The lines that match as a text file, oldest first: at most the newest 50,000 of each container, and 20 MB."
+      operationId: downloadContainerLines
+      parameters:
+        - { name: of, in: query, required: true, description: "stack/name (a service, or the container's own name when a service has several: a container's log_name), or stack for all of a stack's; can be repeated, 100 containers at most", schema: { type: array, items: { type: string } }, style: form, explode: true }
+        - { name: level, in: query, description: "error, warning (and errors) or all. Lines that don't say their level are left out, and the source's unmarked says so", schema: { type: string, enum: [error, warning, all] } }
+        - { name: search, in: query, description: "Text found anywhere in the line, upper or lower case", schema: { type: string, maxLength: 200 } }
+        - { name: since, in: query, description: "RFC 3339, or a day and time as the NAS's clock shows it; start: since each container's own last start", schema: { type: string } }
+        - { name: until, in: query, description: "As since; that moment included", schema: { type: string } }
+      responses:
+        "200": { description: The file, content: { text/plain: { schema: { type: string } } } }
+        "400": { description: A filter that can't be used, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/docker/env:
     get:
       summary: "A managed stack's .env (owner, 2026-12-29): its file, whether it exists, its variables' names, and hash, the base of an env change (none: no file yet). The text, with its values, only with values=1."
@@ -4398,6 +4426,7 @@ components:
                     scheme: { type: string, enum: [http, https] }
               cpu: { type: string }
               memory: { type: string }
+              log_name: { type: string, description: "Its name in the log viewer after its stack's: the service, or the container's own when the service has several" }
               shell: { type: string, description: The command that opens a shell in the container (run over SSH) }
         mounts:
           type: array
@@ -4428,6 +4457,37 @@ components:
         id: { type: integer }
         title: { type: string }
         progress: { type: string }
+    ContainerLines:
+      type: object
+      properties:
+        time_zone: { type: string, description: "The NAS's" }
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              time: { type: string, format: date-time }
+              of: { type: string, description: "stack/name" }
+              level: { type: string, enum: [error, warning, info], description: "Left out when the line doesn't say" }
+              text: { type: string, description: "As written, without colors and control characters; cut at 32 KB" }
+              color: { type: string, description: "The text with its color codes (ESC [ ... m) and no others; left out without any" }
+              message: { type: string, description: "A JSON line's message" }
+              fields: { type: array, description: "A JSON line's fields, in its order", items: { type: object, properties: { name: { type: string }, value: { type: string } } } }
+        of:
+          type: array
+          description: "The containers asked for"
+          items:
+            type: object
+            properties:
+              of: { type: string }
+              state: { type: string, description: "running, exited, ...; missing: there's none by that name" }
+              more: { type: boolean, description: "Older lines match too" }
+              looked: { type: integer, description: "It stopped looking after this many lines, and there are older ones" }
+              unmarked: { type: boolean, description: "With level: lines that don't say theirs were left out" }
+              exit_code: { type: integer }
+              stopped: { type: string, format: date-time }
+              error: { type: string, description: "Why its log can't be read" }
     StackRequest:
       type: object
       required: [action]

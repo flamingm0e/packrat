@@ -385,6 +385,8 @@ func (s *Server) Handler() http.Handler {
 	if s.Docker != nil {
 		mux.HandleFunc("GET /api/v1/docker", s.dockerOverview)
 		mux.HandleFunc("GET /api/v1/docker/logs", s.stackLogs)
+		mux.HandleFunc("GET /api/v1/docker/lines", s.containerLines)
+		mux.HandleFunc("GET /api/v1/docker/lines/download", s.downloadContainerLines)
 		mux.HandleFunc("GET /api/v1/docker/env", s.stackEnv)
 		mux.HandleFunc("POST /api/v1/docker/updates/check", s.checkStackUpdates)
 		mux.HandleFunc("POST /api/v1/docker/updates/daily", s.dailyStackUpdates)

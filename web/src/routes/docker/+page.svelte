@@ -7,7 +7,8 @@
 	import { page } from '$app/state';
 	import { onMount, tick } from 'svelte';
 	import LogLink from '#lib/LogLink.svelte';
-	import { api } from '#lib/api.js';
+	import { logsHref } from '#lib/dockerlogs.js';
+	import { api, linked } from '#lib/api.js';
 	import { bytes } from '#lib/format.js';
 	import DockerResources from '#lib/DockerResources.svelte';
 	import ComposeEditor from '#lib/ComposeEditor.svelte';
@@ -16,6 +17,8 @@
 	import Modal from '#lib/Modal.svelte';
 	import StackUpdates from '#lib/StackUpdates.svelte';
 
+	// a linked system that lets this one watch only doesn't show its containers' logs
+	const showLogs = linked?.access !== 'watch';
 	let ov = $state(null), error = $state(''), mode = $state('read-only'), sel = $state('');
 	// Stacks, or the Images, Volumes and Networks tabs (DockerResources.dc.html)
 	let tab = $state('stacks');
@@ -29,7 +32,7 @@
 	// planned: the request that plan answers, null while a new one is on its
 	// way or failed: then there is nothing to apply
 	let plan = $state(null), planned = $state(null), planErr = $state(''), busy = $state(false), result = $state(null);
-	let logEl = $state(), logs = $state(null), logsOpen = $state(false), shell = $state(null), shellOpen = $state(false), copied = $state(false);
+	let shell = $state(null), shellOpen = $state(false), copied = $state(false);
 
 	async function load() {
 		try {
@@ -163,27 +166,6 @@
 	const TITLES = { adopt: 'Adopt', unmanage: 'Stop managing', start: 'Start', stop: 'Stop', restart: 'Restart', redeploy: 'Update stack', rollback: 'Go back to the previous images of', 'delete-old': 'Delete the old folder of', delete: 'Delete' };
 	const BUTTONS = { ...TITLES, 'delete-old': 'Delete the old folder', rollback: 'Go back to these images' };
 
-	// a container's logs, or without one the whole stack's
-	async function openLogs(c) {
-		logs = { stack: cur.name, service: c?.service ?? '', name: c?.name ?? cur.name, tail: c ? 300 : 100, text: '', err: '', loading: true };
-		logsOpen = true;
-		await refreshLogs();
-	}
-	async function refreshLogs() {
-		if (!logs) return;
-		logs.loading = true;
-		// follow the newest lines unless the reader scrolled up
-		const atEnd = !logEl || logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
-		try { logs.text = (await api.stackLogs(logs.stack, logs.service, logs.tail)).log || '(nothing yet)'; logs.err = ''; }
-		catch (e) { logs.err = e.message; }
-		logs.loading = false;
-		if (atEnd) { await tick(); if (logEl) logEl.scrollTop = logEl.scrollHeight; }
-	}
-	$effect(() => {
-		if (!logsOpen) return;
-		const t = setInterval(() => { if (!document.hidden) refreshLogs(); }, 5000);
-		return () => clearInterval(t);
-	});
 	// a running container's shell opens in the page (DockerTerminal.dc.html);
 	// in read-only mode, or for a stopped one, the command to run over SSH
 	let term = $state(null);
@@ -223,6 +205,7 @@
 			<h1>Docker</h1>
 			{#if ov?.running}<p class="small muted" style="margin: 6px 0 0">Engine {ov.engine} · Compose {ov.compose} · data root <span class="mono">{ov.data_root}</span> · {ov.stacks.length} {ov.stacks.length === 1 ? 'stack' : 'stacks'} · {ov.containers} {ov.containers === 1 ? 'container' : 'containers'}</p>{/if}
 		</div>
+		{#if showLogs && ov?.running && ov.stacks.length}<a class="small" href="/docker/logs">Container logs</a>{/if}
 		{#if ov?.installed}<LogLink service="docker">Docker’s log</LogLink>{/if}
 		{#if ov?.running && ov.stacks.length}<a class="btn primary-link" href="/docker/new">New stack</a>{/if}
 	</header>
@@ -287,7 +270,7 @@
 					</div>
 					<div class="row" style="gap: 8px">
 						{#each webOf(cur) as w (w.port)}<a class="btn open" href={urlOf(w)} target="_blank" rel="noopener noreferrer" title="Open {w.service}'s web UI on port {w.port} in a new tab">Open{webOf(cur).length > 1 ? ` :${w.port}` : ''}<span aria-hidden="true" class="arrow">↗</span></a>{/each}
-						{#if cur.containers.length}<button class="btn" onclick={() => openLogs()}>Logs</button>{/if}
+						{#if showLogs && cur.containers.length}<a class="btn" href={logsHref({ of: [cur.name] })}>Logs</a>{/if}
 						{#if cur.job}
 							<!-- a move holds it -->
 						{:else if cur.managed}
@@ -390,7 +373,7 @@
 										<td class="num">{c.memory || '—'}</td>
 										<td class="mono small">{#each (c.ports || '—').split(', ') as p, i (i)}{#if i}, {/if}{#if (c.web ?? []).find((w) => p.startsWith(w.port + '→'))}<a href={urlOf(c.web.find((w) => p.startsWith(w.port + '→')))} target="_blank" rel="noopener noreferrer" title="Open in a new tab">{p}</a>{:else}{p}{/if}{/each}</td>
 										<td class="mono small">{c.image}</td>
-										<td class="acts"><button class="link" onclick={() => openLogs(c)}>Logs</button><button class="link" onclick={() => openShell(c)}>Shell</button></td>
+										<td class="acts">{#if showLogs}<a class="link" href={logsHref({ of: [`${cur.name}/${c.log_name}`] })}>Logs</a>{/if}<button class="link" onclick={() => openShell(c)}>Shell</button></td>
 									</tr>
 								{/each}
 							</tbody>
@@ -401,7 +384,7 @@
 							<div class="rowcard">
 								<div class="main"><span class="mono">{c.name}</span><span class="sub">{c.image} · {c.cpu || '—'} · {c.memory || '—'}</span>{#if c.update === 'newer'}<span class="tag new">{REG.newer}</span>{/if}</div>
 								<span class="pill {c.state === 'running' ? 'ok' : 'idle'}">{c.state}</span>
-								<button class="btn" onclick={() => openLogs(c)}>Logs</button>
+								{#if showLogs}<a class="btn" href={logsHref({ of: [`${cur.name}/${c.log_name}`] })}>Logs</a>{/if}
 							</div>
 						{/each}
 					</div>
@@ -471,18 +454,6 @@
 	{/if}
 </div>
 
-<Modal bind:open={logsOpen} labelledby="lg-h">
-	{#if logs}
-		<div class="dialog wide">
-			<div class="row"><h2 id="lg-h" class="mono" style="flex: 1">{logs.name}</h2><span class="small muted">{logs.loading ? 'Refreshing…' : `Last ${logs.tail} lines${logs.service ? '' : ' of each container'} · refreshes every 5 s`}</span></div>
-			{#if logs.err}<p class="note err">{logs.err}</p>{/if}
-			<pre class="mono code logs" bind:this={logEl}>{logs.text}</pre>
-			<div class="mono small muted">From a terminal: <span style="color: var(--tx)">pkr stack logs {logs.stack}{logs.service ? ` ${logs.service}` : ''} --tail {logs.tail}</span></div>
-			<div class="row"><button class="btn spacer" onclick={() => (logsOpen = false)}>Close</button></div>
-		</div>
-	{/if}
-</Modal>
-
 <Modal bind:open={shellOpen} labelledby="sh-h">
 	{#if shell}
 		<div class="dialog">
@@ -541,18 +512,16 @@
 	.note.err { background: var(--es); color: var(--er); }
 	.code { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--code); color: var(--code-tx); font-size: 12px; line-height: 1.6; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
 	.compose { max-height: 420px; overflow-y: auto; white-space: pre; word-break: normal; }
-	.logs { height: min(60vh, 520px); overflow-y: auto; white-space: pre; word-break: normal; }
 	.primary { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--ac); color: var(--on); font: inherit; font-weight: 600; cursor: pointer; }
 	.danger { display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; border: 1px solid var(--er); background: var(--es); color: var(--er); font: inherit; font-weight: 600; cursor: pointer; }
 	.danger:disabled, .primary:disabled, .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 	.big { min-height: 44px; flex: 1; }
 	.big2 { flex: 2; min-height: 44px; }
 	.dialog { width: min(520px, calc(100vw - 32px)); box-sizing: border-box; max-height: calc(100vh - 32px); overflow-y: auto; background: var(--popover); color: var(--tx); border: 1px solid var(--bd); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 14px; box-shadow: var(--dialog-shadow); }
-	.dialog.wide { width: min(960px, calc(100vw - 32px)); }
 	.dialog h2 { font-size: 20px; font-weight: 700; margin: 0; }
 	.dialog p { margin: 0; line-height: 1.5; }
 	@media (max-width: 760px) {
-		.dialog, .dialog.wide { width: 100vw; max-height: none; min-height: 100vh; border-radius: 0; }
+		.dialog { width: 100vw; max-height: none; min-height: 100vh; border-radius: 0; }
 		.stacks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	}
 	.pick { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--bd); border-radius: 10px; cursor: pointer; }
@@ -566,6 +535,7 @@
 	.stack-err { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 	.stack-err span { flex: 1 1 320px; }
 	.start-err { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--es); color: var(--er); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+	a.link { display: inline-flex; align-items: center; box-sizing: border-box; text-decoration: none; }
 	a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 	.primary-link { background: var(--ac); color: var(--on); border-color: var(--ac); font-weight: 600; }
 	.open { color: var(--ac); border-color: var(--ac); font-weight: 600; gap: 6px; }

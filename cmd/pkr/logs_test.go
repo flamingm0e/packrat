@@ -31,3 +31,15 @@ func TestLogsFollow(t *testing.T) {
 		}
 	}
 }
+
+func TestStackLogsOf(t *testing.T) {
+	for in, want := range map[string]string{
+		"photos": "photos", "photos server redis": "photos/server photos/redis", "photos/server media/jellyfin": "photos/server media/jellyfin",
+		"photos/ media/jellyfin": "photos/ media/jellyfin", "photos media/jellyfin": "photos media/jellyfin", "photos/server media": "", "": "",
+	} {
+		got, err := logsOf(strings.Fields(in))
+		if strings.Join(got, " ") != want || (err != nil) != (want == "") {
+			t.Errorf("%q = %q %v, not %q", in, got, err, want)
+		}
+	}
+}

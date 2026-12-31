@@ -3,13 +3,16 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"packrat/internal/docker"
 )
@@ -425,25 +428,161 @@ func cmdStackShow(c *client, out *printer, name string) error {
 	return fmt.Errorf("no stack %s (pkr docker lists them)", name)
 }
 
-func cmdStackLogs(c *client, stack, service string, tail int) error {
-	if stack == "" {
-		return fmt.Errorf("usage: pkr stack logs <stack> [<service>] [--tail N]")
+// logsOf is the containers pkr stack logs names: a stack, a stack and some
+// of its services, or stack/service (stack/: the whole stack) of any stacks.
+func logsOf(args []string) ([]string, error) {
+	if len(args) == 0 || args[0] == "" {
+		return nil, fmt.Errorf("usage: pkr stack logs <stack> [<service>…], or pkr stack logs <stack/service> <stack/>…")
 	}
-	var r struct {
-		Log string `json:"log"`
+	of := []string{}
+	for i, a := range args {
+		switch {
+		case strings.Contains(a, "/"):
+			of = append(of, a)
+		case i > 0 && strings.Contains(args[0], "/"):
+			return nil, fmt.Errorf("%s: with containers of several stacks, name each as stack/service (or %s/ for the whole stack)", a, a)
+		case i > 0:
+			of = append(of, args[0]+"/"+a)
+		}
 	}
-	q := url.Values{"stack": {stack}}
-	if service != "" {
-		q.Set("service", service)
+	// the stack alone, or with containers of other stacks: all of it
+	if !strings.Contains(args[0], "/") && !slices.ContainsFunc(of, func(o string) bool { return strings.HasPrefix(o, args[0]+"/") }) {
+		of = append([]string{args[0]}, of...)
 	}
-	if tail > 0 {
-		q.Set("tail", fmt.Sprint(tail))
-	}
-	if _, err := c.get("/api/v1/docker/logs?"+q.Encode(), &r); err != nil {
+	return of, nil
+}
+
+func cmdStackLogs(c *client, out *printer, args []string, f logFlags) error {
+	of, err := logsOf(args)
+	if err != nil {
 		return err
 	}
-	fmt.Print(r.Log)
-	return nil
+	if *f.follow && *f.until != "" {
+		return errors.New("--follow shows new lines: leave out --until")
+	}
+	q := url.Values{"of": of}
+	if *f.since == "start" {
+		q.Set("since", "start")
+	} else if since, err := logMoment("since", *f.since, time.Now()); err != nil {
+		return err
+	} else if since != "" {
+		q.Set("since", since)
+	}
+	until, err := logMoment("until", *f.until, time.Now())
+	if err != nil {
+		return err
+	}
+	for k, v := range map[string]string{"until": until, "level": *f.level, "search": *f.search} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	if *f.tail > 0 {
+		q.Set("tail", strconv.Itoa(*f.tail))
+	}
+	var p docker.LogPage
+	body, err := c.get("/api/v1/docker/lines?"+q.Encode(), &p)
+	if err != nil {
+		return err
+	}
+	if !*f.follow && out.raw(body) {
+		return nil
+	}
+	st, _ := os.Stdout.Stat()
+	color := st != nil && st.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == ""
+	width := 0
+	show := func(p docker.LogPage, seen map[string]bool) {
+		for _, s := range p.Of {
+			width = max(width, len(logName(s.Of, p.Of)))
+		}
+		for _, l := range p.Lines {
+			if seen[l.ID] {
+				continue
+			}
+			if out.json {
+				b, _ := json.Marshal(l)
+				fmt.Println(string(b))
+				continue
+			}
+			text := l.Text
+			if color && l.Color != "" {
+				text = l.Color + "\x1b[0m"
+			}
+			if len(p.Of) > 1 {
+				fmt.Printf("%-*s | ", width, logName(l.Of, p.Of))
+			}
+			fmt.Println(l.Time.UTC().Format(logStamp), text)
+		}
+	}
+	show(p, nil)
+	bad := 0
+	for _, s := range p.Of {
+		switch {
+		case s.Error != "":
+			bad++
+			fmt.Fprintf(os.Stderr, "%s: %s\n", s.Of, s.Error)
+		case s.Looked > 0:
+			fmt.Fprintf(os.Stderr, "%s: only its newest %d lines were looked through.\n", s.Of, s.Looked)
+		case s.Unmarked:
+			fmt.Fprintf(os.Stderr, "%s: lines that don't say their level were left out.\n", s.Of)
+		}
+	}
+	if bad == len(p.Of) {
+		return errors.New("no log could be read")
+	}
+	if !*f.follow {
+		return nil
+	}
+	seen := map[string]bool{}
+	newest := time.Now().Add(-time.Second)
+	next := func(p docker.LogPage) {
+		if len(p.Lines) == 0 {
+			return
+		}
+		newest = p.Lines[len(p.Lines)-1].Time
+		seen = map[string]bool{}
+		for _, l := range p.Lines {
+			seen[l.ID] = true
+		}
+	}
+	next(p)
+	q.Set("tail", "1000")
+	failed := 0
+	for {
+		time.Sleep(2 * time.Second)
+		// a little back: containers' lines don't arrive in time order
+		q.Set("since", newest.Add(-logBack).UTC().Format(time.RFC3339Nano))
+		var n docker.LogPage
+		if _, err := c.get("/api/v1/docker/lines?"+q.Encode(), &n); err != nil {
+			// packratd restarting: a few tries before giving up
+			if failed++; failed > 15 {
+				return err
+			}
+			continue
+		}
+		failed = 0
+		if !out.json && slices.ContainsFunc(n.Of, func(s docker.LogSource) bool { return s.More }) {
+			fmt.Fprintln(os.Stderr, "… more than 1000 new lines at once: some aren't shown")
+		}
+		show(n, seen)
+		next(n)
+	}
+}
+
+// logStamp is Docker's own, with all nine digits.
+const logStamp = "2006-01-02T15:04:05.000000000Z07:00"
+
+// logBack is how far a follower looks back at each read.
+const logBack = 5 * time.Second
+
+// logName is a container's name without its stack's, unless there are
+// several stacks.
+func logName(of string, all []docker.LogSource) string {
+	stack, name, ok := strings.Cut(of, "/")
+	if !ok || slices.ContainsFunc(all, func(s docker.LogSource) bool { return !strings.HasPrefix(s.Of, stack+"/") }) {
+		return of
+	}
+	return name
 }
 
 // stackFlags: pkr stack create (#128).

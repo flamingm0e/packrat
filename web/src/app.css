@@ -200,7 +200,16 @@ html[data-framed] nav.tabs { display: none; }
 [data-fonts='source'] { --font-sans: 'Source Sans 3'; --font-mono: 'Source Code Pro'; }
 
 /* Code panels ("What Packrat will run") stay dark in every theme. */
-:root { --code: #0B0E12; --code-tx: #C9D1DB; }
+:root { --code: #0B0E12; --code-tx: #C9D1DB; --code-hi: #E7EAEE; --code-mu: #98A2B0; --code-bd: #262C35; --code-on: #1A2540; }
+/* On them, in the log viewer: a container's color (always beside its
+   name), a line's level, and a terminal's 16 colors (black and the dark
+   ones made light enough to read). */
+:root {
+	--log-1: #60A5FA; --log-2: #F0B85A; --log-3: #5BC883; --log-4: #F9A8D4; --log-5: #67E8F9; --log-6: #C4B5FD;
+	--log-er: #FFB4AC; --log-er-bg: #4A1D1A; --log-wn: #F5C97A; --log-wn-bg: #3A2D12;
+	--ansi-0: #8A93A0; --ansi-1: #FF8A80; --ansi-2: #5BC883; --ansi-3: #F0B85A; --ansi-4: #7AB2FB; --ansi-5: #E39BE8; --ansi-6: #5FD3E6; --ansi-7: #C9D1DB;
+	--ansi-8: #98A2B0; --ansi-9: #FFB4AC; --ansi-10: #8CE0A8; --ansi-11: #F7D18B; --ansi-12: #A5CBFD; --ansi-13: #F0BDF3; --ansi-14: #9BE6F2; --ansi-15: #FFFFFF;
+}
 
 /* The glow layer behind glow themes (hidden in Light and Dark). */
 .glows { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; opacity: var(--glow-o); }

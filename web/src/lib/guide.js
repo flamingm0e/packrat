@@ -26,6 +26,7 @@ const PAGES = [
 	['/files', 'files.md'],
 	['/backups', 'backups.md'],
 	['/sync', 'sync.md'],
+	['/docker/logs', 'docker.md#container-logs'],
 	['/docker', 'docker.md'],
 	['/users', 'users.md'],
 	['/network', 'network.md'],

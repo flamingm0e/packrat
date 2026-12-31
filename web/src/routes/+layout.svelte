@@ -72,7 +72,7 @@
 	// it the browser kept the last page's, e.g. "Log in" after logging in.
 	const TITLES = [['/storage/maintenance', 'Maintenance'], ['/storage/import', 'Import or adopt'], ['/storage/new', 'New pool'], ['/monitor', 'System monitor'], ['/storage/add', 'Add a disk'], ['/storage/replace', 'Replace a disk'], ['/storage/remove', 'Remove a disk'], ['/jobs', 'Jobs'], ['/storage/datasets/', 'Datasets'], ['/storage/subvolumes/', 'Subvolumes'], ['/storage/disks/', 'Disk'],
 		['/storage', 'Storage'], ['/shares/new', 'New share'], ['/shares/adopt', 'Adopt shares'], ['/shares', 'Shares'], ['/backups', 'Backups'], ['/sync', 'Sync jobs'],
-		['/files', 'Files'], ['/docker', 'Docker'], ['/users', 'Users'], ['/network', 'Network'], ['/notifications', 'Notifications'], ['/system/logs', 'Logs'], ['/system', 'System']];
+		['/files', 'Files'], ['/docker/logs', 'Container logs'], ['/docker', 'Docker'], ['/users', 'Users'], ['/network', 'Network'], ['/notifications', 'Notifications'], ['/system/logs', 'Logs'], ['/system', 'System']];
 	const title = $derived.by(() => {
 		const p = page.url.pathname;
 		if (p === '/') return 'Overview';

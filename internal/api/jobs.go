@@ -112,6 +112,9 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 		writeJobError(w, err)
 		return
 	}
+	if watching(r.Context()) {
+		j = j.WithoutContainerLines()
+	}
 	writeJSON(w, http.StatusOK, j)
 }
 

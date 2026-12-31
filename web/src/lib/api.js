@@ -75,6 +75,7 @@ const qs = (o) => Object.entries(o).flatMap(([k, v]) => (Array.isArray(v) ? v.ma
 export const filesDownloadURL = (o) => apiPath('/api/v1/files/download?' + qs(o));
 // a file from a restic snapshot, or a folder as a .zip (Phase 13)
 export const logsDownloadURL = (o) => apiPath('/api/v1/logs/download?' + qs(o));
+export const containerLinesDownloadURL = (o) => apiPath('/api/v1/docker/lines/download?' + qs(o));
 export const resticDumpURL = (repo, snapshot, path) => apiPath(`/api/v1/restic/repos/${encodeURIComponent(repo)}/dump?` + qs({ snapshot, path }));
 
 // filesUpload sends one file with progress (XMLHttpRequest: fetch has no
@@ -275,7 +276,7 @@ export const api = {
 	dockerTemplate: (key, port, stacksDir) => get(`/api/v1/docker/template?${new URLSearchParams({ key, port: String(port || ''), stacks_dir: stacksDir || '' })}`),
 	applyStack: (q) => post('/api/v1/docker/apply', q),
 	// service '' is the whole stack, tail then per container
-	stackLogs: (stack, service, tail) => get(`/api/v1/docker/logs?${new URLSearchParams({ stack, ...(service && { service }), tail })}`),
+	containerLines: (o, signal) => get('/api/v1/docker/lines?' + qs(o), signal),
 	shares: () => get('/api/v1/shares'),
 	planShare: (q) => post('/api/v1/shares/plan', q),
 	applyShare: (q) => post('/api/v1/shares/apply', q),

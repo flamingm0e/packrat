@@ -20,7 +20,15 @@ import (
 // refuses these routes to a watch-only link (Q70).
 
 // logsRoute: the routes a watch-only link never reaches, reading included.
-func logsRoute(p string) bool { return p == "/api/v1/logs" || strings.HasPrefix(p, "/api/v1/logs/") }
+// The system's log, and containers' (owner, 2026-12-30).
+func logsRoute(p string) bool {
+	for _, r := range []string{"/api/v1/logs", "/api/v1/docker/logs", "/api/v1/docker/lines"} {
+		if p == r || strings.HasPrefix(p, r+"/") {
+			return true
+		}
+	}
+	return false
+}
 
 // logTime reads a moment: RFC 3339 with any fraction, or a day and time as
 // the NAS's clock shows it.

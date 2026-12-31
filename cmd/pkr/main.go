@@ -387,7 +387,9 @@ Commands:
   stack show <name>    One stack: containers, CPU and memory, storage, devices, warnings
   stack check          Ask the registries now whether the managed stacks have newer images (nothing is downloaded)
   stack check daily on|off     Do that once a day, with a notification, or only by hand
-  stack logs <stack> [<service>] [--tail N]   The last lines a service wrote (default 200), or every container of the stack (default 100 each)
+  stack logs <stack> [<service>…] [--tail N]  The last lines a service wrote (default 200), or every container of the stack (default 100 each)
+             <stack/service> <stack/>…         …of containers of several stacks (stack/: all of a stack's)
+             [--follow] [--level error|warning] [--search TEXT] [--since T] [--until T]   T: "2026-12-28 14:30", 90m, 24h, 7d; --since start: since each started
   stack adopt <name> | stack adopt --dir DIR [name]
                        Let Packrat manage a stack where it is (nothing runs, its files stay)
   stack create <name> --dir DIR (--file compose.yaml | --template dockge|dockhand [--port N] [--stacks-dir DIR])
@@ -787,11 +789,11 @@ func main() {
 		newSubvolume: fs.String("new-subvolume", "", "stack create, move: a new Btrfs subvolume POOL/PATH for it"),
 		stacksDir:    fs.String("stacks-dir", "", "stack create --template dockge: where Dockge keeps its stacks, on a pool or a single disk"),
 		openPort:     fs.Bool("open-port", false, "stack create: open the web port in firewalld")}
-	searchFlag := fs.String("search", "", "net set/bond: search domains, comma-separated (none: no search domain); logs: only lines with this text")
+	searchFlag := fs.String("search", "", "net set/bond: search domains, comma-separated (none: no search domain); logs, stack logs: only lines with this text")
 	tail := fs.Int("tail", 0, "stack logs: how many lines (default 200; a whole stack: 100 per container); logs: how many (default 200, at most 1000)")
 	lgf := logFlags{boot: fs.String("boot", "", "logs: since the last start (0, the default), the start before (-1) and so on, or all"),
-		since: fs.String("since", "", `logs: from this time on: "2026-12-28 14:30", or 90m, 24h or 7d ago`), until: fs.String("until", "", "logs: up to this time, as --since"),
-		follow: fs.Bool("follow", false, "logs: keep showing new lines (Ctrl+C ends it)"), kernel: fs.Bool("kernel", false, "logs: only the kernel's lines"), level: nf.level, search: searchFlag, tail: tail}
+		since: fs.String("since", "", `logs, stack logs: from this time on: "2026-12-28 14:30", or 90m, 24h or 7d ago; stack logs: start (since each container started)`), until: fs.String("until", "", "logs, stack logs: up to this time, as --since"),
+		follow: fs.Bool("follow", false, "logs, stack logs: keep showing new lines (Ctrl+C ends it)"), kernel: fs.Bool("kernel", false, "logs: only the kernel's lines"), level: nf.level, search: searchFlag, tail: tail}
 	ntf := netFlags{dhcp: fs.Bool("dhcp", false, "net set/bond: get the address from DHCP"),
 		static:  fs.String("static", "", "net set/bond: a static address with its prefix, e.g. 192.168.1.20/24"),
 		gateway: fs.String("gateway", "", "net set/bond: the gateway (none for no gateway)"),
@@ -1176,7 +1178,7 @@ func main() {
 	case "logs", "logs " + at(args, 1):
 		err = cmdLogs(c, out, at(args, 1), lgf)
 	case "stack logs":
-		err = cmdStackLogs(c, at(args, 2), at(args, 3), *tail)
+		err = cmdStackLogs(c, out, args[2:], lgf)
 	case "stack adopt", "stack unmanage", "stack start", "stack stop", "stack restart", "stack redeploy", "stack rollback":
 		err = cmdStackChange(c, out, docker.Request{Action: args[1], Name: at(args, 2), Dir: *dir}, po, *mf.wait)
 	case "stack move":

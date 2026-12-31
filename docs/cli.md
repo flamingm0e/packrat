@@ -1845,7 +1845,8 @@ pkr docker volume rm <name> [--confirm <name>]   remove a volume no container or
 pkr docker network rm <name> | network prune     remove an unused network; every unused one (Docker's own stay)
 pkr docker builder prune                clear the build cache
 pkr stack show <name>                   containers with CPU and memory, storage and where it lives, devices, warnings, and Open: its web addresses
-pkr stack logs <stack> [<service>] [--tail N]   the last lines a service wrote (default 200, at most 5000); without a service, of every container in the stack, in time order (default 100 each)
+pkr stack logs <stack> [<service>…]     the last lines a service wrote; without a service, of every container in the stack, in time order
+pkr stack logs <stack/service> <stack/>…   the same for containers of several stacks (stack/: the whole stack)
 pkr stack check                         ask the registries now whether the managed stacks have newer images; nothing is downloaded
 pkr stack check daily on|off            turn the daily check, with its notification, on or off
 pkr stack adopt <name>                  manage a stack where it is (nothing runs, its files stay)
@@ -1895,7 +1896,12 @@ pkr stack rollback <name> [--wait]      go back to the images from before the la
 | `--volumes` | `stack delete`: its Docker volumes too |
 | `--confirm <name>` | `stack delete`, `stack delete-old`: the name, given here instead of typed (for scripts, with `--yes`; `--yes` alone isn't enough) |
 | `--wait` | `stack move`, `stack delete`, `stack delete-old`: follow the job until it ends |
-| `--tail N` | `stack logs`: how many lines (for a whole stack, per container) |
+| `--tail N` | `stack logs`: how many lines (default 200, at most 5000; of several containers, of each: default 100) |
+| `--level error\|warning` | `stack logs`: only errors, or warnings and errors. Lines that don't say their level are left out, and it says of which containers |
+| `--search TEXT` | `stack logs`: only lines with this text, upper or lower case |
+| `--since`, `--until` | `stack logs`: a time in the NAS's time zone (`"2026-12-28 14:30"`), or how long ago (`90m`, `24h`, `7d`); `--since start`: since each container's last start |
+| `--follow` | `stack logs`: keep showing new lines, until Ctrl+C. Not with `--until` |
+| `--json` | `stack logs`: as the API returns it, oldest first, with each line's level and a JSON line's fields; with `--follow`, a line of JSON for each |
 
 `start`, `stop`, `restart` and `redeploy` need an adopted stack and managing mode, and show their commands first. `create` shows its check and plan first too. `move`, `delete` and `delete-old` run as jobs, which check again as they start that everything is as reviewed. `delete-old` needs no name when the old folder is gone already: Packrat only forgets it. If a moved stack doesn't start, the job puts it back ([Move a stack to a pool](docker.md#move-a-stack-to-a-pool)). See [Docker](docker.md).
 

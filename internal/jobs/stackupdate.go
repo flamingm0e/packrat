@@ -28,6 +28,24 @@ const (
 // UpdatesStack: j updates a stack or takes it back.
 func UpdatesStack(j *Job) bool { return j.Task == UpdateStack || j.Task == RollbackStack }
 
+// WithoutContainerLines is the job as a watch-only link gets it (owner,
+// 2026-12-30): a stack's update that failed has the container's last lines
+// in its log. They're indented, as what an update quotes is.
+func (j *Job) WithoutContainerLines() *Job {
+	if !UpdatesStack(j) {
+		return j
+	}
+	c := *j
+	c.Log = slices.DeleteFunc(slices.Clone(j.Log), func(l string) bool {
+		_, text, ok := strings.Cut(l, "  ") // after its time (logf)
+		return ok && strings.HasPrefix(text, "  ")
+	})
+	if len(c.Log) < len(j.Log) {
+		c.Log = append(c.Log, "What a command or a container wrote isn't shown over a watch-only link.")
+	}
+	return &c
+}
+
 // StackStep is one of the docker package's steps: stack-note, stack-swap,
 // stack-watch or stack-updated.
 type StackStep struct {
