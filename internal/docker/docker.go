@@ -710,12 +710,16 @@ func (m *Manager) listContainers(ctx context.Context, withStats, loose bool) (ma
 	}
 	for p := range res {
 		sort.Slice(res[p], func(i, j int) bool { return res[p][i].Name < res[p][j].Name })
-		names := logNames(p, res[p])
+		names, used := logNames(p, res[p]), map[string]bool{}
 		for i, c := range res[p] {
 			res[p][i].LogName = strings.TrimPrefix(c.Name, p+"-")
 			if s := names[res[p][i].LogName]; s != "" {
 				res[p][i].LogName = s
 			}
+			if used[res[p][i].LogName] { // a container named as another's service
+				res[p][i].LogName = c.Name
+			}
+			used[res[p][i].LogName] = true
 		}
 	}
 	return res, nil

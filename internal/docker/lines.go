@@ -385,8 +385,7 @@ type joiner struct {
 	line   func(rawLine)
 	open   [2]*rawLine // of stdout and stderr
 	pieces int
-	at     int64
-	same   map[uint32]int // lines of this moment, by their text
+	same   map[string]int // lines by their ID so far: the same text at the same time
 }
 
 func (j *joiner) piece(stderr bool, b []byte) {
@@ -428,19 +427,17 @@ func cutMark(sofar string) string {
 func (j *joiner) done(k int) {
 	l := j.open[k]
 	j.open[k] = nil
-	n := l.at.UnixNano()
-	if n != j.at {
-		j.at, j.same = n, nil
-	}
 	h := fnv.New32a()
 	h.Write([]byte(l.text)) //nolint:errcheck // never fails
-	sum := h.Sum32()
-	l.id = fmt.Sprintf("%s@%d.%08x", j.of, n, sum)
+	l.id = fmt.Sprintf("%s@%d.%08x", j.of, l.at.UnixNano(), h.Sum32())
 	if j.same == nil {
-		j.same = map[uint32]int{}
+		j.same = map[string]int{}
 	}
-	if j.same[sum]++; j.same[sum] > 1 {
-		l.id += "." + strconv.Itoa(j.same[sum])
+	// (stdout's and stderr's lines aren't always in time order, so the same
+	// one can come again later, not only next)
+	id := l.id
+	if j.same[id]++; j.same[id] > 1 {
+		l.id += "." + strconv.Itoa(j.same[id])
 	}
 	j.line(*l)
 }

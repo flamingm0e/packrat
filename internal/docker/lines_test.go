@@ -5,10 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"packrat/internal/sys"
 )
 
 func TestLevelOf(t *testing.T) {
@@ -229,5 +233,51 @@ func TestLinesStopped(t *testing.T) {
 	s := p.Of[0]
 	if len(p.Lines) != 2 || s.ExitCode == nil || *s.ExitCode != 1 || s.Stopped == nil || s.Stopped.Format(time.TimeOnly) != "13:58:40" || s.Of != "tools/pdf" {
 		t.Errorf("%d lines, %+v", len(p.Lines), s)
+	}
+}
+
+// The same line at the same time, with another between them, still has an ID
+// of its own: the page can't show two with one ID.
+func TestLineIDsOutOfOrder(t *testing.T) {
+	ids := map[string]bool{}
+	j := joiner{of: "photos/server", line: func(l rawLine) { ids[l.id] = true }}
+	for _, p := range []struct {
+		stderr bool
+		s      string
+	}{{false, "2026-12-30T10:00:00.000000002Z started\n"}, {true, "2026-12-30T10:00:00.000000001Z warning\n"}, {false, "2026-12-30T10:00:00.000000002Z started\n"}} {
+		j.piece(p.stderr, []byte(p.s))
+	}
+	if len(ids) != 3 {
+		t.Errorf("IDs: %v", ids)
+	}
+}
+
+// Nextcloud AIO: the main container's service is "nextcloud", and another
+// container is nextcloud-aio-nextcloud, without a service. Each has a name
+// of its own in the viewer, and its own lines.
+func TestLogNamesOfTheirOwn(t *testing.T) {
+	const row = `{"ID":"%s","Names":"%s","State":"running","Labels":"com.docker.compose.project=nextcloud-aio%s"}` + "\n"
+	ps := filepath.Join(t.TempDir(), "ps.json")
+	if err := os.WriteFile(ps, []byte(fmt.Sprintf(row, strings.Repeat("a", 64), "nextcloud-aio-mastercontainer", ",com.docker.compose.service=nextcloud")+
+		fmt.Sprintf(row, strings.Repeat("b", 64), "nextcloud-aio-nextcloud", "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{Now: time.Now, Host: &sys.Fake{Dir: "/", Commands: map[string]string{"docker ps -a --no-trunc --format json": ps}},
+		OpenLog: func(_ context.Context, id string, _ int, piece func(bool, []byte)) error {
+			piece(false, []byte("2026-12-30T10:00:00Z from "+id[:1]+"\n"))
+			return nil
+		}}
+	for of, want := range map[string]string{"nextcloud-aio": "nextcloud: from a, nextcloud-aio-nextcloud: from b", "nextcloud-aio/nextcloud": "nextcloud: from a", "nextcloud-aio/nextcloud-aio-nextcloud": "nextcloud-aio-nextcloud: from b"} {
+		p, err := m.Lines(context.Background(), LogQuery{Of: []string{of}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, l := range p.Lines {
+			got = append(got, strings.TrimPrefix(l.Of, "nextcloud-aio/")+": "+l.Text)
+		}
+		if g := strings.Join(got, ", "); g != want {
+			t.Errorf("%s: %s, want %s", of, g, want)
+		}
 	}
 }

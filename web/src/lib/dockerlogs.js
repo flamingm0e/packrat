@@ -58,7 +58,10 @@ export function toCommand(f, follow = false) {
 	return c.join(' ');
 }
 
-const nameOf = (s, c) => s.name + '/' + c.log_name;
+/** A container's name in the viewer, after its stack's. A linked system from
+ * before the viewer sends none: its own name then. */
+export const logName = (c) => c.log_name || c.name;
+const nameOf = (s, c) => s.name + '/' + logName(c);
 
 /** The containers picked, as stack/name, in the list's order. */
 export function picked(of, stacks) {
@@ -76,7 +79,7 @@ export function shorten(names, stacks) {
 
 /** Lines with others added: each once, in time order. */
 export function merge(lines, add) {
-	const have = new Set(lines.map((l) => l.id)), more = add.filter((l) => !have.has(l.id));
+	const have = new Set(lines.map((l) => l.id)), more = add.filter((l) => !have.has(l.id) && have.add(l.id));
 	if (!more.length) return lines;
 	const at = (l) => Date.parse(l.time);
 	// (Date knows milliseconds; within one, the text of the time tells)

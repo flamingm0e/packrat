@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { around, fromURL, gaps, logsHref, mark, merge, oldest, picked, pieces, rowOf, shorten, toCommand, toQuery, trim, when } from '../src/lib/dockerlogs.js';
+import { around, fromURL, gaps, logName, logsHref, mark, merge, oldest, picked, pieces, rowOf, shorten, toCommand, toQuery, trim, when } from '../src/lib/dockerlogs.js';
 
 const F = { of: ['photos'], level: 'all', time: 'latest', since: '', until: '', search: '', line: '' };
 
@@ -43,6 +43,7 @@ test('lines put together', () => {
 	const a = [L('1', '2026-12-28T10:00:00.1Z'), L('3', '2026-12-28T10:00:00.1000002Z')];
 	assert.deepEqual(merge(a, [L('2', '2026-12-28T10:00:00.1000001Z', 'c/d'), a[1]]).map((l) => l.id), ['1', '2', '3']);
 	assert.equal(merge(a, [a[0]]), a);
+	assert.deepEqual(merge([], [a[0], a[0], a[1]]).map((l) => l.id), [a[0].id, a[1].id]);
 	assert.deepEqual(trim([L('1', '', 'x'), L('2', '', 'y'), L('3', '', 'y')], 2), { lines: [L('2', '', 'y'), L('3', '', 'y')], lost: ['x'] });
 	const ls = [L('1', '', 'x'), L('2', '', 'y'), L('3', '', 'z'), L('4', '', 'y')];
 	assert.deepEqual(gaps(ls, { x: true, y: true }), { 2: 'y' });
@@ -77,4 +78,10 @@ test('the time is short, in the given time zone, with the day only when it is an
 test('the lines around one', () => {
 	const f = around({ ...F, level: 'error', search: 'x' }, L('a/b@1.0', '2026-12-28T15:20:22Z'));
 	assert.deepEqual(f, { of: ['photos'], level: 'all', time: 'range', since: '2026-12-28T15:19:22.000Z', until: '2026-12-28T15:21:22.000Z', search: '', line: 'a/b@1.0' });
+});
+
+test('a linked system from before the viewer sends no log names: each container still has its own', () => {
+	const old = [{ name: 'photos', containers: [{ name: 'photos_server', service: 'server' }, { name: 'photos_db', service: 'db' }] }];
+	assert.equal(logName(old[0].containers[0]), 'photos_server');
+	assert.deepEqual(picked(['photos'], old), ['photos/photos_server', 'photos/photos_db']);
 });

@@ -7,7 +7,7 @@
 	import { tick, untrack } from 'svelte';
 	import { api, containerLinesDownloadURL } from '#lib/api.js';
 	import { poll } from '#lib/poll.js';
-	import { LEVELS, TIMES, around, fromURL, gaps, logsHref, mark, merge, oldest, picked, rowOf, shorten, toCommand, toQuery, trim, when } from '#lib/dockerlogs.js';
+	import { LEVELS, TIMES, around, fromURL, gaps, logName, logsHref, mark, merge, oldest, picked, rowOf, shorten, toCommand, toQuery, trim, when } from '#lib/dockerlogs.js';
 	import Modal from '#lib/Modal.svelte';
 
 	const KEEP = 3000; // lines on the page while new ones come
@@ -40,7 +40,7 @@
 			if (n !== mine) return;
 			sources(r);
 			more = Object.fromEntries(r.of.map((s) => [s.of, !!s.more]));
-			lines = r.lines;
+			lines = merge([], r.lines);
 			if (!q.line) await toEnd();
 			else { await tick(); box?.querySelector('.line.on')?.scrollIntoView({ block: 'center' }); }
 		} catch (e) {
@@ -85,7 +85,7 @@
 					return;
 				}
 				// more than fit in one answer: start again from the newest
-				if (gap) { lines = r.lines; for (const s of r.of) more[s.of] = true; }
+				if (gap) { lines = merge([], r.lines); for (const s of r.of) more[s.of] = true; }
 				else append(add);
 				await toEnd();
 			} catch (e) { if (n === mine) error = tooOld(e); }
@@ -165,7 +165,7 @@
 	const stopped = $derived(named.filter((s) => s.stopped && (named.length === 1 || s.exit_code)));
 	const failed = $derived(named.filter((s) => s.error));
 	const shownStacks = $derived((stacks ?? []).map((s) => {
-		const all = s.containers.map((c) => ({ of: s.name + '/' + c.log_name, name: c.log_name, state: c.state }));
+		const all = s.containers.map((c) => ({ of: s.name + '/' + logName(c), name: logName(c), state: c.state })).filter((c, i, a) => a.findIndex((x) => x.of === c.of) === i);
 		return { name: s.name, all: all.map((c) => c.of), full: all.every((c) => on.includes(c.of)), items: all.filter((c) => c.of.toLowerCase().includes(find.trim().toLowerCase())) };
 	}).filter((s) => s.items.length));
 	const stamp = (t) => { const w = when(t, tz); return (w.includes(' ') ? w : 'Today ' + w) + (/\.\d{1,3}/.exec(t)?.[0] ?? ''); };

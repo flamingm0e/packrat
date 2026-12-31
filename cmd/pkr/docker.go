@@ -483,6 +483,9 @@ func cmdStackLogs(c *client, out *printer, args []string, f logFlags) error {
 	var p docker.LogPage
 	body, err := c.get("/api/v1/docker/lines?"+q.Encode(), &p)
 	if err != nil {
+		if err.Error() == "no such API route" { // a linked system
+			return errors.New("the Packrat on that system is older than v1.14.14: update it to read its containers' logs from here")
+		}
 		return err
 	}
 	if !*f.follow && out.raw(body) {

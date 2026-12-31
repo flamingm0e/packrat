@@ -7,7 +7,7 @@
 	import { page } from '$app/state';
 	import { onMount, tick } from 'svelte';
 	import LogLink from '#lib/LogLink.svelte';
-	import { logsHref } from '#lib/dockerlogs.js';
+	import { logName, logsHref } from '#lib/dockerlogs.js';
 	import { api, linked } from '#lib/api.js';
 	import { bytes } from '#lib/format.js';
 	import DockerResources from '#lib/DockerResources.svelte';
@@ -373,7 +373,7 @@
 										<td class="num">{c.memory || '—'}</td>
 										<td class="mono small">{#each (c.ports || '—').split(', ') as p, i (i)}{#if i}, {/if}{#if (c.web ?? []).find((w) => p.startsWith(w.port + '→'))}<a href={urlOf(c.web.find((w) => p.startsWith(w.port + '→')))} target="_blank" rel="noopener noreferrer" title="Open in a new tab">{p}</a>{:else}{p}{/if}{/each}</td>
 										<td class="mono small">{c.image}</td>
-										<td class="acts">{#if showLogs}<a class="link" href={logsHref({ of: [`${cur.name}/${c.log_name}`] })}>Logs</a>{/if}<button class="link" onclick={() => openShell(c)}>Shell</button></td>
+										<td class="acts">{#if showLogs}<a class="link" href={logsHref({ of: [`${cur.name}/${logName(c)}`] })}>Logs</a>{/if}<button class="link" onclick={() => openShell(c)}>Shell</button></td>
 									</tr>
 								{/each}
 							</tbody>
@@ -384,7 +384,7 @@
 							<div class="rowcard">
 								<div class="main"><span class="mono">{c.name}</span><span class="sub">{c.image} · {c.cpu || '—'} · {c.memory || '—'}</span>{#if c.update === 'newer'}<span class="tag new">{REG.newer}</span>{/if}</div>
 								<span class="pill {c.state === 'running' ? 'ok' : 'idle'}">{c.state}</span>
-								{#if showLogs}<a class="btn" href={logsHref({ of: [`${cur.name}/${c.log_name}`] })}>Logs</a>{/if}
+								{#if showLogs}<a class="btn" href={logsHref({ of: [`${cur.name}/${logName(c)}`] })}>Logs</a>{/if}
 							</div>
 						{/each}
 					</div>
