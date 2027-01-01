@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"packrat/internal/auth"
+	"packrat/internal/config"
 	"packrat/internal/files"
+	"packrat/internal/inventory"
 	"packrat/internal/jobs"
 )
 
@@ -98,5 +102,49 @@ func TestFilesCopyNeedsItsReview(t *testing.T) {
 	}
 	if rec := call(auth.RoleAdmin, s.filesCopyPlan, plan); rec.Code != 400 || !strings.Contains(rec.Body.String(), "\"invalid\"") {
 		t.Errorf("a place copies may not go: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// #477: a copy reserves the pools it uses, so it doesn't start while they
+// can't be read; the same review works once they can.
+func TestFilesCopyNeedsTheInventory(t *testing.T) {
+	st, err := jobs.OpenStore(filepath.Join(t.TempDir(), "packrat.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg := &config.Store{Dir: t.TempDir()}
+	if err := cfg.SavePool(config.ManagedPool{ID: "snapraid-media", Name: "media", Engine: "snapraid", How: "imported", Maintenance: "packrat"}); err != nil {
+		t.Fatal(err)
+	}
+	inv, invErr := &inventory.Inventory{}, errors.New("lsblk failed")
+	s := &Server{Auth: &Auth{}, Files: &files.Manager{}, Jobs: &jobs.Runner{Store: st, Config: cfg},
+		Inventory: func(context.Context) (*inventory.Inventory, error) { return inv, invErr }}
+	s.copies.put(&files.CopyPlan{CopyRequest: files.CopyRequest{Place: "docs", Paths: []string{"a"}, ToPlace: "pool/media", To: "b"}, Revision: "r1",
+		Command: "rsync", Job: files.CopyJob{Srcs: []string{"/mnt/media/a"}, Dst: "/mnt/media/b"}})
+	copyNow := func() *httptest.ResponseRecorder {
+		ctx := context.WithValue(context.WithValue(context.Background(), userKey, "robin"), roleKey, auth.RoleAdmin)
+		rec := httptest.NewRecorder()
+		s.filesCopy(rec, httptest.NewRequest("POST", "/api/v1/files/copy", strings.NewReader(`{"place":"docs","paths":["a"],"to_place":"pool/media","to":"b","revision":"r1"}`)).WithContext(ctx))
+		return rec
+	}
+	if rec := copyNow(); rec.Code != 503 || !strings.Contains(rec.Body.String(), "lsblk failed") {
+		t.Errorf("no inventory: %d %s", rec.Code, rec.Body)
+	}
+	// it reads, but not SnapRAID: whose folder this is isn't known
+	invErr, inv.Unread = nil, []string{"snapraid"}
+	if rec := copyNow(); rec.Code != 503 || !strings.Contains(rec.Body.String(), "snapraid") {
+		t.Errorf("unread pools: %d %s", rec.Code, rec.Body)
+	}
+	if active, err := st.Active(); err != nil || len(active) != 0 {
+		t.Fatalf("queued anyway: %v %v", active, err)
+	}
+	inv.Unread, inv.Pools = nil, []inventory.Pool{{ID: "snapraid-media", Name: "media", Engine: "snapraid", Imported: true, Mountpoint: "/mnt/media"}}
+	if rec := copyNow(); rec.Code != 200 {
+		t.Fatalf("the retry: %d %s", rec.Code, rec.Body)
+	}
+	active, err := st.Active()
+	if err != nil || len(active) != 1 || active[0].Params["uses"] != "snapraid-media" || active[0].Params["snapraid"] != "snapraid-media" {
+		t.Errorf("reserved: %v %+v", err, active)
 	}
 }

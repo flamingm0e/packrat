@@ -40,6 +40,8 @@ type Desktop struct {
 	Wallpaper    string `toml:"wallpaper" json:"wallpaper"`
 	WallpaperFit string `toml:"wallpaper_fit" json:"wallpaper_fit"`
 	WallpaperDim int    `toml:"wallpaper_dim" json:"wallpaper_dim"`
+	// A separate layer over the wallpaper, absent on older desktops.
+	Enclosure *DesktopEnclosure `toml:"enclosure,omitempty" json:"enclosure,omitempty"`
 	// The dock: left, bottom or right; hidden until pointed at; magnified.
 	Dock         string `toml:"dock" json:"dock"`
 	DockAutohide bool   `toml:"dock_autohide" json:"dock_autohide"`
@@ -53,6 +55,12 @@ type Desktop struct {
 	// Start: where signing in opens (owner, 2026-12-21): "desktop", or ""
 	// for the classic view (a share user's: Files).
 	Start string `toml:"start,omitempty" json:"start,omitempty"`
+}
+
+// DesktopEnclosure holds percentages only. The layout belongs to Storage.
+type DesktopEnclosure struct {
+	Size    int `toml:"size" json:"size"`
+	Opacity int `toml:"opacity" json:"opacity"`
 }
 
 // IconPos is where an icon sits on a freely arranged desktop.
@@ -170,6 +178,14 @@ func (d *Desktop) Check() error {
 	}
 	if d.Start != "" && d.Start != "desktop" {
 		return desktopErr("start must be desktop, or empty for the classic view, not %q", d.Start)
+	}
+	if e := d.Enclosure; e != nil {
+		if e.Size < 45 || e.Size > 100 {
+			return desktopErr("enclosure size must be 45 to 100")
+		}
+		if e.Opacity < 25 || e.Opacity > 100 {
+			return desktopErr("enclosure opacity must be 25 to 100")
+		}
 	}
 	if d.WallpaperDim < 0 || d.WallpaperDim > 80 {
 		return desktopErr("wallpaper_dim must be 0 to 80")

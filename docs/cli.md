@@ -1665,6 +1665,21 @@ admin    admin       2026-12-14 20:31:40
 robin    share user  2026-12-14 20:27:35
 ```
 
+When an admin enables the [desktop enclosure](desktop.md#the-enclosure-on-your-desktop), `sudo pkr desktop show admin` also reports its size and opacity. Change them in Desktop settings. The physical layout is shown by `pkr enclosure`.
+
+```console
+$ sudo pkr desktop show admin
+admin (an admin): their own desktop.
+Sign-in opens  the classic view
+Home           both
+Icons          Packrat's apps and Apps shortcuts; size m, in a grid
+Wallpaper      theme
+Dock           bottom; hide on, magnify on
+Pinned         files, storage, backups, docker, control, monitor
+Widgets        11
+Enclosure      size 96%, opacity 88%
+```
+
 ### pkr enclosure
 
 ```
@@ -1724,12 +1739,35 @@ sdq   QEMU HARDDISK  8.0 GiB   unused
 ```
 $ pkr enclosure models
 ID                    CASE                         BAYS
+dell-r620-8           Dell R620, 8 bays            2.5-inch bays: 8
+dell-r620-10          Dell R620, 10 bays           2.5-inch bays: 10
+dell-r720-8           Dell R720, 8 bays            3.5-inch bays: 8
+dell-r720-16          Dell R720, 16 bays           2.5-inch bays: 16
+dell-r720xd-12        Dell R720xd, 12 bays         3.5-inch bays: 12, 2.5-inch at the back: 2
+dell-r720xd-24        Dell R720xd, 24 bays         2.5-inch bays: 24, 2.5-inch at the back: 2
+dell-r730xd-12        Dell R730xd, 12 bays         3.5-inch bays: 12, 2.5-inch at the back: 2
+dell-r730xd-24        Dell R730xd, 24 bays         2.5-inch bays: 24, 2.5-inch at the back: 2
+dell-r740xd-12        Dell R740xd, 12 bays         3.5-inch bays: 12, Middle tray: 4, Back: 2
+dell-r740xd-24        Dell R740xd, 24 bays         2.5-inch bays: 24, 2.5-inch middle tray: 4, 2.5-inch at the back: 4
+fractal-node-304      Fractal Design Node 304      3.5-inch bays: 6
+fractal-node-804      Fractal Design Node 804      Front cage: 4, Rear cage: 4, On the floor: 2, 2.5-inch: 2
+inter-tech-4u-4424    Inter-Tech 4U-4424           Hot-swap bays: 24, 2.5-inch: 2
 jonsbo-n1             Jonsbo N1                    3.5-inch bays: 5, 2.5-inch: 1
 jonsbo-n2             Jonsbo N2                    3.5-inch bays: 5, 2.5-inch: 1
 jonsbo-n3             Jonsbo N3                    3.5-inch bays: 8, 2.5-inch: 1
 jonsbo-n4             Jonsbo N4                    Hot-swap bays: 4, Bays: 2, 2.5-inch: 2
 jonsbo-n5             Jonsbo N5                    Backplane of 8: 8, Backplane of 4: 4, 2.5-inch: 4
 jonsbo-n6             Jonsbo N6                    Bays: 9
+netapp-ds4246         NetApp DS4243, DS4246        3.5-inch bays: 24
+silverstone-cs380     SilverStone CS380            Hot-swap bays: 8
+silverstone-cs381     SilverStone CS381            Left cage: 4, Right cage: 4, 2.5-inch: 4
+silverstone-cs382     SilverStone CS382            Hot-swap bays: 8
+silverstone-ds380     SilverStone DS380            Hot-swap bays: 8, 2.5-inch: 4
+silverstone-rm43-320  SilverStone RM43-320-RS      Hot-swap bays: 20, 2.5-inch: 2
+supermicro-sc216      Supermicro SC216             2.5-inch bays: 24
+supermicro-sc826      Supermicro SC826             3.5-inch bays: 12
+supermicro-sc846      Supermicro SC846             3.5-inch bays: 24
+supermicro-sc847      Supermicro SC847, 36 bays    Front bays: 24, Back bays: 12
 ugreen-dh2300         UGREEN NASync DH2300         Bays: 2
 ugreen-dh4300-plus    UGREEN NASync DH4300 Plus    Bays: 4
 ugreen-dxp2800        UGREEN NASync DXP2800        3.5-inch bays: 2, M.2: 2
@@ -2321,7 +2359,7 @@ pkr system set [--theme NAME] [--fonts NAME]       the default theme and the fon
 pkr system shutdown                                turn the NAS off now, after a question [--yes]
 ```
 
-`shutdown` is refused while a scrub, sync, rebuild, backup or SMART test runs, and needs managing mode. It has no `--dry-run`. The NAS stays off until you turn it on again. See [Shut down](updates.md#shut-down).
+`shutdown` is refused while a scrub, sync, rebuild, backup, file copy or SMART test runs, and needs managing mode. It has no `--dry-run`. The NAS stays off until you turn it on again. See [Shut down](updates.md#shut-down).
 
 `--theme` is the default for the login page and for browsers that haven't picked their own: `aurora`, `ocean`, `ember`, `forest`, `midnight`, `light`, `dark`, `dusk`, `sand` or `contrast` (High contrast). `--fonts` is the font pair for everyone: `inter` (Inter + JetBrains Mono), `plex`, `atkinson` or `source`. Either one alone keeps the other. They're Packrat's own settings (`packrat.toml`), so they change at once, with no plan, also in read-only mode. `pkr system` shows both.
 
@@ -2388,7 +2426,7 @@ pkr update install packrat [V]  install the newest Packrat release on the channe
                                 from an .rpm or .deb install: the release's package, with dnf or apt
 pkr update install packrat-previous   go back to the Packrat programs the last install kept
                                 (package install: the previous release's package from the feed)
-pkr update restart now          restart now (refused while a scrub, sync, rebuild, backup or SMART test runs) [--yes]
+pkr update restart now          restart now (refused while a scrub, sync, rebuild, backup, file copy or SMART test runs) [--yes]
 pkr update restart window       restart in the next maintenance window, once no long job runs
 pkr update restart cancel       drop a restart waiting for the window
 pkr update set [--auto-security on|off] [--restart ask|window] [--window "DAY HH:MM-HH:MM"]

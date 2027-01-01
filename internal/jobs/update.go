@@ -94,11 +94,11 @@ type UpdateRequest struct {
 	Revision string `json:"revision,omitempty"`
 }
 
-// longKinds are jobs an automatic update and a restart wait for: scrubs,
-// checks, syncs, rebuilds, backups, sync jobs and SMART tests.
+// longJob: the jobs an automatic update and a restart wait for: scrubs,
+// checks, syncs, rebuilds, backups, sync jobs, file copies and SMART tests.
 func longJob(j *Job) bool {
 	switch j.Kind {
-	case "scrub", "trim", "check", "sync", "disk", "restic", "restic-check", "restic-unlock", "restic-restore", "restic-copy", "restic-test", "replication", "rsync", "smart":
+	case "scrub", "trim", "check", "sync", "disk", "restic", "restic-check", "restic-unlock", "restic-restore", "restic-copy", "restic-test", "replication", "rsync", "copy", "smart":
 		return true
 	}
 	return false

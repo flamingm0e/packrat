@@ -60,11 +60,11 @@ func TestCopyJob(t *testing.T) {
 	}
 	// both pools are in use, by name in what refuses to change them
 	for _, p := range []string{"zfs-tank", "snapraid-media"} {
-		if b := g.r.Busy(p); !strings.Contains(b, "Copy 1 item") {
-			t.Errorf("%s: %q", p, b)
+		if b, err := g.r.Busy(p); err != nil || !strings.Contains(b, "Copy 1 item") {
+			t.Errorf("%s: %q %v", p, b, err)
 		}
 	}
-	if g.r.Busy("zfs-other") != "" {
+	if b, err := g.r.Busy("zfs-other"); err != nil || b != "" {
 		t.Error("another pool is busy")
 	}
 	// progress is of the review's size, not of rsync's percentage so far
@@ -79,7 +79,7 @@ func TestCopyJob(t *testing.T) {
 	if err != nil || j.State != Canceled || !strings.Contains(j.Result, "81 GiB is in /mnt/media/in, every file complete") {
 		t.Errorf("%v %+v", err, j)
 	}
-	if g.r.Busy("zfs-tank") != "" {
+	if b, err := g.r.Busy("zfs-tank"); err != nil || b != "" {
 		t.Error("still busy after the cancel")
 	}
 }
@@ -328,5 +328,59 @@ func TestCopyReplaces(t *testing.T) {
 				t.Error("the list is left behind")
 			}
 		})
+	}
+}
+
+// #478: a restart or shutdown would stop a running copy: refused now, and
+// in the window it waits until the copy ends.
+func TestPowerWaitsForACopy(t *testing.T) {
+	g, c := copyRig(t)
+	ctx := context.Background()
+	up := &fakeUpdater{boot: "b1", windowStart: time.Date(2026, 12, 6, 4, 0, 0, 0, time.Local), asked: true}
+	g.r.Updates = up
+	g.f.Commands["systemctl reboot"], g.f.Commands["systemctl poweroff"] = "", ""
+	j, err := g.r.SubmitCopy(ctx, c, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.unit(j.ID, "unit-running")
+	g.tick(t, "2026-12-06 03:58")
+	for _, what := range []string{"restart", "shutdown"} {
+		if _, err := g.r.SubmitUpdate(ctx, UpdateRequest{What: what}, "admin"); err == nil || !strings.Contains(err.Error(), "Copy 1 item") {
+			t.Errorf("%s with a copy running: %v", what, err)
+		}
+	}
+	power := func() bool {
+		for _, call := range g.f.Calls {
+			if call == "systemctl reboot" || call == "systemctl poweroff" {
+				return true
+			}
+		}
+		return false
+	}
+	g.tick(t, "2026-12-06 04:00")
+	g.tick(t, "2026-12-06 04:01")
+	if power() {
+		t.Fatal("restarted while the copy ran")
+	}
+	if _, err := g.r.Cancel(ctx, j.ID, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	g.tick(t, "2026-12-06 04:02")
+	g.tick(t, "2026-12-06 04:03")
+	if !power() {
+		t.Error("the restart didn't go on after the copy")
+	}
+}
+
+// #479: jobs that can't be read aren't no jobs.
+func TestBusyUnreadable(t *testing.T) {
+	g := setup(t)
+	if b, err := g.r.Busy("zfs-tank"); err != nil || b != "" {
+		t.Errorf("no jobs: %q %v", b, err)
+	}
+	g.r.Store.Close()
+	if _, err := g.r.Busy("zfs-tank"); err == nil || !strings.Contains(err.Error(), "can't be read") {
+		t.Errorf("closed: %v", err)
 	}
 }

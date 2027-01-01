@@ -155,6 +155,9 @@ func TestEnclosure(t *testing.T) {
 		"jonsbo-n6             Jonsbo N6                    Bays: 9",
 		"ugreen-dxp4800-plus   UGREEN NASync DXP4800 Plus   3.5-inch bays: 4, M.2: 2",
 		"ugreen-dxp480t-plus   UGREEN NASync DXP480T Plus   M.2: 4",
+		"fractal-node-804      Fractal Design Node 804      Front cage: 4, Rear cage: 4, On the floor: 2, 2.5-inch: 2",
+		"dell-r720xd-12        Dell R720xd, 12 bays         3.5-inch bays: 12, 2.5-inch at the back: 2",
+		"supermicro-sc847      Supermicro SC847, 36 bays    Front bays: 24, Back bays: 12",
 	} {
 		if !strings.Contains(out, line+"\n") {
 			t.Errorf("models: missing line %q in:\n%s", line, out)

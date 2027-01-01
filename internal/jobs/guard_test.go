@@ -66,7 +66,7 @@ func TestRecoveryAndInstallCannotBeInterrupted(t *testing.T) {
 		}
 		g.tick(t, "")
 		n := len(g.f.Calls)
-		if _, err := g.r.Cancel(ctx, j.ID, "admin"); err == nil || g.r.Busy(j.Pool) == "" || len(g.f.Calls) != n {
+		if _, err := g.r.Cancel(ctx, j.ID, "admin"); err == nil || busyNow(g, j.Pool) == "" || len(g.f.Calls) != n {
 			t.Fatal(s, err, g.f.Calls[n:])
 		}
 	}
@@ -188,3 +188,5 @@ func TestManualRsyncRequiresDisplayedRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func busyNow(g *rig, pool string) string { b, _ := g.r.Busy(pool); return b }

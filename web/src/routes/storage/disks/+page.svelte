@@ -7,6 +7,7 @@
 	import { bytes, smartState, years } from '#lib/format.js';
 	import { caseOf, casesFor, drawingOf, rackCase, rackDraft, rackGroups, rackOnly, seenFrom } from '#lib/enclosure.js';
 	import EnclosureDrawing from '#lib/EnclosureDrawing.svelte';
+	import CasePicker from '#lib/CasePicker.svelte';
 	import RackBuilder from '#lib/RackBuilder.svelte';
 
 	let disks = $state([]), pools = $state([]), enc = $state(null), encDrawing = $state(null), loaded = $state(false), error = $state('');
@@ -81,8 +82,8 @@
 		draft = { name: '10-inch rack', rack: { units: 4, modules: [{ key: 1, kind: 'ssd4', disks: [] }, { key: 2, kind: 'vent', disks: [] }] }, groups: [] };
 		rackLayout = null; saveErr = ''; picked = null;
 	}
-	// the case lists, by maker (owner, 2026-12-19: UGREEN beside Jonsbo)
-	const makers = $derived([...new Set(models.map((m) => m.maker))]);
+	// the vendor picked: for the first layout, and to start again
+	let vendor = $state(''), againVendor = $state('');
 	const inOrder = (list) => [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 	function fromModel(id) {
 		if (id === 'rack') return newRack();
@@ -193,13 +194,7 @@
 					</label>
 				{/if}
 				{#if models.length}
-					<label class="fl small">Start again from a case
-						<select value="" onchange={(e) => { fromModel(e.currentTarget.value); e.currentTarget.value = ''; }}>
-							<option value="">Choose…</option>
-							{#each makers as mk (mk)}<optgroup label={mk}>{#each models.filter((x) => x.maker === mk) as m (m.id)}<option value={m.id}>{m.maker} {m.name}</option>{/each}</optgroup>{/each}
-							{#if rackKinds.length}<option value="rack">A 10-inch rack you build</option>{/if}
-						</select>
-					</label>
+					<CasePicker {models} rack={rackKinds.length > 0} label="Start again from a case" none="Choose a vendor…" bind:vendor={againVendor} onpick={(id) => { againVendor = ''; fromModel(id); }} />
 				{/if}
 			</div>
 			{#if draft.rack}
@@ -321,13 +316,7 @@
 			<p class="muted" style="margin: 0">Draw your NAS once, and every disk shows in its bay: on this page, on each pool, and when one needs replacing.</p>
 			<div class="row" style="gap: 10px; flex-wrap: wrap; align-items: flex-end">
 				{#if models.length}
-					<label class="fl small">Case
-						<select bind:value={model}>
-							<option value="">A layout of my own</option>
-							{#each makers as mk (mk)}<optgroup label={mk}>{#each models.filter((x) => x.maker === mk) as m (m.id)}<option value={m.id}>{m.maker} {m.name}</option>{/each}</optgroup>{/each}
-							{#if rackKinds.length}<option value="rack">A 10-inch rack you build</option>{/if}
-						</select>
-					</label>
+					<CasePicker {models} rack={rackKinds.length > 0} none="A layout of my own" bind:vendor bind:value={model} />
 				{/if}
 				{#if model === 'rack'}
 					<span class="small muted" style="align-self: center">Its height, then the modules that fill it from the top: hot-swap bays, shelves and plates.</span>
@@ -338,6 +327,8 @@
 					<span class="small muted" style="align-self: center">{m.enclosure.groups.map((g) => `${g.label}: ${g.slots.length}`).join(' · ')}{m.note ? ` · ${m.note}` : ''}</span>
 					<span class="spacer"></span>
 					<button class="btn primary" onclick={start}>Lay out the enclosure</button>
+				{:else if vendor}
+					<span class="small muted" style="align-self: center">Pick your {vendor} enclosure. If it isn't in the list, pick <b>A layout of my own</b> under Vendor.</span>
 				{:else}
 				<label class="fl small">Bays<input type="number" min="1" max="64" placeholder={String(dataDisks.length || 4)} bind:value={bayCount} style="width: 90px" /></label>
 				<label class="fl small">Bays in a row<input type="number" min="1" max="24" bind:value={bayCols} style="width: 90px" /></label>

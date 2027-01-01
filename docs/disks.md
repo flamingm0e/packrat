@@ -26,7 +26,7 @@ A bay with no disk shows **Empty**. A bay whose disk isn't in the NAS now shows 
 
 ### A case drawn as the case
 
-A layout saved as one of the Jonsbo or UGREEN cases is drawn as the case looks, with each disk in its real bay, in place of the grid. Here is the N5 from the front:
+A layout saved as one of the cases Packrat knows is drawn as the case looks, with each disk in its real bay, in place of the grid. Here is the N5 from the front:
 
 ![The Jonsbo N5 from the front, bay 5 picked](images/storage-disks-case.png)
 
@@ -80,6 +80,47 @@ UGREEN numbers the trays 01 to N on the case itself, from the left, and Packrat'
 
 ![The UGREEN NASync DH4300 Plus from above, with the lid off](images/storage-disks-case-dh4300.png)
 
+The Fractal Design and SilverStone cases are drawn after their makers' guides and data sheets, and photos of the cases open:
+
+| Case | Drawn | Its bays |
+|---|---|---|
+| Fractal Design Node 304 | From above, with the cover off and the front of the case at the bottom | Bays 1 to 6 hang in a row behind the front fans, from the left, two to a bracket |
+| Fractal Design Node 804 | From above, with the cover off and the front of the case at the bottom | Two cages hang in the chamber on the right: bays 1 to 4 in the one nearer the front, 5 to 8 in the one behind it, from the left. Bays 9 and 10 on the floor, and the two 2.5-inch positions behind the front panel, aren't drawn |
+| SilverStone CS380 | From the front, with the door open | Bays 1 to 8 lie flat under the two 5.25-inch bays, from the top |
+| SilverStone CS381 | From the front, with the door open | Bays 1 to 4 lie flat in the left cage and 5 to 8 in the right one, from the top. The four 2.5-inch mounts are inside |
+| SilverStone CS382 | From the front, with the door open | Bays 1 to 8 lie flat, from the top |
+| SilverStone DS380 | From the front, with the door open | Bays 1 to 8 lie flat, from the top. The four 2.5-inch mounts are inside |
+
+![The Fractal Design Node 804 from above](images/storage-disks-case-node804.png)
+
+![The SilverStone CS381 from the front, with the door open](images/storage-disks-case-cs381.png)
+
+19-inch chassis and disk shelves are drawn from the front, between the ears that hold them in the rack:
+
+| Chassis | Its bays |
+|---|---|
+| Dell R620, 8 bays | 1U: 2.5-inch bays 1 to 3 on the right of the top row, 4 to 8 in the bottom row |
+| Dell R620, 10 bays | 1U: 2.5-inch bays 1 to 10, five to a row |
+| Dell R720, 8 bays | 2U: bays 1 to 8, four to a row, under the buttons and the optical drive |
+| Dell R720, 16 bays | 2U: 2.5-inch bays 1 to 16 stand in a row on the right |
+| Dell R720xd, R730xd or R740xd, 12 bays; Supermicro SC826 | 2U: bays 1 to 12, four to a row |
+| Dell R720xd, R730xd or R740xd, 24 bays; Supermicro SC216 | 2U: 2.5-inch bays 1 to 24 stand in a row |
+| SilverStone RM43-320-RS | 4U: bays 1 to 20, four to a row. The two 2.5-inch mounts are inside |
+| Inter-Tech 4U-4424 | 4U: bays 1 to 24, four to a row. The two 2.5-inch mounts are inside |
+| NetApp DS4243, DS4246 | 4U: bays 0 to 23, four to a row, as numbered on the shelf |
+| Supermicro SC846 | 4U: bays 1 to 24, four to a row |
+| Supermicro SC847, 36 bays | 4U: bays 1 to 24 in front, four to a row. Bays 25 to 36 are at the back |
+
+Bays at the back, or in the tray in the middle of an R740xd, are listed beside the drawing. On the Dell servers they are options: leave them empty if yours doesn't have them.
+
+Except on the NetApp shelves, the numbers are Packrat's: from the left, the top row first. A backplane or controller may count in another order (from the bottom row, or from 0), so set each bay's disk by where it sits, and use **Blink bay LED** to check.
+
+![The Dell R720 with 8 bays from the front](images/storage-disks-case-r720.png)
+
+![The Supermicro SC846 from the front](images/storage-disks-case-sc846.png)
+
+![The Supermicro SC216 from the front](images/storage-disks-case-sc216.png)
+
 You can rename the bays and move disks between them and the layout stays the case. Adding or removing a bay or a group makes it a layout of your own, drawn as a grid again.
 
 A layout made from a case before Packrat drew cases doesn't say which case it is, and shows as a grid: open **Edit enclosure**, pick the case under **Case**, and save. No disk moves.
@@ -117,7 +158,7 @@ Bays are numbered across the whole rack: 3.5-inch bays are **Bay 1**, **Bay 2**�
 
 ### Laying it out
 
-The first time, pick your **Case**, or leave it at **A layout of my own** and say how many bays the NAS has and how many sit in a row. **Lay out the enclosure** then opens the editor with the bays filled in name order; for **A 10-inch rack you build**, **Build the rack** opens the rack builder (below). Later, **Edit enclosure** opens the same editor. **Start again from a case** there replaces what's drawn with a case's layout or a new rack, and **Case**, shown when the bays match a known case, says which case the layout is without changing it.
+The first time, pick the **Vendor** and then your **Enclosure** from that vendor's list, or leave Vendor at **A layout of my own** and say how many bays the NAS has and how many sit in a row. **Lay out the enclosure** then opens the editor with the bays filled in name order; for **A 10-inch rack you build**, at the end of the Vendor list, **Build the rack** opens the rack builder (below). Later, **Edit enclosure** opens the same editor. **Start again from a case** there asks for the vendor and the enclosure, and replaces what's drawn with a case's layout or a new rack, and **Case**, shown when the bays match a known case, says which case the layout is without changing it.
 
 ![Laying out the enclosure for the first time: the Jonsbo N5 picked](images/storage-disks-new.png)
 
@@ -137,8 +178,27 @@ The cases Packrat knows:
 | UGREEN NASync DXP6800 Ultra, iDX6011, iDX6011 Pro | 6 × 3.5-inch, 2 × M.2 |
 | UGREEN NASync DXP8800 Plus, Ultra | 8 × 3.5-inch, 2 × M.2 |
 | UGREEN NASync DXP480T Plus | 4 × M.2 |
+| Fractal Design Node 304 | 6 × 3.5-inch |
+| Fractal Design Node 804 | 8 × 3.5-inch in two cages, 2 on the floor for either size, 2 × 2.5-inch |
+| SilverStone CS380, CS382 | 8 bays, each for a 3.5-inch or a 2.5-inch drive |
+| SilverStone CS381 | 8 bays for either size in two cages, 4 × 2.5-inch |
+| SilverStone DS380 | 8 bays for either size, 4 × 2.5-inch |
+| SilverStone RM43-320-RS | 20 bays for either size, 2 × 2.5-inch |
+| Dell R620, 8 or 10 bays | 8 or 10 × 2.5-inch |
+| Dell R720, 8 bays | 8 × 3.5-inch |
+| Dell R720, 16 bays | 16 × 2.5-inch |
+| Dell R720xd, R730xd, 12 bays | 12 × 3.5-inch, 2 × 2.5-inch at the back |
+| Dell R720xd, R730xd, 24 bays | 24 × 2.5-inch, 2 × 2.5-inch at the back |
+| Dell R740xd, 12 bays | 12 × 3.5-inch, 4 in the middle tray, 2 at the back |
+| Dell R740xd, 24 bays | 24 × 2.5-inch, 4 in the middle tray, 4 at the back |
+| Inter-Tech 4U-4424 | 24 bays for either size, 2 × 2.5-inch |
+| NetApp DS4243, DS4246 | 24 × 3.5-inch |
+| Supermicro SC216 | 24 × 2.5-inch |
+| Supermicro SC826 | 12 × 3.5-inch |
+| Supermicro SC846 | 24 × 3.5-inch |
+| Supermicro SC847, 36 bays | 24 × 3.5-inch in front, 12 at the back |
 
-A case gives the groups and the bays' names. Which disk is in which bay is still yours to set: with a case picked, spinning disks start in the 3.5-inch bays (and in a case's bays that take either size), SATA SSDs in the 2.5-inch ones and NVMe disks in the M.2 slots, in name order. A case with no M.2 slots leaves NVMe disks out (add a group for them if you want them drawn). The **Case** lists are grouped by maker. Everything a case sets can be changed in the editor.
+A case gives the groups and the bays' names. Which disk is in which bay is still yours to set: with a case picked, spinning disks start in the 3.5-inch bays (and in a case's bays that take either size), SATA SSDs in the 2.5-inch ones and NVMe disks in the M.2 slots, in name order. A case with no M.2 slots leaves NVMe disks out (add a group for them if you want them drawn). Everything a case sets can be changed in the editor.
 
 ![Editing the enclosure: a name and a disk for each bay](images/storage-disks-edit.png)
 
@@ -221,11 +281,11 @@ The modules, a custom module's syntax and `pkr enclosure` for a rack are in [the
 
 ## Not yet supported
 
-- **Other cases:** only the Jonsbo N1 to N6, the UGREEN cases above and the 10-inch rack are known; any other NAS or chassis is drawn by hand. Older UGREEN models no longer sold, such as the DXP4800 and DXP6800 Pro, aren't in the list: pick the current model with the same number of bays, or lay yours out by hand.
-- **Racks wider than 10 inches,** such as a 19-inch rack.
+- **Other cases:** only the cases listed above and the 10-inch rack are known; any other NAS or chassis is drawn by hand. Older UGREEN models no longer sold, such as the DXP4800 and DXP6800 Pro, aren't in the list: pick the current model with the same number of bays, or lay yours out by hand.
+- **A 19-inch rack you build:** the rack builder makes 10-inch racks. Of 19-inch gear, Packrat knows the chassis above, one at a time.
 - **Stacked groups in a custom module:** a custom module's groups of bays sit side by side; one group can't sit above another in the same module.
 - **Finding bays by itself:** Packrat doesn't read which bay a disk is in from the enclosure's hardware.
 
 ## Screenshots
 
-`make docs-screenshots SHOTS="storage-disks-new storage-disks storage-disks-edit storage-disks-case storage-disks-case-n1 storage-disks-rack storage-disks-rack-edit storage-disks-rack-mixed"` takes them from the dev VM. `storage-disks-new` removes the enclosure first and picks the Jonsbo N5; `storage-disks` and `storage-disks-edit` save one first: 16 bays in front and the rest of the VM's disks on a shelf; `storage-disks-case` saves the Jonsbo N5 with the VM's disks in its bays in name order, and `storage-disks-case-n1`, `-n2`, `-n3`, `-n4` and `-n6` do the same for the other cases, showing the enclosure card only. `storage-disks-rack` and `storage-disks-rack-edit` save the 6U rack above with the VM's disks in its bays in name order (the card with SSD 3 picked, and the builder); `storage-disks-rack-mixed` saves a 12U rack with one of each hot-swap module. `storage-disks-case-dxp4800`, `-dxp8800`, `-idx6011` and `-dh4300` do as `storage-disks-case-n1` for one UGREEN case of each kind.
+`make docs-screenshots SHOTS="storage-disks-new storage-disks storage-disks-edit storage-disks-case storage-disks-case-n1 storage-disks-rack storage-disks-rack-edit storage-disks-rack-mixed"` takes them from the dev VM. `storage-disks-new` removes the enclosure first and picks the Jonsbo N5; `storage-disks` and `storage-disks-edit` save one first: 16 bays in front and the rest of the VM's disks on a shelf; `storage-disks-case` saves the Jonsbo N5 with the VM's disks in its bays in name order, and `storage-disks-case-n1`, `-n2`, `-n3`, `-n4` and `-n6` do the same for the other cases, showing the enclosure card only. `storage-disks-rack` and `storage-disks-rack-edit` save the 6U rack above with the VM's disks in its bays in name order (the card with SSD 3 picked, and the builder); `storage-disks-rack-mixed` saves a 12U rack with one of each hot-swap module. `storage-disks-case-dxp4800`, `-dxp8800`, `-idx6011` and `-dh4300` do as `storage-disks-case-n1` for one UGREEN case of each kind, and `-node804`, `-cs381`, `-r720`, `-sc846` and `-sc216` for Fractal Design, SilverStone, Dell and Supermicro ones.

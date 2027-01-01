@@ -13,8 +13,8 @@
 	// an agent set up outside Packrat (Packrat can take it over)
 	const ext = $derived(bz?.external ?? null);
 
-	async function load() {
-		try { bz = await api.beszel(); onchange(bz); } catch (e) { err = e.message; }
+	async function load(signal) {
+		try { bz = await api.beszel(signal); onchange(bz); } catch (e) { err = e.message; }
 	}
 	$effect(() => poll(load, () => (bz?.job || (bz?.configured && bz.state !== 'connected') ? 3000 : 30000)));
 

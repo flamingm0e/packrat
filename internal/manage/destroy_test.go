@@ -258,7 +258,7 @@ func TestDestroyRefuses(t *testing.T) {
 		t.Errorf("system folder: %v", err)
 	}
 	inv.Pools[len(inv.Pools)-1].Mountpoint = "/mnt/vault"
-	m.Busy = func(string) string { return "a scrub" }
+	m.Busy = func(string) (string, error) { return "a scrub", nil }
 	if _, err := m.Plan(ctx, Options{Action: "destroy", Pool: "vault"}); err == nil || !strings.Contains(err.Error(), "a scrub is running") {
 		t.Errorf("busy: %v", err)
 	}

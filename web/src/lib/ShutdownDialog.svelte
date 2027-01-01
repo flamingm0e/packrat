@@ -45,7 +45,7 @@
 			{#if phase === 'ask'}
 				<h2 id="sd-h">Shut down {name}?</h2>
 				<p>Shares disconnect and containers stop. It stays off until you turn it on again: with its power button, a remote console, or Wake-on-LAN if you set that up. Scheduled backups, syncs and scrubs don't run while it's off.</p>
-				<p class="small muted">Refused while a scrub, sync, rebuild, backup or SMART test runs.</p>
+				<p class="small muted">Refused while a scrub, sync, rebuild, backup, file copy or SMART test runs.</p>
 				{#if err}<div class="banner err" role="alert">{err}</div>{/if}
 				<div class="actions">
 					<button class="btn" onclick={() => (open = false)}>Cancel</button>

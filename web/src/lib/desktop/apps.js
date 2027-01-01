@@ -146,6 +146,7 @@ export const defaults = (role = 'admin') => ({
 	iconHidden: [],
 	iconPos: {},
 	wallpaper: 'theme',
+	showEnclosure: false, enclosureSize: 96, enclosureOpacity: 88,
 	// your own picture (wallpaper 'photo'): how it fits, and how much the
 	// theme's background dims it so icons and labels stay readable
 	wallFit: 'fill',
@@ -229,6 +230,7 @@ export function toNas(p) {
 		icon_size: p.iconSize, arrange: p.arrange,
 		icon_order: p.iconOrder ?? [], icon_hidden: p.iconHidden ?? [],
 		icon_pos: Object.fromEntries(Object.entries(p.iconPos ?? {}).map(([k, v]) => [k, { x: int(v?.x, 0, 20000), y: int(v?.y, 0, 20000) }])),
+		...(p.showEnclosure ? { enclosure: { size: int(p.enclosureSize, 45, 100), opacity: int(p.enclosureOpacity, 25, 100) } } : {}),
 		wallpaper: p.wallpaper, wallpaper_fit: p.wallFit, wallpaper_dim: int(p.wallDim, 0, 80),
 		dock: p.dock, dock_autohide: !!p.autohide, dock_magnify: !!p.magnify,
 		pinned: p.pinned ?? [],
@@ -242,6 +244,7 @@ export function fromNas(d) {
 		home: d.home, deskApps: d.show_apps, deskCuts: d.show_shortcuts,
 		iconSize: d.icon_size, arrange: d.arrange,
 		iconOrder: d.icon_order ?? [], iconHidden: d.icon_hidden ?? [], iconPos: d.icon_pos ?? {},
+		showEnclosure: !!d.enclosure, enclosureSize: d.enclosure?.size ?? 96, enclosureOpacity: d.enclosure?.opacity ?? 88,
 		wallpaper: d.wallpaper, wallFit: d.wallpaper_fit, wallDim: d.wallpaper_dim,
 		dock: d.dock, autohide: d.dock_autohide, magnify: d.dock_magnify,
 		pinned: d.pinned ?? [], myCuts: d.shortcuts ?? [], widgets: placeWidgets(d.widgets ?? []),

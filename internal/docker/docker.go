@@ -326,6 +326,15 @@ func (m *Manager) now() time.Time {
 	return tz.Now()
 }
 
+// Stopped: systemd says the engine was stopped. Asked when the engine
+// doesn't answer: one that is running, starting or has failed may have left
+// containers running, so only "inactive" (or no such service) counts (#476).
+func (m *Manager) Stopped(ctx context.Context) bool {
+	out, _ := m.Host.Run(ctx, "systemctl", "is-active", "docker")
+	s := strings.TrimSpace(string(out))
+	return s == "inactive" || s == "unknown"
+}
+
 // StartEngine starts the Docker engine and enables it at boot (#124).
 // When it still isn't running, the error carries the engine's last log
 // lines, which say why.

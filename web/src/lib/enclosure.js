@@ -31,6 +31,17 @@ export function casesFor(enc, models) {
 	return (models ?? []).filter((m) => sameBays(enc, m.enclosure));
 }
 
+// toCheck: how many of a layout's bays need a look: the disk laid out there
+// is missing, on watch or failing. Bays a drawing doesn't show count too.
+export function toCheck(enc, byId) {
+	return (enc?.groups ?? []).flatMap((g) => g.slots).filter((s) => s.disk && (!byId[s.disk] || ['watch', 'failing'].includes(byId[s.disk].smart?.health))).length;
+}
+
+// vendorsOf: the makers of the known cases, each once, in name order.
+export function vendorsOf(models) {
+	return [...new Set((models ?? []).map((m) => m.maker))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
 // place: a rectangle of a drawing (millimeters) as CSS, in percent of the
 // case.
 export function place(r, d) {
@@ -42,6 +53,14 @@ export function place(r, d) {
 // above" (a case whose drives go in from the top).
 export function seenFrom(view) {
 	return view === 'top' ? 'seen from above' : `seen from the ${view}`;
+}
+
+// hasFeet: whether a drawing stands on feet: a case seen from the front,
+// but not a 19-inch chassis (a known case with ears), which sits in a rack.
+// A 10-inch rack you build has rails and no id, and stands.
+export function hasFeet(model) {
+	const d = model?.drawing;
+	return d?.view === 'front' && !(model.id && d.parts?.some((p) => p.kind === 'rail'));
 }
 
 // bayNumber: what a bay shows in a drawing: "Bay 12" is 12 (a standing

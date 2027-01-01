@@ -1,6 +1,10 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
 
 // EnclosureModel is a known NAS case (owner, 2026-12-17: "Can we bring in
 // the Jonsbo NAS cases as options for enclosure?"): its bays as a layout
@@ -24,7 +28,8 @@ type EnclosureModel struct {
 // whose Model is this case is drawn with it.
 type EnclosureDrawing struct {
 	// View is the side drawn: "front", or "top" for a case whose drives go
-	// in from above (seen with its cover off, the front on the left).
+	// in from above (seen with its cover off; the case's Note says where
+	// its front is).
 	View   string  `json:"view"`
 	Width  float64 `json:"width"`
 	Height float64 `json:"height"`
@@ -39,7 +44,8 @@ type EnclosureDrawing struct {
 
 // DrawingPart is a part of the case: Kind is "vent" (a mesh panel or a
 // fan), "panel" (a plain plate) or "controls" (the power button and the
-// ports); a rack's drawing also has "handle", "rail", "unit" (a U of the
+// ports), or "rail" (an ear of a 19-inch chassis); a 10-inch rack's
+// drawing also has "handle", "rail", "unit" (a U of the
 // rail, its number in Text), "module" (a module's face), "fan" (a round
 // opening), "psu" (a power supply's face) and "free" (a free U).
 type DrawingPart struct {
@@ -273,7 +279,8 @@ func ugreenModels() []EnclosureModel {
 	}
 }
 
-// EnclosureModels is the catalog of known cases, a fresh copy each call.
+// EnclosureModels is the catalog of known cases by maker, a fresh copy
+// each call.
 func EnclosureModels() []EnclosureModel {
 	n5 := enclosureModel("jonsbo-n5", "Jonsbo", "N5", "The 2.5-inch mounts are inside the case, at its corners.",
 		modelGroup{"Backplane of 8", 8, 8, false}, modelGroup{"Backplane of 4", 4, 4, false}, modelGroup{"2.5-inch", 4, 4, true})
@@ -293,7 +300,11 @@ func EnclosureModels() []EnclosureModel {
 	n6 := enclosureModel("jonsbo-n6", "Jonsbo", "N6", "Each bay takes a 3.5-inch or a 2.5-inch drive.",
 		modelGroup{"Bays", 9, 9, false})
 	n6.Drawing = jonsboN6Front()
-	return append([]EnclosureModel{n1, n2, n3, n4, n5, n6}, ugreenModels()...)
+	models := append([]EnclosureModel{n1, n2, n3, n4, n5, n6}, ugreenModels()...)
+	models = append(append(models, diyModels()...), rackModels()...)
+	// by maker, each maker's in the order above
+	sort.SliceStable(models, func(i, j int) bool { return strings.ToLower(models[i].Maker) < strings.ToLower(models[j].Maker) })
+	return models
 }
 
 // EnclosureModelByID finds a case in the catalog.

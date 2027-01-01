@@ -19,6 +19,11 @@ func TestEnclosureModels(t *testing.T) {
 	if len(models) == 0 {
 		t.Fatal("no models")
 	}
+	for i := 1; i < len(models); i++ {
+		if strings.ToLower(models[i].Maker) < strings.ToLower(models[i-1].Maker) {
+			t.Errorf("%s is listed after %s: not by maker", models[i].ID, models[i-1].ID)
+		}
+	}
 	for _, m := range models {
 		if !id.MatchString(m.ID) || seen[m.ID] {
 			t.Errorf("id %q: not a-z, 0-9 and -, or twice", m.ID)
@@ -127,7 +132,7 @@ func TestEnclosureDrawings(t *testing.T) {
 		}
 		var all []DrawingRect
 		for _, p := range d.Parts {
-			if p.Kind != "vent" && p.Kind != "controls" && p.Kind != "panel" {
+			if p.Kind != "vent" && p.Kind != "controls" && p.Kind != "panel" && p.Kind != "rail" {
 				t.Errorf("%s: a part of kind %q", m.ID, p.Kind)
 			}
 			all = append(all, p.DrawingRect)
@@ -223,6 +228,63 @@ func TestEnclosureDrawings(t *testing.T) {
 				t.Errorf("%s: slot %d: %+v", id, i+1, r)
 			}
 		}
+	}
+	// cases to build a NAS in and 19-inch chassis (owner, 2027-01-01): the
+	// drives standing behind the front (from above) or lying flat in
+	// columns (from the front)
+	for _, b := range append(shape("fractal-node-804", "top", 4, 4, 0, 0)[:2], shape("fractal-node-304", "top", 6)[0]) {
+		for i, r := range b {
+			if r.H <= r.W || (i > 0 && r.X <= b[i-1].X) {
+				t.Errorf("fractal: bay %d: %+v", i+1, r)
+			}
+		}
+	}
+	n804 := shape("fractal-node-804", "top", 4, 4, 0, 0)
+	if n804[0][0].Y <= n804[1][0].Y {
+		t.Errorf("fractal-node-804: the front cage isn't nearer the front: %+v", n804)
+	}
+	cs381 := shape("silverstone-cs381", "front", 4, 4, 0)
+	if cs381[1][0].X <= cs381[0][0].X {
+		t.Errorf("silverstone-cs381: the right cage isn't on the right: %+v", cs381)
+	}
+	for _, b := range [][]DrawingRect{cs381[0], cs381[1], shape("silverstone-cs380", "front", 8)[0], shape("silverstone-cs382", "front", 8)[0], shape("silverstone-ds380", "front", 8, 0)[0]} {
+		for i, r := range b {
+			if r.W <= r.H || (i > 0 && (r.Y <= b[i-1].Y || r.X != b[i-1].X)) {
+				t.Errorf("silverstone: tray %d isn't a flat drive under the last: %+v", i+1, r)
+			}
+		}
+	}
+	for id, c := range map[string]struct {
+		u, columns int
+		counts     []int
+	}{"dell-r620-10": {1, 5, []int{10}}, "dell-r720-8": {2, 4, []int{8}}, "dell-r720-16": {2, 16, []int{16}}, "dell-r720xd-12": {2, 4, []int{12, 0}}, "dell-r720xd-24": {2, 24, []int{24, 0}},
+		"dell-r730xd-12": {2, 4, []int{12, 0}}, "dell-r730xd-24": {2, 24, []int{24, 0}}, "dell-r740xd-12": {2, 4, []int{12, 0, 0}}, "dell-r740xd-24": {2, 24, []int{24, 0, 0}},
+		"inter-tech-4u-4424": {4, 4, []int{24, 0}}, "netapp-ds4246": {4, 4, []int{24}}, "silverstone-rm43-320": {4, 4, []int{20, 0}},
+		"supermicro-sc216": {2, 24, []int{24}}, "supermicro-sc826": {2, 4, []int{12}}, "supermicro-sc846": {4, 4, []int{24}}, "supermicro-sc847": {4, 4, []int{24, 0}}} {
+		b := shape(id, "front", c.counts...)[0]
+		m, _ := EnclosureModelByID(id)
+		if m.Drawing.Height != mm(float64(c.u)*44.45) || m.Enclosure.Groups[0].Columns != c.columns || m.Note == "" {
+			t.Errorf("%s: %g mm high, %d columns, note %q", id, m.Drawing.Height, m.Enclosure.Groups[0].Columns, m.Note)
+		}
+		for i, r := range b {
+			if (r.H > r.W) != (c.columns >= 16) || (i%c.columns > 0 && (r.X <= b[i-1].X || r.Y != b[i-1].Y)) || (i >= c.columns && r.Y <= b[i-c.columns].Y) {
+				t.Errorf("%s: bay %d isn't in its place from the left, top row first: %+v", id, i+1, r)
+			}
+		}
+	}
+	// the R620 with 8 bays: three over the last three of a row of five
+	r620 := shape("dell-r620-8", "front", 8)[0]
+	for i, r := range r620 {
+		if r.W <= r.H || (i != 0 && i != 3 && (r.X <= r620[i-1].X || r.Y != r620[i-1].Y)) || (i < 3 && (r.X != r620[i+5].X || r.Y >= r620[i+5].Y)) {
+			t.Errorf("dell-r620-8: bay %d: %+v", i+1, r)
+		}
+	}
+	// NetApp's numbers are the shelf's, from 0; an SC847 goes on at the back
+	if m, _ := EnclosureModelByID("netapp-ds4246"); m.Enclosure.Groups[0].Slots[0].Label != "Bay 0" || m.Enclosure.Groups[0].Slots[23].Label != "Bay 23" {
+		t.Errorf("netapp-ds4246's labels: %+v", m.Enclosure.Groups[0].Slots)
+	}
+	if m, _ := EnclosureModelByID("supermicro-sc847"); m.Enclosure.Groups[1].Slots[0].Label != "Bay 25" || m.Enclosure.Groups[1].Slots[11].Label != "Bay 36" {
+		t.Errorf("supermicro-sc847's back: %+v", m.Enclosure.Groups[1].Slots)
 	}
 	// the N5, from Jonsbo's manual: eight drives standing on the right,
 	// numbered from the left; four lying flat in the cage on the left,

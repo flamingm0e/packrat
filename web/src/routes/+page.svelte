@@ -1,5 +1,5 @@
 <script>
-	import { visiblePoll } from '#lib/poll.js';
+	import { visiblePoll, superseded } from '#lib/poll.js';
 	import { api } from '#lib/api.js';
 	import { bytes, pct, uptime, healthClass, smartState, engineLabel, cap, mbps } from '#lib/format.js';
 	import DiskSquares from '#lib/DiskSquares.svelte';
@@ -41,7 +41,7 @@
 	}
 	$effect(() => { panel; return visiblePoll(loadMon, panel ? 2000 : 10000); });
 	async function loadClients(signal) {
-		try { clients = (await api.netClients(signal)).clients; } catch { clients = clients ?? []; }
+		try { clients = (await api.netClients(signal)).clients; } catch { if (!superseded(signal)) clients = clients ?? []; }
 	}
 	$effect(() => { if (panel !== 'net') return; return visiblePoll(loadClients, 5000); });
 	const cpuNow = $derived(mon?.cpu.now);

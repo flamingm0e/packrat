@@ -1653,7 +1653,7 @@ paths:
       summary: "Copy as a job, never deleting at the destination. Between shares, pools and disks: rsync, with the revision of its review (files/copy/plan); 1-200 items; a name that's taken is skipped unless replace says otherwise, exactly as reviewed; the old files then go to the recycle bin. The job's params.result has the counts (copied, replaced) and lists those that differ. Between a place on the NAS and an rclone remote: rclone copy per item (1-26), without a review, skipping unchanged files and replacing changed ones. Admins; managing mode. Remotes also work as places in every other /files route (admins): list, download (zip too), upload, mkdir, rename, trash (permanent on a remote)."
       operationId: filesCopy
       requestBody: { content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/FilesCopyRequest" }, { type: object, properties: { revision: { type: string, description: "the review's; not for a remote" } } }] } } } }
-      responses: { "200": { description: The queued job }, "400": { description: Invalid }, "403": { description: Admins only }, "409": { description: "Not reviewed, or too long ago; or read-only mode" } }
+      responses: { "200": { description: The queued job }, "400": { description: Invalid }, "403": { description: Admins only }, "409": { description: "Not reviewed, or too long ago; or read-only mode" }, "503": { description: "The disks and pools can't be read now, so what the copy uses can't be reserved: nothing was queued, and the review still holds" } }
   /api/v1/files/mkdir:
     post: { summary: "New folder (path). Managing mode.", operationId: filesMkdir, requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/FilesChange" } } } }, responses: { "200": { description: Done } } }
   /api/v1/files/rename:
@@ -2029,7 +2029,7 @@ paths:
         "200": { description: "{ desktop, source, wallpaper }" }
         "400": { description: "no_account: over the local socket" }
     post:
-      summary: "Save the signed-in account's desktop, the whole of it: { home (icons, dash, both), show_apps, show_shortcuts, icon_size (s, m, l), arrange (grid, free), icon_order, icon_hidden, icon_pos ({ ID: { x, y } }), wallpaper (theme, soft, contours, dots, grid, plain, photo), wallpaper_fit (fill, fit, center, tile), wallpaper_dim (0-80), dock (left, bottom, right), dock_autohide, dock_magnify, pinned (app ids, in order), shortcuts ([{ id, name, url (http or https) }]), start (desktop: signing in opens the desktop; empty or absent: the classic view, a share user's Files), widgets ([{ id, type, x (column 0-11), y (row 0-1000), w (2-12 columns, x + w at most 12), h (1-24 rows), title (up to 60), text (a note's, up to 4000) }]; a saved span from before the grid is given a place when read) }. Packrat's own files: works in read-only mode."
+      summary: "Save the signed-in account's desktop, the whole of it: { home (icons, dash, both), show_apps, show_shortcuts, icon_size (s, m, l), arrange (grid, free), icon_order, icon_hidden, icon_pos ({ ID: { x, y } }), wallpaper (theme, soft, contours, dots, grid, plain, photo), wallpaper_fit (fill, fit, center, tile), wallpaper_dim (0-80), enclosure (optional, admins only, { size (45-100), opacity (25-100) } in percent, absent when off), dock (left, bottom, right), dock_autohide, dock_magnify, pinned (app ids, in order), shortcuts ([{ id, name, url (http or https) }]), start (desktop: signing in opens the desktop; empty or absent: the classic view, a share user's Files), widgets ([{ id, type, x (column 0-11), y (row 0-1000), w (2-12 columns, x + w at most 12), h (1-24 rows), title (up to 60), text (a note's, up to 4000) }]; a saved span from before the grid is given a place when read) }. Packrat's own files: works in read-only mode."
       operationId: saveMyDesktop
       responses:
         "200": { description: "{ ok }" }
@@ -2585,10 +2585,10 @@ components:
         drawing: { $ref: "#/components/schemas/EnclosureDrawing" }
     EnclosureDrawing:
       type: object
-      description: "A case as it looks from one side (owner, 2026-12-18; every Jonsbo case has one), in millimeters from its top left corner. A layout whose model is this case is drawn with it; a case without one is drawn as a grid of bays."
+      description: "A case as it looks from one side (owner, 2026-12-18; every case but the all-flash DXP480T Plus has one), in millimeters from its top left corner. A layout whose model is this case is drawn with it; a case without one is drawn as a grid of bays."
       required: [view, width, height, parts, bays]
       properties:
-        view: { type: string, enum: [front, top], description: "top: seen from above with the cover off, the front of the case on the left (a case whose drives go in from the top)" }
+        view: { type: string, enum: [front, top], description: "top: seen from above with the cover off (a case whose drives go in from the top); the case's note says where its front is" }
         width: { type: number }
         height: { type: number }
         parts:
@@ -2598,7 +2598,7 @@ components:
             type: object
             required: [kind, x, y, w, h]
             properties:
-              kind: { type: string, enum: [vent, panel, controls, handle, rail, unit, module, fan, psu, free], description: "vent: a mesh panel or a fan; panel: a plain plate; controls: the power button and ports. A rack's also: handle, rail, unit (one U of the rail), module (a module's face), fan (a round opening), psu (a power supply's face), free (a free U)" }
+              kind: { type: string, enum: [vent, panel, controls, handle, rail, unit, module, fan, psu, free], description: "vent: a mesh panel or a fan; panel: a plain plate; controls: the power button and ports; rail: an ear of a 19-inch chassis. A 10-inch rack's also: handle, rail, unit (one U of the rail), module (a module's face), fan (a round opening), psu (a power supply's face), free (a free U)" }
               text: { type: string, description: "What the part says: a plate's text, a unit's number (U6), PSU, U2 free" }
               x: { type: number }
               y: { type: number }

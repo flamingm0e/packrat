@@ -390,11 +390,11 @@ func TestUnmountResticDependency(t *testing.T) {
 		{"a check of its repository", "/tank/docs", config.Repo{Kind: "local", Path: "/mnt/disk/photos/restic"}, false, "restic-repo-r", true},
 	} {
 		m, _ := singleSetup(t)
-		m.Busy = func(id string) string {
+		m.Busy = func(id string) (string, error) {
 			if id == c.busy {
-				return "a job"
+				return "a job", nil
 			}
-			return ""
+			return "", nil
 		}
 		if err := m.Store.SaveBackups(config.Backups{Repos: []config.ResticRepo{{Name: "r", Repo: c.repo}},
 			Restic: []config.ResticPlan{{Name: "p", Sources: []string{c.source}, Repository: "r", Every: "hourly", Enabled: c.on, Keep: config.Keep{Frequent: 1}}}}); err != nil {

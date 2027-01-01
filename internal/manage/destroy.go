@@ -80,10 +80,10 @@ func (m *Manager) planDestroy(ctx context.Context, o Options, inv *inventory.Inv
 	if !p.Imported {
 		return nil, inputErr("%s isn't running on this system (not imported, assembled or mounted): Packrat destroys only a pool it can see whole", me.Name)
 	}
-	if m.Busy != nil {
-		if b := m.Busy(me.ID); b != "" {
-			return nil, inputErr("%s is running for %s. Cancel it on the Jobs page (or let it finish) first", b, me.Name)
-		}
+	if b, err := m.busy(me.ID); err != nil {
+		return nil, err
+	} else if b != "" {
+		return nil, inputErr("%s is running for %s. Cancel it on the Jobs page (or let it finish) first", b, me.Name)
 	}
 	live := m.liveMounts(ctx)
 	// the exact member partitions, each checked to be the pool's (#129, #130)
@@ -819,9 +819,13 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 	if m.Docker != nil {
 		ov, err := m.Docker.Read(ctx)
 		if err != nil {
-			pl.Warnings = append(pl.Warnings, "cannot read Docker stacks: "+err.Error())
+			pl.Blocked = joinBlocked(pl.Blocked, "Packrat can't check which containers use the pool ("+err.Error()+").")
 		} else {
 			dockerUp, dockerInstalled = ov.Running, ov.Installed
+			if ov.Installed && !ov.Running && !m.Docker.Stopped(ctx) {
+				// not the same as stopped: containers may be running (#476)
+				pl.Blocked = joinBlocked(pl.Blocked, "Packrat can't check which containers use the pool: Docker doesn't answer, and it isn't stopped. Start it again on the Docker page, then review this again.")
+			}
 		}
 		if err == nil && ov.Running {
 			for _, s := range ov.Stacks {

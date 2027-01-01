@@ -7,17 +7,24 @@
 	// (owner, 2026-12-19; canvas/enclosure-rack) is drawn the same way,
 	// from the drawing the server lays out of its modules.
 	import { smartState } from './format.js';
-	import { place, bayNumber, seenFrom } from './enclosure.js';
+	import { place, bayNumber, seenFrom, hasFeet } from './enclosure.js';
 
 	// model: the case; enc: the saved layout (it has the case's bays);
 	// byId: disks by their by-id path; useOf: what a disk is used for;
 	// picked: 'group:slot' of the bay picked, or null.
-	let { model, enc, byId, useOf, picked = $bindable(null) } = $props();
+	let { model, enc, byId, useOf, desktop = false, picked = $bindable(null) } = $props();
 	const d = $derived(model.drawing);
 	// A bay too short for two lines at the size drawn (a rack's 1U trays
-	// in the builder's preview) shows its number and disk on one.
+	// in the builder's preview, a 19-inch chassis's) shows its number and
+	// disk on one; one under 17 px across or high (24 standing, or a 1U
+	// server's, on a phone) is written small, a standing one as its number
+	// only.
 	let cw = $state(0);
-	const short = (r) => cw > 0 && (r.h * cw) / d.width < 30;
+	const short = (r) => cw > 0 && (r.h * cw) / d.width < 40;
+	const tiny = (r) => cw > 0 && (Math.min(r.w, r.h) * cw) / d.width < 17;
+	// A tall known case is drawn no higher than 780 px; a rack you build
+	// (no id) keeps its full width.
+	const widest = $derived(model.id ? Math.min(610, Math.round((780 * d.width) / d.height)) : 610);
 	const bays = $derived(
 		d.bays.flatMap((rects, gi) =>
 			rects.map((r, si) => {
@@ -28,7 +35,7 @@
 	);
 </script>
 
-<div class="wrap">
+<div class="wrap" style:max-width={desktop ? "100%" : widest + "px"}>
 	<div class="case" bind:clientWidth={cw} style="aspect-ratio: {d.width} / {d.height}" role="group" aria-label="{[model.maker, model.name].filter(Boolean).join(' ')}, {seenFrom(d.view)}">
 		{#each d.parts as p, i (i)}
 			<div class="part {p.kind}" class:tall={p.h > p.w} style={place(p, d)} aria-hidden="true">
@@ -38,11 +45,11 @@
 		{/each}
 		{#each bays as b (b.key)}
 			{#if !b.slot.disk}
-				<div class="bay empty" class:standing={b.standing} class:short={!b.standing && short(b.r)} style={place(b.r, d)} title="{b.slot.label}: empty"><b>{b.n}</b><span class="txt muted">Empty</span></div>
+				<div class="bay empty" class:standing={b.standing} class:tiny={tiny(b.r)} class:short={!b.standing && short(b.r)} style={place(b.r, d)} title="{b.slot.label}: empty"><b>{b.n}</b><span class="txt muted">Empty</span></div>
 			{:else if !b.disk}
-				<div class="bay missing" class:standing={b.standing} class:short={!b.standing && short(b.r)} style={place(b.r, d)} title="{b.slot.label}: the disk laid out here is missing"><i class="strip warn"></i><b>{b.n}</b><span class="txt" style="color: var(--wn)">Missing</span></div>
+				<div class="bay missing" class:standing={b.standing} class:tiny={tiny(b.r)} class:short={!b.standing && short(b.r)} style={place(b.r, d)} title="{b.slot.label}: the disk laid out here is missing"><i class="strip warn"></i><b>{b.n}</b><span class="txt" style="color: var(--wn)">Missing</span></div>
 			{:else}
-				<button class="bay" class:standing={b.standing} class:short={!b.standing && short(b.r)} class:on={picked === b.key} style={place(b.r, d)} aria-pressed={picked === b.key}
+				<button class="bay" class:standing={b.standing} class:tiny={tiny(b.r)} class:short={!b.standing && short(b.r)} class:on={picked === b.key} style={place(b.r, d)} aria-pressed={picked === b.key}
 					aria-label="{b.slot.label}: {b.disk.name}, {useOf(b.disk)}, {b.st.label}" title="{b.slot.label} · {b.disk.name} · {useOf(b.disk)}"
 					onclick={() => (picked = picked === b.key ? null : b.key)}>
 					<i class="strip {b.st.cls}"></i>
@@ -52,11 +59,11 @@
 			{/if}
 		{/each}
 	</div>
-	{#if d.view === 'front'}<div class="feet" aria-hidden="true"><i></i><i></i></div>{/if}
+	{#if hasFeet(model)}<div class="feet" aria-hidden="true"><i></i><i></i></div>{/if}
 </div>
 
 <style>
-	.wrap { width: 100%; max-width: 610px; flex: none; }
+	.wrap { width: 100%; flex: none; }
 	.case { position: relative; width: 100%; box-sizing: border-box; border: 2px solid var(--bd); border-radius: 14px; background: var(--sf); }
 	.part { position: absolute; box-sizing: border-box; border: 1px solid var(--bd); border-radius: 8px; }
 	.part.vent { background-image: radial-gradient(var(--bd) 1.2px, transparent 1.6px); background-size: 8px 8px; }
@@ -83,6 +90,10 @@
 	.bay { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; padding: 0 8px 0 13px; border: 1px solid var(--bd); border-radius: 7px; background: var(--sb); color: var(--tx); font: inherit; font-size: 11px; text-align: left; overflow: hidden; }
 	.bay.short { flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; }
 	.bay.standing { align-items: center; justify-content: flex-start; padding: 13px 0 8px; gap: 8px; }
+	.bay.tiny { border-radius: 4px; line-height: 1; }
+	.bay.tiny b { font-size: 9px; letter-spacing: -0.03em; }
+	.bay.tiny .txt, .bay.tiny .dev { font-size: 8px; line-height: 1; }
+	.bay.tiny.standing .txt { display: none; }
 	button.bay { cursor: pointer; }
 	button.bay:hover { border-color: var(--pa); }
 	button.bay:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; z-index: 1; }

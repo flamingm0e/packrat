@@ -53,7 +53,7 @@ type Manager struct {
 	Platform  platform.Info
 	Now       func() time.Time
 	// Busy names a maintenance job running for a pool ("" = none).
-	Busy func(poolID string) string
+	Busy func(poolID string) (string, error)
 	// Queue starts a disk job (the long part of adding or replacing a
 	// disk) and returns its ID.
 	Queue func(ctx context.Context, d jobs.DiskJob, user string) (int64, error)
@@ -1193,10 +1193,10 @@ func (m *Manager) planUnmanage(o Options, inv *inventory.Inventory, managed []co
 	}
 	pl := &Plan{Action: "unmanage", Pool: me.ID, Name: me.Name, Engine: me.Engine, Record: *me, Schedules: []schedule.Entry{}}
 	pl.Notes = append(pl.Notes, "Nothing is done to the pool itself: it stays imported and mounted. Packrat stops maintaining it and alerting on it.")
-	if m.Busy != nil {
-		if b := m.Busy(me.ID); b != "" {
-			return nil, inputErr("%s is running for %s. Cancel it on the Jobs page (or let it finish) first, so it never runs next to the old schedule", b, me.Name)
-		}
+	if b, err := m.busy(me.ID); err != nil {
+		return nil, err
+	} else if b != "" {
+		return nil, inputErr("%s is running for %s. Cancel it on the Jobs page (or let it finish) first, so it never runs next to the old schedule", b, me.Name)
 	}
 	// Old schedules come back, unless another managed pool also relies on
 	// them being off: then they are handed over to that pool.
@@ -1737,4 +1737,17 @@ func nameOf(managed []config.ManagedPool, id string) string {
 		}
 	}
 	return id
+}
+
+// busy names the job using a pool, disk, sync job or plan now ("" = none).
+// When the jobs can't be read, what needs it idle is refused (#479).
+func (m *Manager) busy(id string) (string, error) {
+	if m.Busy == nil {
+		return "", nil
+	}
+	b, err := m.Busy(id)
+	if err != nil {
+		return "", inputErr("Packrat can't tell whether a job is using this (%v), so nothing was changed. Try again in a moment; if it goes on, restart packratd", err)
+	}
+	return b, nil
 }

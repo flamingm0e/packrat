@@ -174,7 +174,7 @@ A folder that's there already is copied into. Folders on both sides get the owne
 
 Links are copied as links, never followed. Recycle bins (`.recycle`) and snapshot folders inside what you picked are left out.
 
-**While it runs**, the panel shows how much is copied, the speed and the time left. The copy goes on if you close the page; it's on the [Jobs](jobs.md) page too. **Cancel the copy** keeps every file that's complete. Copy the same thing again to carry on: files already there are skipped. That's also the way on after a restart or a failure.
+**While it runs**, the panel shows how much is copied, the speed and the time left. A restart or shutdown is refused until it ends, and a restart planned for the maintenance window waits for it. The copy goes on if you close the page; it's on the [Jobs](jobs.md) page too. **Cancel the copy** keeps every file that's complete. Copy the same thing again to carry on: files already there are skipped. That's also the way on after a restart or a failure.
 
 A copy is refused, before anything is written, when it doesn't fit, when the destination is read-only, or when a folder would go into itself. While a copy runs, the pools at both ends can't be destroyed or exported and their disks can't be changed or unmounted. A copy to or from a SnapRAID array waits for a sync or rebuild there, and a sync waits for the copy; a scrub doesn't matter.
 

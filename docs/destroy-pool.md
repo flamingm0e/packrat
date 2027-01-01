@@ -153,3 +153,4 @@ Note: The disks are wiped: the pool builder offers them as blank disks.
 - **In use by something Packrat can't stop** (see step 1).
 - **SnapRAID: a disk's mount point holds another filesystem** than the one Packrat recorded for it (a different disk mounted there), or Packrat has no record of it (a pool adopted by an old version: stop managing it and adopt it again, which records its disks).
 - **Docker is stopped** and Packrat manages a stack on the pool: start Docker first.
+- **Docker doesn't answer**, though it isn't stopped (it's starting, or it failed): its containers may still be using the pool, so Packrat won't go on without checking them. Start Docker again on the [Docker](docker.md) page, then review the destroy again.

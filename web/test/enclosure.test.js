@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sameBays, caseOf, drawingOf, casesFor, place, bayNumber, seenFrom } from '../src/lib/enclosure.js';
+import { sameBays, caseOf, drawingOf, casesFor, place, bayNumber, seenFrom, hasFeet, vendorsOf, toCheck } from '../src/lib/enclosure.js';
 
 const slots = (n) => Array.from({ length: n }, (_, i) => ({ label: `Bay ${i + 1}`, disk: '' }));
 const layout = (model, ...counts) => ({ name: 'x', ...(model ? { model } : {}), groups: counts.map((n) => ({ label: 'g', columns: 4, slots: slots(n) })) });
@@ -80,4 +80,24 @@ test('a rack as the API takes it: the builder\'s keys left out', () => {
 	assert.equal(rackBays({ kind: 'ssd10', bays: 6 }, kinds), 6);
 	assert.equal(rackBays({ kind: 'custom', groups: [{ bays: 2 }, { bays: '3' }] }, kinds), 5);
 	assert.equal(rackBays({ kind: 'toaster' }, kinds), 0);
+});
+
+test('a 19-inch chassis has no feet; a case and a 10-inch rack do', () => {
+	const d = (view, ...kinds) => ({ view, parts: kinds.map((kind) => ({ kind })) });
+	assert.equal(hasFeet({ id: 'jonsbo-n5', drawing: d('front', 'vent') }), true);
+	assert.equal(hasFeet({ id: 'supermicro-sc846', drawing: d('front', 'rail', 'rail') }), false);
+	assert.equal(hasFeet({ name: 'my rack', drawing: d('front', 'rail', 'unit') }), true);
+	assert.equal(hasFeet({ id: 'jonsbo-n1', drawing: d('top') }), false);
+});
+
+test('the vendors: each once, in name order whatever the case', () => {
+	assert.deepEqual(vendorsOf([{ maker: 'UGREEN' }, { maker: 'Dell' }, { maker: 'inter' }, { maker: 'Dell' }]), ['Dell', 'inter', 'UGREEN']);
+	assert.deepEqual(vendorsOf(null), []);
+});
+
+test('the bays to check: missing, watched and failing disks, not empty bays', () => {
+	const enc = { groups: [{ slots: [{ disk: 'a' }, { disk: 'b' }, { disk: '' }] }, { slots: [{ disk: 'c' }, { disk: 'gone' }, { disk: 'd' }] }] };
+	const byId = { a: { smart: { health: 'ok' } }, b: { smart: { health: 'watch' } }, c: { smart: { health: 'failing' } }, d: {} };
+	assert.equal(toCheck(enc, byId), 3);
+	assert.equal(toCheck(null, {}), 0);
 });

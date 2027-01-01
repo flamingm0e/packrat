@@ -145,6 +145,9 @@ func cmdDesktopShow(c *client, out *printer, name string, share bool) error {
 	}
 	if role == "admin" {
 		rows = append(rows, []string{"Widgets", fmt.Sprint(len(d.Widgets))})
+		if e := d.Enclosure; e != nil {
+			rows = append(rows, []string{"Enclosure", fmt.Sprintf("size %d%%, opacity %d%%", e.Size, e.Opacity)})
+		}
 	}
 	if d.Wallpaper == "photo" {
 		rows[3][1] += fmt.Sprintf(" (%s, dimmed %d%%)", d.WallpaperFit, d.WallpaperDim)

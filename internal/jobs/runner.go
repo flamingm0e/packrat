@@ -1110,18 +1110,19 @@ func (r *Runner) takeOver(ctx context.Context) {
 }
 
 // Busy names a job running for a pool ("" = none): letting go of a pool
-// waits until it ends or is canceled.
-func (r *Runner) Busy(pool string) string {
+// waits until it ends or is canceled. An error means it can't be told: the
+// pool doesn't count as idle then (#479).
+func (r *Runner) Busy(pool string) (string, error) {
 	active, err := r.Store.Active()
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("the jobs can't be read: %w", err)
 	}
 	for _, j := range active {
 		if (j.Pool == pool || j.Kind == "copy" && slices.Contains(splitLines(j.Params["uses"]), pool)) && j.State == Running {
-			return fmt.Sprintf("%s (job %d)", j.Title, j.ID)
+			return fmt.Sprintf("%s (job %d)", j.Title, j.ID), nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // Using says what job uses a pool or one of these disks now ("" = none),

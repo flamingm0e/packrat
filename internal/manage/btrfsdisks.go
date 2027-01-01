@@ -234,10 +234,10 @@ func (m *Manager) planRemoveDisk(ctx context.Context, o Options, inv *inventory.
 	if !p.Imported {
 		return nil, inputErr("%s isn't running on this system", p.Name)
 	}
-	if m.Busy != nil {
-		if b := m.Busy(mp.ID); b != "" {
-			return nil, inputErr("%s is busy with %s: remove the disk when it ends", mp.Name, b)
-		}
+	if b, err := m.busy(mp.ID); err != nil {
+		return nil, err
+	} else if b != "" {
+		return nil, inputErr("%s is busy with %s: remove the disk when it ends", mp.Name, b)
 	}
 	mount, err := btrfsMount(p)
 	if err != nil {
@@ -392,9 +392,9 @@ func (m *Manager) RemoveInfo(ctx context.Context, pool, disk string) (*RemoveInf
 		c2.Title = "Not enough room on the other disks"
 		c2.Text = fmt.Sprintf("%s holds %s, and without %s only about %s would be usable. Packrat wants 5%% to spare, so Btrfs never runs out of room halfway.", p.Name, human(ri.Used), orStr(old.Disk, "it"), human(ri.UsableA))
 	}
-	busy := ""
-	if m.Busy != nil {
-		busy = m.Busy(mp.ID)
+	busy, err := m.busy(mp.ID)
+	if err != nil {
+		return nil, err
 	}
 	c3 := RemoveCheck{OK: busy == "", Title: "Nothing else is running on " + p.Name, Text: "No scrub, balance or other disk job."}
 	if busy != "" {

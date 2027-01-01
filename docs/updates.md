@@ -143,7 +143,7 @@ The NAS restarts now. It is back in a few minutes.
 (job 18)
 ```
 
-**Restart now** is refused while a scrub, TRIM, check, sync, rebuild, backup, replication, rsync job or SMART test runs, because the restart would stop it. Wait for it, cancel it, or restart in the maintenance window instead:
+**Restart now** is refused while a scrub, TRIM, check, sync, rebuild, backup, replication, rsync job, file copy or SMART test runs, because the restart would stop it. Wait for it, cancel it, or restart in the maintenance window instead:
 
 ```console
 $ pkr update restart window
@@ -166,7 +166,7 @@ The NAS shuts down now. It stays off until you turn it on again.
 ```
 
 - **It stays off** until you turn it on: with its power button, a remote console, or Wake-on-LAN if you set that up in the firmware. Packrat can't turn it on. Scheduled backups, syncs and scrubs don't run while it's off.
-- **Refused while a long job runs:** a scrub, TRIM, check, sync, rebuild, backup, replication, rsync job or SMART test, as for **Restart now**. Wait for it, or cancel it. A shutdown can't be planned for the maintenance window.
+- **Refused while a long job runs:** a scrub, TRIM, check, sync, rebuild, backup, replication, rsync job, file copy or SMART test, as for **Restart now**. Wait for it, or cancel it. A shutdown can't be planned for the maintenance window.
 - **Once it's under way** it can't be canceled, and no other job starts. The dialog says when the NAS has stopped answering; wait for its power light to go out before you unplug it.
 - The shutdown is a job. It ends as **shut down; the NAS is on again** at the next start. A restart that was waiting for the maintenance window is dropped, because turning the NAS on again does the same.
 - **A linked system** is shut down from System in its own window, or with `pkr --system NAME system shutdown`; a watch-only link can't. The dialog names the system it shuts down.
@@ -178,7 +178,7 @@ If the spring clock change moves the start of a maintenance window past its end,
 By default Packrat installs **security updates** automatically in the **maintenance window** (Sundays 04:00–06:00), as a job like any other:
 
 - Only packages with a security advisory are installed. Other updates wait for you.
-- If a scrub, TRIM, check, sync, rebuild, backup, replication, rsync job or SMART test is running when the window opens, the run is skipped and the next window tries again. Nothing to install: nothing runs.
+- If a scrub, TRIM, check, sync, rebuild, backup, replication, rsync job, file copy or SMART test is running when the window opens, the run is skipped and the next window tries again. Nothing to install: nothing runs.
 - Automatic work starts only inside the window. A window that passed while packratd was down isn't caught up, and a run that couldn't start before the window closed (another update ran long) waits for the next one.
 - The kernel and ZFS guard runs after it, as for any install.
 - A needed restart follows your restart setting.

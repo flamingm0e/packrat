@@ -829,9 +829,18 @@ func (s *Server) copyLocal(w http.ResponseWriter, r *http.Request, c FilesCopy) 
 	}
 	job := jobs.CopyFiles{Title: fmt.Sprintf("Copy %d %s from %s to %s", len(pl.Paths), map[bool]string{true: "item", false: "items"}[len(pl.Paths) == 1], c.Place, c.ToPlace),
 		Key: copyKey(pl.Job), Job: pl.Job, Cmd: pl.Command}
-	if inv, err := s.Inventory(r.Context()); err == nil && s.Jobs.Config != nil {
+	// What the copy uses is reserved: without the inventory that isn't known,
+	// so it doesn't start (#477). The review stays good for another try.
+	if s.Jobs.Config != nil {
+		inv, err := s.Inventory(r.Context())
+		if err != nil {
+			s.copies.put(pl)
+			writeError(w, http.StatusServiceUnavailable, "inventory", "Packrat can't read the disks and pools now, so the copy wasn't started: "+err.Error()+". Try again in a moment")
+			return
+		}
 		recs, err := s.Jobs.Config.Pools()
 		if err != nil {
+			s.copies.put(pl)
 			writeError(w, http.StatusInternalServerError, "config", err.Error())
 			return
 		}
@@ -847,6 +856,10 @@ func (s *Server) copyLocal(w http.ResponseWriter, r *http.Request, c FilesCopy) 
 				}
 			} else if d, ok := files.DiskAt(inv, p); ok {
 				use = jobs.DiskUse(d.Root)
+			} else if len(inv.Unread) > 0 {
+				s.copies.put(pl)
+				writeError(w, http.StatusServiceUnavailable, "inventory", "Packrat can't tell which pool "+p+" is on, because it can't read every pool now ("+strings.Join(inv.Unread, ", ")+"), so the copy wasn't started. Try again in a moment")
+				return
 			}
 			if use != "" && !slices.Contains(job.Uses, use) {
 				job.Uses = append(job.Uses, use)

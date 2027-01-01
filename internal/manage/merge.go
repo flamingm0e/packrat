@@ -84,10 +84,10 @@ func (m *Manager) mergeOps(pl *Plan, p inventory.Pool, id, name string, managed 
 	if old == nil {
 		return nil
 	}
-	if m.Busy != nil {
-		if b := m.Busy(old.ID); b != "" {
-			return inputErr("%s is running for %s: let it finish first", b, old.Name)
-		}
+	if b, err := m.busy(old.ID); err != nil {
+		return err
+	} else if b != "" {
+		return inputErr("%s is running for %s: let it finish first", b, old.Name)
 	}
 	mt, err := m.Store.Maintenance()
 	if err != nil {

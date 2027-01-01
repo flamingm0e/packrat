@@ -344,3 +344,43 @@ func TestDesktopStart(t *testing.T) {
 		t.Errorf("start classic: %d", rec.Code)
 	}
 }
+
+func TestDesktopEnclosure(t *testing.T) {
+	s, st := shareUserServer(t)
+	s.WallpaperDir = t.TempDir()
+	admin := login(t, s, "admin", "admin-pass-123")
+	robin := robinLogin(t, s)
+	const path = "/api/v1/me/desktop"
+	d := testDesktop()
+	save := func(cookie string, want int) {
+		t.Helper()
+		if rec := do(t, s, req{method: "POST", path: path, csrf: true, cookie: cookie, body: d}); rec.Code != want {
+			t.Fatalf("save: %d %s", rec.Code, rec.Body)
+		}
+	}
+	d.Enclosure = &config.DesktopEnclosure{Size: 96, Opacity: 88}
+	save(admin, 200)
+	v := desktopOf(t, s, admin, path)
+	if v.Desktop.Enclosure == nil || *v.Desktop.Enclosure != *d.Enclosure || v.Desktop.Wallpaper != "dots" {
+		t.Fatalf("saved: %+v", v.Desktop)
+	}
+	if err := st.SaveDesktop("", "", d); err != nil {
+		t.Fatal(err)
+	}
+	if got := desktopOf(t, s, robin, path); got.Source != "default" || got.Desktop.Enclosure != nil {
+		t.Fatal("share user inherited enclosure")
+	}
+	save(robin, 200)
+	if got, _, err := st.Desktop("user", "robin"); err != nil || got.Enclosure != nil {
+		t.Fatal("share user saved enclosure", err)
+	}
+	for _, e := range []config.DesktopEnclosure{{Size: 44, Opacity: 88}, {Size: 101, Opacity: 88}, {Size: 96, Opacity: 24}, {Size: 96, Opacity: 101}} {
+		d.Enclosure = &e
+		save(admin, 400)
+	}
+	d.Enclosure = nil
+	save(admin, 200)
+	if desktopOf(t, s, admin, path).Desktop.Enclosure != nil {
+		t.Fatal("enclosure still enabled")
+	}
+}

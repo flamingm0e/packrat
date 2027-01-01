@@ -78,6 +78,8 @@ const ENCLOSURE_RACK = (rack) => `Promise.all([fetch('/api/v1/disks', { headers:
 const OWNER_RACK = { units: 6, modules: [{ kind: 'itx' }, { kind: 'vent' }, { kind: 'ssd4' }, { kind: 'ssd4' }, { kind: 'plate', text: 'NASSD' }] };
 const MIXED_RACK = { units: 12, modules: [{ kind: 'hdd8' }, { kind: 'combo2', mirror: true }, { kind: 'ssd10', bays: 9 }, { kind: 'psu' }, { kind: 'combo1' }, { kind: 'custom', units: 2, groups: [{ bays: 5, size: '2.5', standing: true, rows: 1 }, { bays: 2, size: '3.5', rows: 2 }] }] };
 
+// pickOption: in the first list that has this value, pick it.
+const pickOption = (v) => `(() => { const s = [...document.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === '${v}')); s.value = '${v}'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`;
 // caseShot: the enclosure card of a known case, a bay picked.
 const caseShot = (name, id, pick) => ({ name, path: '/storage/disks', size: desk, theme: 'aurora', clip: '#enc-h', steps: [ENCLOSURE_CASE(id), 'new Promise((r) => setTimeout(r, 3500))', `document.querySelectorAll('.case button.bay')[${pick}]?.click()`, 'new Promise((r) => setTimeout(r, 600))'] });
 
@@ -87,8 +89,8 @@ const poolPick = (engine, disks) => ['new Promise((r) => setTimeout(r, 1500))', 
 // The admin's desktop for the desktop shots (owner, 2026-12-15): each saves
 // it first, so a shot doesn't depend on what a test left on the VM. home:
 // both (icons and the widget column) or icons.
-const DESK = (home) => `fetch('/api/v1/me/desktop', { method: 'POST', headers: { 'X-Packrat': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(${JSON.stringify({
-	home, show_apps: true, show_shortcuts: true, icon_size: 'm', arrange: 'grid', icon_order: [], icon_hidden: [], icon_pos: {},
+const DESK = (home, enclosure) => `fetch('/api/v1/me/desktop', { method: 'POST', headers: { 'X-Packrat': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(${JSON.stringify({
+	home, enclosure, show_apps: true, show_shortcuts: true, icon_size: 'm', arrange: 'grid', icon_order: [], icon_hidden: [], icon_pos: {},
 	wallpaper: 'theme', wallpaper_fit: 'fill', wallpaper_dim: 20, dock: 'bottom', dock_autohide: true, dock_magnify: true,
 	pinned: ['files', 'storage', 'backups', 'docker', 'control', 'monitor'], shortcuts: [],
 	widgets: [['health', 0, 0, 9, 2], ['clock', 9, 0, 3, 2], ['cpu', 0, 2, 3, 2], ['memory', 3, 2, 3, 2], ['network', 6, 2, 3, 2], ['updates', 9, 2, 3, 2],
@@ -115,6 +117,11 @@ const SHOTS = [
 	// desktop as saved on the VM; desktop-share as a share user (extra: take it
 	// with PACKRAT_USER=robin and robin's password)
 	{ name: 'desktop', path: '/desktop', size: desk, theme: 'aurora', steps: deskSteps('both') },
+	{ name: 'desktop-enclosure', path: '/desktop', size: desk, theme: 'aurora', steps: [
+		ENCLOSURE_CASE('supermicro-sc846'), 'new Promise((r) => setTimeout(r, 2500))',
+		DESK('both', { size: 96, opacity: 88 }), 'new Promise((r) => setTimeout(r, 5500))',
+		`document.querySelector('.home button.bay').click()`
+	] },
 	// The launcher, searching: apps and the screens inside them
 	{ name: 'desktop-launcher', path: '/desktop', size: desk, theme: 'aurora', steps: [...deskSteps('both'), `document.querySelector('.rail [aria-label="Launcher"]').click()`, 'new Promise((r) => setTimeout(r, 1500))'] },
 	{ name: 'desktop-widgets-edit', path: '/desktop', size: desk, theme: 'aurora', steps: [...deskSteps('both'), `[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Edit widgets').click()`, 'new Promise((r) => setTimeout(r, 2500))'] },
@@ -173,7 +180,7 @@ const SHOTS = [
 			`document.querySelector('.spin .tick input').click()`, 'new Promise((r) => setTimeout(r, 2500))'] },
 	// spin-down-waking: one disk woken more than 12 times (a read every time it's asleep)
 	{ name: 'spin-down-waking', extra: true, path: '/storage', size: desk, theme: 'aurora', clip: 'section[aria-label="Spin-down of mediaPool"]', within: 'article', steps: ['new Promise((r) => setTimeout(r, 2500))'] },
-	{ name: 'storage-disks-new', path: '/storage/disks', size: desk, theme: 'aurora', steps: [`fetch('/api/v1/enclosure/clear', { method: 'POST', headers: { 'X-Packrat': '1' } }).then(() => location.reload())`, 'new Promise((r) => setTimeout(r, 3500))', `(() => { const s = [...document.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'jonsbo-n5')); s.value = 'jonsbo-n5'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`, 'new Promise((r) => setTimeout(r, 600))'] },
+	{ name: 'storage-disks-new', path: '/storage/disks', size: desk, theme: 'aurora', steps: [`fetch('/api/v1/enclosure/clear', { method: 'POST', headers: { 'X-Packrat': '1' } }).then(() => location.reload())`, 'new Promise((r) => setTimeout(r, 3500))', pickOption('Jonsbo'), 'new Promise((r) => setTimeout(r, 400))', pickOption('jonsbo-n5'), 'new Promise((r) => setTimeout(r, 600))'] },
 	{ name: 'storage-disks', path: '/storage/disks', size: desk, theme: 'aurora', full: true, steps: [ENCLOSURE, 'new Promise((r) => setTimeout(r, 3500))', `document.querySelector('button.bay')?.click()`, 'new Promise((r) => setTimeout(r, 600))'] },
 	// A known case drawn as the case (owner, 2026-12-18): the N5 on the whole
 	// page, then the other Jonsbo cases
@@ -183,6 +190,10 @@ const SHOTS = [
 	// the UGREEN cases (owner, 2026-12-19), one of each kind
 	caseShot('storage-disks-case-dxp4800', 'ugreen-dxp4800-plus', 1), caseShot('storage-disks-case-dxp8800', 'ugreen-dxp8800-plus', 5),
 	caseShot('storage-disks-case-idx6011', 'ugreen-idx6011', 2), caseShot('storage-disks-case-dh4300', 'ugreen-dh4300-plus', 1),
+	// cases to build a NAS in, and 19-inch chassis (owner, 2027-01-01)
+	caseShot('storage-disks-case-node804', 'fractal-node-804', 1), caseShot('storage-disks-case-cs381', 'silverstone-cs381', 5),
+	caseShot('storage-disks-case-sc846', 'supermicro-sc846', 6), caseShot('storage-disks-case-sc216', 'supermicro-sc216', 3),
+	caseShot('storage-disks-case-r720', 'dell-r720-8', 2),
 	{ name: 'storage-disks-edit', path: '/storage/disks', size: desk, theme: 'aurora', full: true, steps: [ENCLOSURE, 'new Promise((r) => setTimeout(r, 3500))', clickExact('Edit enclosure'), 'new Promise((r) => setTimeout(r, 800))'] },
 	// A 10-inch rack you build (owner, 2026-12-19): the owner's 6U with a
 	// bay picked, its builder, and one of each module in 12U

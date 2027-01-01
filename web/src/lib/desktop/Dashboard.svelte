@@ -7,6 +7,7 @@
 	import { api } from '../api.js';
 	import { bytes, pct, uptime, mbps, whenIn, cap } from '../format.js';
 	import { poll, inTurn } from '../poll.js';
+	import { widgetReads } from './reads.js';
 	import { TYPES, COLS, ROW, GAP, clamp, shape, fitsDashboard, MAX_WIDGETS, maintenanceState, settle, placeWidgets, firstFit, lanesOf, placeLanes, moveToLane, moveInList, slotAt } from './apps.js';
 
 	// column (owner, 2026-12-17; design: canvas/desktop-rail): the desktop's
@@ -17,7 +18,7 @@
 	// 2026-12-17: "one column of widgets is a little sparse"); 1 on a
 	// narrow screen, where both lanes show as one list.
 	// paused: nothing is fetched (the shutdown dialog is open).
-	let { widgets = $bindable(), edit = $bindable(false), column = false, lanes = 1, paused = false, onopen = () => {}, onchange = () => {} } = $props();
+	let { widgets = $bindable(), edit = $bindable(false), column = false, lanes = 1, paused = false, sharedDisks, onopen = () => {}, onchange = () => {} } = $props();
 
 	// A layout from before the grid (a browser's copy) gets places once.
 	$effect.pre(() => { if (widgets.some((w) => !w.w)) widgets = placeWidgets(widgets); });
@@ -35,7 +36,7 @@
 		const want = {
 			status: has('cpu', 'memory', 'system', 'linked'),
 			pools: has('health', 'pools'),
-			disks: has('health', 'hottest', 'temps'),
+			disks: sharedDisks === undefined && has('health', 'hottest', 'temps'),
 			mon: has('cpu', 'memory'),
 			net: has('network'),
 			notify: has('alerts'),
@@ -56,16 +57,9 @@
 			updates: has('updates'),
 			systems: has('linked')
 		};
-		const get = {
-			status: api.status, pools: api.pools, disks: api.disks, mon: () => api.monitor('live', true, 'cpu'),
-			net: api.throughput, notify: api.notifications, jobs: () => api.jobs(), docker: api.dockerBrief,
-			maint: api.maintenance, restic: () => api.restic(), repl: () => api.replication(), syncs: api.syncs, shares: api.shares,
-			ts: api.tailscale, zt: api.zerotier, nb: api.netbird, wg: api.wireguard, wgc: api.wgConnections, proxy: api.proxy,
-			clients: api.netClients, updates: api.updates, systems: () => api.systems()
-		};
 		const keys = Object.keys(want).filter((k) => want[k] && !(KEEP[k] && Date.now() - (readAt[k] ?? 0) < KEEP[k]));
-		await inTurn(keys, async (k) => {
-			try { d[k] = await get[k](); readAt[k] = Date.now(); } catch { d[k] ??= null; }
+		await inTurn(keys, async (k, signal) => {
+			try { d[k] = await widgetReads[k](signal); readAt[k] = Date.now(); } catch { d[k] ??= null; }
 		}, loaded ? { gap: 250, stop: resting } : { lanes: 4, stop: resting });
 		if (!resting()) loaded = true;
 	}
@@ -80,7 +74,10 @@
 	});
 
 	const pools = $derived((d.pools?.pools ?? []).filter((p) => p.imported));
-	const disks = $derived(d.disks?.disks ?? []);
+	// When the enclosure is on, it owns the disk poll. Null means
+	// readings are unavailable, so don't report a healthy system yet.
+	const readings = $derived(sharedDisks === undefined ? d.disks?.disks : sharedDisks);
+	const disks = $derived(readings ?? []);
 	const temps = $derived(disks.filter((x) => x.smart?.temperature_c).sort((a, b) => b.smart.temperature_c - a.smart.temperature_c));
 	const problems = $derived([
 		...pools.filter((p) => p.health !== 'healthy').map((p) => ({ cls: p.health === 'failed' ? 'err' : 'warn', text: `Pool ${p.name} is ${p.health}.` })),
@@ -346,7 +343,7 @@
 
 					<div class="wb">
 						{#if w.type === 'health'}
-							{#if !d.pools}<p class="small muted">Looking…</p>
+							{#if !d.pools || !readings}<p class="small muted">Looking…</p>
 							{:else if problems.length}
 								{#each problems as p (p.text)}<div class="banner {p.cls} small">{p.text}</div>{/each}
 							{:else}

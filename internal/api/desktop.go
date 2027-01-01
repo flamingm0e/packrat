@@ -122,6 +122,9 @@ func (s *Server) desktopView(role, name string) (DesktopView, error) {
 			v.Desktop, v.Source = &def, "default"
 		}
 	}
+	if role == auth.RoleUser && v.Desktop != nil {
+		v.Desktop.Enclosure = nil
+	}
 	v.Wallpaper = hasFile(s.wallpaperPath(role, name)) || hasFile(s.wallpaperPath("", ""))
 	return v, nil
 }
@@ -148,6 +151,9 @@ func (s *Server) saveMyDesktop(w http.ResponseWriter, r *http.Request) {
 	if err := decodeBig(r, &d); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid request: "+err.Error())
 		return
+	}
+	if role == auth.RoleUser {
+		d.Enclosure = nil
 	}
 	if err := s.Auth.Store.SaveDesktop(role, name, d); err != nil {
 		writeDesktopError(w, err)

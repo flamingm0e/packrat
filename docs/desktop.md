@@ -60,9 +60,23 @@ Right-click an icon to **Open** it (a shortcut: **Open in a new tab** or **Open 
 
 **New shortcut…** and **Edit shortcut…** work on the same list as [Overview › Apps](apps.md), so a shortcut added on the desktop also shows on the Overview for every admin. The dialog has the same fields: name, group, address (or a name the [reverse proxy](network.md#reverse-proxy) serves), description and icon. It also shows the matching `pkr apps add` or `pkr apps set` command.
 
+## The enclosure on your desktop
+
+Open **Desktop settings → Enclosure** and turn on **Show enclosure on the desktop**. If you haven't set up your bays, follow the link to [Storage → Disks](disks.md) and save a layout. This option is off by default and available only to admins.
+
+![A selected bay in a 24-bay enclosure beside the desktop widgets](images/desktop-enclosure.png)
+
+The case or rack sits over your wallpaper, between the icons and widgets. A custom layout shows groups of bays. Use **Size** and **Opacity** to adjust the drawing. It brightens when you point to it or focus a bay. You can hide the widgets with the rail's **Widgets** button to give the enclosure more room.
+
+Select an occupied bay to see the disk's size, use, health and temperature when available. **Open disk** opens its page in Storage. Press **Esc** to clear the selection. To change the layout or see disks inside the case, open **Storage → Disks**. The desktop only reads the layout.
+
+The line under the drawing names the enclosure and says how many disks are **to check**: on watch, failing, or missing from the bay they were laid out in. It counts bays the drawing doesn't show too, such as those at the back. Click it to open **Storage → Disks**.
+
+Your settings follow you across browsers. An admin's [default desktop](#the-default-desktop) can include the enclosure, but share users never see it. Check the saved percentages with `sudo pkr desktop show NAME`.
+
 ## The widget column
 
-The widget column, on the right, shows what's happening on the NAS in two columns of widgets side by side, each widget as tall as what it shows. On a screen narrower than 1280 px the two show as one list. A list widget shows up to five rows and says how many more there are. The **Widgets** button on the rail, or **Widget column** in Desktop settings, shows or hides it. The column holds up to 60 widgets and scrolls when they don't fit.
+The widget column, on the right, shows what's happening on the NAS in two columns of widgets side by side, each widget as tall as what it shows. On a screen narrower than 1280 px (1400 px with the enclosure on) the two show as one list. A list widget shows up to five rows and says how many more there are. The **Widgets** button on the rail, or **Widget column** in Desktop settings, shows or hides it. The column holds up to 60 widgets and scrolls when they don't fit.
 
 **Move** a widget by dragging it by its top, the strip with its title: up or down its column, or across to any place in the other one. A dashed outline shows where it lands, and the column scrolls when you drag near its top or bottom edge. Esc puts the widget back. On a touch screen, click **Edit widgets** first; otherwise a drag scrolls the column.
 
@@ -243,4 +257,4 @@ Removed the default desktop: people without their own get the built-in one.
 
 ## Screenshots
 
-`make docs-screenshots SHOTS="desktop desktop-launcher desktop-control desktop-menu desktop-start desktop-settings desktop-glass desktop-widgets-edit desktop-widgets-drag desktop-snap"` takes the admin's from the dev VM. Each saves the same admin desktop first (icons and eleven widgets in two columns), so they don't depend on what was left there. `desktop-share` is taken as a share user (`PACKRAT_USER=robin`, with robin's password in `PACKRAT_PASS`), with the timemachine share.
+`make docs-screenshots SHOTS="desktop desktop-enclosure desktop-launcher desktop-control desktop-menu desktop-start desktop-settings desktop-glass desktop-widgets-edit desktop-widgets-drag desktop-snap"` takes the admin's from the dev VM. Each saves the same admin desktop first (icons and eleven widgets in two columns), so they don't depend on what was left there. `desktop-share` is taken as a share user (`PACKRAT_USER=robin`, with robin's password in `PACKRAT_PASS`), with the timemachine share.

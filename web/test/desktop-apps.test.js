@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { apps, app, appOf, appOfPath, sectionOf, migrate, lanesOf, placeLanes, laneOf } from '../src/lib/desktop/apps.js';
+import { defaults, toNas, fromNas, apps, app, appOf, appOfPath, sectionOf, migrate, lanesOf, placeLanes, laneOf } from '../src/lib/desktop/apps.js';
 
 test('every alias names an app and one of its sections, and keeps an address', () => {
 	for (const a of apps.filter((x) => x.alias)) {
@@ -77,4 +77,19 @@ test('New share, also with a folder filled in, is a screen of Control panel, not
 	assert.equal(sectionOf(app('control'), '/shares/new?folder=%2Fmnt%2Ftank%2Fphotos').id, 'shares');
 	assert.equal(appOfPath('/storage/subvolumes/tank').id, 'storage');
 	assert.equal(appOfPath('/login'), null);
+});
+
+test('the enclosure follows the desktop independently of wallpaper and widgets', () => {
+	const p = defaults();
+	assert.equal(toNas(p).enclosure, undefined);
+	assert.equal(fromNas(toNas(p)).showEnclosure, false);
+	p.wallpaper = 'photo';
+	p.showEnclosure = true;
+	p.enclosureSize = 75;
+	p.enclosureOpacity = 60;
+	const saved = toNas(p);
+	assert.deepEqual(saved.enclosure, { size: 75, opacity: 60 });
+	assert.deepEqual(toNas(fromNas(saved)), saved);
+	p.showEnclosure = false;
+	assert.deepEqual(toNas(p), toNas({ ...defaults(), wallpaper: 'photo' }));
 });

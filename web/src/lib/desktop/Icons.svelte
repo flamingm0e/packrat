@@ -9,7 +9,7 @@
 	import { appUrl } from '#lib/appurl.js';
 	import { apps as APPS, USER_APPS } from './apps.js';
 
-	let { prefs, limited = false, compact = false, width = $bindable(0), onopen = () => {}, onweb = () => {}, onsettings = () => {}, onnew = () => {}, onedit = () => {} } = $props();
+	let { prefs, limited = false, compact = false, width = $bindable(0), occupied = $bindable(0), onopen = () => {}, onweb = () => {}, onsettings = () => {}, onnew = () => {}, onedit = () => {} } = $props();
 
 	let list = $state([]), shares = $state([]);
 	async function load() {
@@ -90,6 +90,9 @@
 	// beside the dashboard the icons take only the columns they fill
 	const gridW = $derived(40 + Math.max(1, Math.ceil(icons.length / rows)) * (sz.cell + 8) - 8);
 	$effect(() => { width = compact ? (prefs.arrange === 'free' ? 2 * sz.cell + 56 : gridW) : 0; });
+	// Leave room for the first column in free placement. An icon dragged
+	// over the background still takes precedence over a bay.
+	$effect(() => { occupied = !icons.length ? 0 : prefs.arrange === 'free' ? sz.cell + 40 : gridW; });
 	const home = (i) => ({ x: 20 + Math.floor(i / rows) * (sz.cell + 8), y: 16 + (i % rows) * (sz.h + 4) });
 	const posOf = (it, i) => prefs.iconPos[it.id] ?? home(i);
 	function freeDrag(e, it, i) {
@@ -195,7 +198,7 @@
 	.icons.compact { right: auto; }
 		.icons.free { display: block; }
 	.free .ic { position: absolute; width: var(--cell); height: var(--h); }
-	.ic { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 2px; border: 0; border-radius: 10px; background: none; color: var(--tx); font: inherit; cursor: default; touch-action: none; }
+	.ic { z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 2px; border: 0; border-radius: 10px; background: none; color: var(--tx); font: inherit; cursor: default; touch-action: none; }
 	/* The icons arrive one after the other; the tile lifts under the pointer. */
 	.ic { animation: arrive 0.26s ease-out backwards; animation-delay: calc(var(--i, 0) * 25ms); }
 	@keyframes arrive { from { opacity: 0; transform: translateY(10px) scale(0.94); } }

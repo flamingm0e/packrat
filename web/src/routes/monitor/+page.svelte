@@ -1,5 +1,5 @@
 <script>
-	import { visiblePoll } from '#lib/poll.js';
+	import { visiblePoll, superseded } from '#lib/poll.js';
 	// System monitor (issue #74; design: Monitor.dc.html, PhoneMonitor.dc.html).
 	// Read-only: what uses the CPU, memory, disks and network, by service,
 	// container and job; GPUs, and the processes as a tree (owner, 2026-12-24).
@@ -11,9 +11,12 @@
 	const tree = $derived(!grouped && asTree);
 	async function load(signal) {
 		try {
-			s = await api.monitor(range, grouped, sort, tree, signal);
+			const next = await api.monitor(range, grouped, sort, tree, signal);
+			if (superseded(signal)) return; // another range was picked meanwhile
+			s = next;
 			error = '';
 		} catch (e) {
+			if (superseded(signal)) return;
 			error = e.message;
 		}
 	}

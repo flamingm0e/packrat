@@ -392,17 +392,26 @@ func (m *Manager) planUnmountDisk(ctx context.Context, o Options, inv *inventory
 			}
 		}
 	}
-	if m.Busy != nil {
-		if b := m.Busy(jobs.DiskUse(dir)); b != "" {
-			return nil, inputErr("%s uses this disk: cancel it on the Jobs page or let it finish first", b)
-		}
+	if b, err := m.busy(jobs.DiskUse(dir)); err != nil {
+		return nil, err
+	} else if b != "" {
+		return nil, inputErr("%s uses this disk: cancel it on the Jobs page or let it finish first", b)
 	}
 	syncs, err := m.Store.Syncs()
 	if err != nil {
 		return nil, err
 	}
+	// busy: a job runs under this name; busyErr keeps a failed read
+	var busyErr error
+	busy := func(id string) bool {
+		b, err := m.busy(id)
+		if err != nil {
+			busyErr = err
+		}
+		return b != ""
+	}
 	dependent := func(name, local string, enabled bool) bool {
-		return strings.HasPrefix(path.Clean(local)+"/", dir+"/") && (enabled || (m.Busy != nil && m.Busy("rsync-"+name) != ""))
+		return strings.HasPrefix(path.Clean(local)+"/", dir+"/") && (enabled || busy("rsync-"+name))
 	}
 	for _, j := range syncs.Rsync {
 		if dependent(j.Name, j.Local, j.Enabled) {
@@ -422,7 +431,6 @@ func (m *Manager) planUnmountDisk(ctx context.Context, o Options, inv *inventory
 		return nil, err
 	}
 	in := func(p, parent string) bool { return strings.HasPrefix(path.Clean(p)+"/", path.Clean(parent)+"/") }
-	busy := func(id string) bool { return m.Busy != nil && m.Busy(id) != "" }
 	for _, p := range bk.Restic {
 		uses := p.Repo.Kind == "local" && in(p.Repo.Path, dir)
 		for _, s := range p.Reads() {
@@ -446,6 +454,9 @@ func (m *Manager) planUnmountDisk(ctx context.Context, o Options, inv *inventory
 				return nil, inputErr("the restic copy %s uses this disk: turn it off and wait for any running copy before unmounting", c.Name)
 			}
 		}
+	}
+	if busyErr != nil {
+		return nil, busyErr
 	}
 	pl := &Plan{Action: "unmount-disk", Pool: d.Name, Name: dir, Engine: "filesystem", RunsCommands: true, stamp: m.now().UTC().Format("20060102-150405")}
 	sources, byID := fsSources(d, dir)

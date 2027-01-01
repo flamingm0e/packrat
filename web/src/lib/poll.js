@@ -28,12 +28,14 @@ export function poll(fn, delay, paused = () => false, limit = ANSWER_LIMIT) {
 
 // inTurn runs run(key) for each key, at most lanes at a time and gap ms
 // apart, so a page that reads many things doesn't load every processor
-// core at once. When stop() turns true, the keys left are skipped.
-export async function inTurn(keys, run, { lanes = 1, gap = 0, stop = () => false } = {}) {
+// core at once. When stop() turns true, the keys left are skipped. Each run
+// gets a signal with a time limit of its own, to pass to its read: one that
+// is never answered holds up only itself, not the ones after it (#480).
+export async function inTurn(keys, run, { lanes = 1, gap = 0, stop = () => false, limit = ANSWER_LIMIT } = {}) {
 	const left = [...keys];
 	const lane = async () => {
 		while (left.length && !stop()) {
-			await run(left.shift());
+			await run(left.shift(), AbortSignal.timeout(limit));
 			if (gap && left.length) await new Promise((r) => setTimeout(r, gap));
 		}
 	};
@@ -43,16 +45,22 @@ export async function inTurn(keys, run, { lanes = 1, gap = 0, stop = () => false
 // Stop display-only timers in hidden tabs. Resume immediately unless a
 // refresh is still running. A refresh that hit the time limit is tried
 // again after a second. Callers handle request errors in their loaders.
+// Stopping cancels the refresh that is running: a loader that restarts on a
+// choice (Monitor's time range) checks superseded(signal) before it shows an
+// answer or an error, so an old one never replaces the new (#481).
+export const superseded = (signal) => !!signal?.aborted && signal.reason?.name !== 'TimeoutError';
 export function visiblePoll(load, ms, doc = document, limit = ANSWER_LIMIT) {
-	let timer, busy = false, stopped = false;
+	let timer, running, busy = false, stopped = false;
 	async function refresh() {
 		clearTimeout(timer);
 		if (stopped || doc.hidden || busy) return;
 		busy = true;
-		const signal = AbortSignal.timeout(limit);
+		const ctl = running = new AbortController(), signal = ctl.signal;
+		const late = setTimeout(() => ctl.abort(new DOMException('No answer in time', 'TimeoutError')), limit);
 		try {
 			await untrack(() => load(signal));
 		} finally {
+			clearTimeout(late);
 			busy = false;
 			if (!stopped && !doc.hidden) timer = setTimeout(refresh, signal.aborted ? Math.min(ms, 1000) : ms);
 		}
@@ -62,6 +70,7 @@ export function visiblePoll(load, ms, doc = document, limit = ANSWER_LIMIT) {
 	return () => {
 		stopped = true;
 		clearTimeout(timer);
+		running?.abort();
 		doc.removeEventListener('visibilitychange', refresh);
 	};
 }

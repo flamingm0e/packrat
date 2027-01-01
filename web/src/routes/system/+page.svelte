@@ -37,7 +37,7 @@
 	$effect(() => poll(loadTools, () => (tl?.job ? 5000 : 60000)));
 	// Monitoring: the Beszel agent (Phase 19)
 	let bz = $state(null);
-	$effect(() => poll(async () => { try { bz = await api.beszel(); } catch { /* its row stays hidden */ } }, () => 30000));
+	$effect(() => poll(async (signal) => { try { bz = await api.beszel(signal); } catch { /* its row stays hidden */ } }, () => 30000));
 	const picked = $derived(Object.keys(pick).filter((k) => pick[k]));
 	async function reviewTools() {
 		toolBusy = true; toolErr = '';

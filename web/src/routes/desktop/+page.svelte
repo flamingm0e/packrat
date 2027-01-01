@@ -13,6 +13,7 @@
 	import Mark from '#lib/Mark.svelte';
 	import { themes, currentTheme, setTheme, swatch } from '#lib/theme.js';
 	import Dashboard from '#lib/desktop/Dashboard.svelte';
+	import Enclosure from '#lib/desktop/Enclosure.svelte';
 	import Icons from '#lib/desktop/Icons.svelte';
 	import ShortcutDialog from '#lib/desktop/ShortcutDialog.svelte';
 	import AlertsPanel from '#lib/desktop/AlertsPanel.svelte';
@@ -22,6 +23,7 @@
 	import { pop, toRail } from '#lib/desktop/motion.js';
 	import ShutdownDialog from '#lib/ShutdownDialog.svelte';
 	import { poll, visiblePoll } from '#lib/poll.js';
+	import { railReads } from '#lib/desktop/reads.js';
 	import { mbps, pct } from '#lib/format.js';
 
 	// Each user's own settings. The page starts with this browser's copy of
@@ -155,8 +157,8 @@
 	let live = $state(null), flow = $state(null);
 	$effect(() => {
 		if (isUser) return;
-		return poll(async () => {
-			const [m, n] = await Promise.all([api.monitor('live', true, 'cpu').catch(() => null), api.throughput().catch(() => null)]);
+		return poll(async (signal) => {
+			const [m, n] = await railReads(signal);
 			if (m) live = m;
 			if (n) flow = n;
 		}, () => 10000, () => off || document.hidden);
@@ -173,7 +175,10 @@
 	const area = $derived({ x: RAIL, y: 0, w: vw - RAIL, h: vh });
 	// The widget column is two lanes wide (owner, 2026-12-17), one on a
 	// screen too narrow for both.
-	const lanes = $derived(vw >= 1280 ? 2 : 1);
+	const showCase = $derived(auth?.role === 'admin' && prefs.showEnclosure && vw > 760);
+	let occupied = $state(0), caseDisks = $state.raw(null);
+	// Keep enough room between the app icons and the widget column.
+	const lanes = $derived(vw >= (showCase ? 1400 : 1280) ? 2 : 1);
 	const colW = $derived(lanes * LANE + (lanes - 1) * 12);
 	const room = $derived(Math.max(480, area.w - (column ? colW + 16 : 0)));
 	const top = $derived(Math.max(0, ...prefs.windows.map((w) => w.z)));
@@ -593,10 +598,13 @@
 	</nav>
 
 	<section class="home" style={column ? `right: ${colW + 24}px` : ''} aria-label="Desktop">
-		{#key who.user}<Icons {prefs} limited={isUser} onopen={openApp} onweb={openWeb} onsettings={() => openApp('desktop')} onnew={newShortcut} onedit={editShortcut} />{/key}
+		{#key who.user}<Icons {prefs} bind:occupied limited={isUser} onopen={openApp} onweb={openWeb} onsettings={() => openApp('desktop')} onnew={newShortcut} onedit={editShortcut} />{/key}
+		{#if showCase}
+			<Enclosure {occupied} size={prefs.enclosureSize} opacity={prefs.enclosureOpacity} paused={off} bind:disks={caseDisks} onopen={openApp} />
+		{/if}
 	</section>
 	{#if column}
-		<aside class="col" aria-label="Widgets" out:pop={{ x: 24 }} style="width: {colW}px; --colw: {colW}px"><Dashboard column {lanes} paused={off} bind:widgets={prefs.widgets} bind:edit onopen={openApp} /></aside>
+		<aside class="col" aria-label="Widgets" out:pop={{ x: 24 }} style="width: {colW}px; --colw: {colW}px"><Dashboard column {lanes} sharedDisks={showCase ? caseDisks : undefined} paused={off} bind:widgets={prefs.widgets} bind:edit onopen={openApp} /></aside>
 	{/if}
 
 	{#if snapBox}<div class="snap" aria-hidden="true" style="left: {snapBox.x + 8}px; top: {snapBox.y + 8}px; width: {snapBox.w - 16}px; height: {snapBox.h - 16}px"></div>{/if}
@@ -691,6 +699,15 @@
 								{/if}
 								<p class="small muted">Kept on {host} with your desktop; only you see it.</p>
 							</div>
+							{#if auth?.role === 'admin'}
+								<h2>Enclosure</h2>
+								<label class="ck"><input type="checkbox" bind:checked={prefs.showEnclosure} /> Show enclosure on the desktop</label>
+								{#if prefs.showEnclosure}
+									<p class="small muted">Uses the layout in Storage › Disks. Select a bay to see its disk.</p>
+									<label class="row small">Size <input type="range" min="45" max="100" bind:value={prefs.enclosureSize} /> <span class="mono">{prefs.enclosureSize}%</span></label>
+									<label class="row small">Opacity <input type="range" min="25" max="100" bind:value={prefs.enclosureOpacity} /> <span class="mono">{prefs.enclosureOpacity}%</span></label>
+								{/if}
+							{/if}
 							<h2>Rail</h2>
 							<p class="small muted">Drag an app from the launcher onto the rail to pin it; drag it off the rail to unpin it; drag along the rail to reorder.</p>
 							{#if isUser}

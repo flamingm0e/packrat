@@ -124,10 +124,10 @@ func (m *Manager) planReplace(ctx context.Context, o Options, inv *inventory.Inv
 	if !p.Imported {
 		return nil, inputErr("%s isn't running on this system", p.Name)
 	}
-	if m.Busy != nil {
-		if b := m.Busy(mp.ID); b != "" {
-			return nil, inputErr("%s is busy with %s: replace the disk when it ends", mp.Name, b)
-		}
+	if b, err := m.busy(mp.ID); err != nil {
+		return nil, err
+	} else if b != "" {
+		return nil, inputErr("%s is busy with %s: replace the disk when it ends", mp.Name, b)
 	}
 	ms := members(p, inv)
 	old, ok := oldMember(ms, o.Old)
