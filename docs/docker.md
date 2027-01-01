@@ -247,6 +247,23 @@ $ sudo pkr stack up notes --recreate
 
 In `pkr` the command is `stack up`; `pkr stack redeploy` is **Update stack**.
 
+#### Renamed and removed services
+
+Rename a service in the compose file, or take it out, and its old container has no place in the stack any more. **Redeploy…**, **Save and redeploy** and **Update stack** remove it (`--remove-orphans`), and the review names it first:
+
+```console
+$ sudo pkr stack up notes --dry-run
+…
+Warning: Redeploying removes notes-web-1: the compose file no longer has its service. Data in volumes and bind mounts stays; what is only inside the container goes.
+
+  $ docker compose -p notes -f /NASPool/apps/notes/compose.yaml up -d --remove-orphans
+```
+
+- **Save** alone leaves the old container running until you redeploy. **Start** leaves it too.
+- [Automatic updates](#automatic-updates) remove it as well, without a review.
+- Services in a [profile](https://docs.docker.com/compose/how-tos/profiles/) that isn't on keep their containers.
+- If one of the leftovers was made from another compose file (two stacks with the same project name), Packrat removes none of them, and the review says which one.
+
 ## A shell in a container
 
 **Shell** on a running container opens a terminal under the stack: a shell inside the container (`/bin/bash`, or `/bin/sh` for images without bash, which Packrat switches to by itself). It's a real terminal: `top`, `vi`, colors, copy and paste and resizing work. **Full screen** gives it the whole screen; **End the shell** ends it, and **Open again** starts a new one.
@@ -332,7 +349,7 @@ The change:
 
 ## Delete a stack
 
-**Delete <name>…** at the bottom of a managed stack's page removes its containers and its network (`docker compose down`), and Packrat forgets it. That's all it does unless you tick more:
+**Delete <name>…** at the bottom of a managed stack's page removes its containers and its network (`docker compose --profile '*' down --remove-orphans`), and Packrat forgets it. That includes the containers of services you [renamed or removed](#renamed-and-removed-services), of any profile, and those made with `docker compose run`. (If one of those still runs for a service you renamed or removed, the review asks you to stop it first.) That's all it does unless you tick more:
 
 - **Delete its folder**: the stack's own folder, with the compose file and everything the apps keep in it. When the folder is a ZFS dataset of its own, as a [new stack](#new-stack) gets by default, this is **Delete its folder and dataset**: the dataset is destroyed, **with all its snapshots**. The review names the dataset and says how many snapshots go and how old the oldest is.
 - **Delete its Docker volumes**: the volumes Compose made for it, with their data, and the unnamed ones its containers made (listed by their long ID). They include volumes Compose made for it earlier that its compose file no longer names, or names only for a service behind a profile. Exactly the volumes in the review are deleted, by name. Volumes marked `external` in the compose file always stay.
@@ -345,6 +362,7 @@ Both are off at first and show their size. Type the stack's name to confirm. You
 
 - **Folders outside the stack's own**, such as your media, are never touched. The review names them.
 - A folder or volume that **something else uses** can't be deleted: another stack or container, a share, or another stack's files in the folder. The review says what uses it. For volumes, that includes a stack that is down but names the volume in its compose file, as `external` or by the same name: take it out of that file first.
+- If the Compose project also has a container **from another compose file** (two stacks with the same project name), that one stays. So do the stack's own leftover containers, which Docker can't remove separately, and the folder and volumes. The review names the containers.
 - When Packrat **can't tell**, it doesn't delete: if Docker's volumes can't be listed, or another stack's compose file can't be read, the volumes stay, and the review says why. The stack can still be deleted without them.
 - What goes is what you reviewed. If the volumes change after the review (one more, one fewer, or another one made under the same name), nothing is deleted and you review it again. A job that had to wait checks this again right before it starts.
 - **To keep the snapshots of the stack's own dataset, don't tick its folder.** You can destroy the dataset later from the [pool's page](datasets.md). Copies made elsewhere, by replication or a backup, always stay.

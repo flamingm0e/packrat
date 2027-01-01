@@ -64,7 +64,7 @@ func stackJobCommand(c []string) bool {
 		return (len(c) == 3 || len(c) == 4 && c[2] == "-r") && c[1] == "destroy" && ChildDataset(c[len(c)-1])
 	case len(c) > 0 && c[0] == "docker":
 		rest, ok := composeArgs(c[1:])
-		return ok && slices.Contains([]string{"stop", "pull", "up -d", "up -d --force-recreate", "create --force-recreate", "down"}, strings.Join(rest, " "))
+		return ok && slices.Contains([]string{"stop", "pull", "up -d", "up -d --force-recreate", "up -d --remove-orphans", "create --force-recreate", "--profile * down", "--profile * down --remove-orphans"}, strings.Join(rest, " "))
 	}
 	return false
 }

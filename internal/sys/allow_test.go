@@ -72,7 +72,7 @@ func TestAllowedWriteDestroy(t *testing.T) {
 		"mdadm --zero-superblock /dev/disk/by-id/wwn-0x5000dec0de000031-part1",
 		"wipefs -a /dev/disk/by-id/wwn-0x5000dec0de000031",
 		"umount /mnt/backup",
-		"docker compose -p dozzle -f /NASPool/apps/dockge/stacks/dozzle/compose.yaml down",
+		"docker compose -p dozzle -f /NASPool/apps/dockge/stacks/dozzle/compose.yaml --profile * down --remove-orphans",
 	}
 	// New stack's check with the .env given (#134): only Packrat's own file
 	for c, want := range map[string]bool{

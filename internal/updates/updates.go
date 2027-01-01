@@ -741,7 +741,7 @@ type Plan struct {
 // Plan reviews an install against the latest check.
 func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 	if q.What == "packrat" || q.What == "packrat-previous" {
-		return m.releasePlan(q)
+		return m.releasePlan(ctx, q)
 	}
 	if q.What != "system" && q.What != "security" {
 		return nil, inputErr("install system or security, not %q", q.What)
@@ -1057,7 +1057,7 @@ func (m *Manager) SaveSettings(c SettingsChange) (*Settings, error) {
 }
 
 // releasePlan reviews installing a Packrat release, or going back.
-func (m *Manager) releasePlan(q Request) (*Plan, error) {
+func (m *Manager) releasePlan(ctx context.Context, q Request) (*Plan, error) {
 	if m.Jobs == nil {
 		return nil, inputErr("installing releases isn't available")
 	}
@@ -1068,6 +1068,14 @@ func (m *Manager) releasePlan(q Request) (*Plan, error) {
 	pl := &Plan{What: q.What, Packages: []Package{}}
 	switch q.What {
 	case "packrat":
+		if v.Latest == nil && v.Feed {
+			// not checked since packratd started, or the check failed:
+			// asking to install is asking to look (#471)
+			var err error
+			if v, err = m.CheckReleases(ctx); err != nil {
+				return nil, err
+			}
+		}
 		if v.Latest == nil {
 			if v.Error != "" {
 				return nil, inputErr("%s", v.Error)

@@ -96,7 +96,8 @@
 					<input type="checkbox" bind:checked={r.on} disabled={!r.plan || busy} />
 					<span><strong class="mono">{r.name}</strong>{#if r.plan?.update.database}{' '}<span class="tag">Database</span>{/if}
 						<span class="mono small sub">{r.images.join(', ')}</span>
-						<span class="small muted sub">{r.off || snap(r.plan.update)}{r.plan?.update.no_back ? ` Can’t go back afterwards: ${r.plan.update.no_back}.` : ''}</span></span>
+						<span class="small muted sub">{r.off || snap(r.plan.update)}{r.plan?.update.no_back ? ` Can’t go back afterwards: ${r.plan.update.no_back}.` : ''}</span>
+						{#each (r.plan?.warnings ?? []).filter((w) => w.includes('no longer has')) as w, i (i)}<span class="small sub" style="color: var(--wn)">{w}</span>{/each}</span>
 				</label>
 			{/each}
 		</div>

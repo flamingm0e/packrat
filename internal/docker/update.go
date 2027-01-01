@@ -328,11 +328,15 @@ func (m *Manager) planUpdate(ctx context.Context, q Request, pl *Plan, rec confi
 		swap.New = strings.Join(cmds[len(cmds)-1], " ")
 	}
 	docker := func(rest ...string) []string { return append([]string{"docker"}, s.args(rest...)...) }
+	start := docker("up", "-d")
+	if m.leftovers(ctx, pl, r, "Updating", func() ([]string, error) { return m.services(ctx, r) }) {
+		start = append(start, removeOrphans)
+	}
 	pl.job = &jobs.DiskJob{Task: jobs.UpdateStack, Title: "Update " + q.Name, Disks: []string{jobs.StackLock(q.Name), jobs.StackFolder(dir), jobs.StackUpdates}, Steps: []jobs.Step{
 		reviewStep(),
 		{Kind: "unit", Label: "Download the images", Cmd: docker("pull")},
 		swap,
-		{Kind: "unit", Label: "Start the new containers", Cmd: docker("up", "-d")},
+		{Kind: "unit", Label: "Start the new containers", Cmd: start},
 		{Kind: "stack-watch", Label: "Watch the containers", Pool: q.Name},
 		{Kind: "stack-updated", Label: "Clean up", Pool: q.Name},
 	}}
@@ -530,6 +534,10 @@ func (m *Manager) swap(ctx context.Context, st jobs.StackStep, r config.Stack) e
 		return err
 	}
 	ran := running(cs)
+	// a service that is gone from the compose file isn't waited for (#472)
+	if have, err := m.services(ctx, r); err == nil {
+		ran = slices.DeleteFunc(ran, func(s string) bool { return !slices.Contains(have, s) })
+	}
 	remember(st, cs, ran)
 	var old []oldImage
 	brought := map[string][]string{}

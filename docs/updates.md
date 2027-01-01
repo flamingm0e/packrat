@@ -242,7 +242,7 @@ Leaving the field empty (`--feed official`) goes back to the official feed; `non
 - Packrat trusts a release only when its manifest's signature checks against the key built into packratd, and installs a file only when its sha256 and size match the manifest. The feed check verifies the manifest signature. The install verifies the size and hash of the downloaded files before using them.
 - Installing replaces `packratd` and `pkr` where they are installed and restarts packratd, in seconds and without a reboot. Running jobs carry on in their own units. The programs it replaces are kept as `packratd.previous` and `pkr.previous`.
 - On a package install (Packrat installed from its `.rpm` or `.deb`) it installs the release's package instead: see [On a package install](#on-a-package-install).
-- `pkr update install packrat` installs the newest release on your channel; `pkr update install packrat VERSION` installs that one.
+- `pkr update install packrat` installs the newest release on your channel, and checks the feed first if Packrat doesn't know of a release yet, such as right after it restarted; `pkr update install packrat VERSION` installs that one.
 
 ```console
 $ pkr update install packrat --yes --wait

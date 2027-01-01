@@ -111,9 +111,9 @@ func (m *Manager) planDestroy(ctx context.Context, o Options, inv *inventory.Inv
 	}
 
 	// 1. What uses it: shares, stacks, settings. Each becomes a step.
-	stacks := m.destroyUses(ctx, pl, d)
+	settled := m.destroyUses(ctx, pl, d)
 	// 2. Open files Packrat can't close stop the plan here.
-	m.destroyOpen(ctx, pl, d, stacks)
+	m.destroyOpen(ctx, pl, d, settled)
 
 	// 3. The boot files first, so nothing is left to write once the pool
 	// is taken apart (#132); if taking it apart fails, they're put back.
@@ -769,7 +769,7 @@ func zfsReserved(dk *disks.Disk, pt disks.Partition, mine []string) bool {
 }
 
 // destroyUses adds a step for each thing that uses the pool and returns
-// the Compose projects the plan takes down or stops.
+// the containers the plan stops, or is already stopped by.
 func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[string]bool {
 	mounts := d.boot
 	onPool := func(p string) bool { return under(p, mounts) }
@@ -813,7 +813,7 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 	}
 
 	// Stacks: on the pool (taken down and forgotten), or mounting it (stopped)
-	projects := map[string]bool{}
+	projects, settled := map[string]bool{}, map[string]bool{}
 	var forget []string
 	dockerUp, dockerInstalled := false, m.Docker != nil
 	if m.Docker != nil {
@@ -839,22 +839,39 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 					continue
 				}
 				projects[s.Name] = true
-				args := []string{"docker", "compose", "-p", s.Name}
-				for _, f := range s.Files {
-					args = append(args, "-f", f)
+				cmd, stops, err := m.Docker.TakeDown(ctx, s, !home)
+				if err != nil {
+					pl.Blocked = joinBlocked(pl.Blocked, "The stack "+s.Name+" uses the pool: "+err.Error()+".")
+					continue
+				}
+				for _, n := range stops {
+					settled[n] = true
 				}
 				if home {
 					pl.Uses = append(pl.Uses, Use{Kind: "stack", Name: s.Name, Detail: "Its compose file is in " + s.Dir + ", so it goes with the pool",
 						Action: map[bool]string{true: "Taken down (docker compose down) and forgotten", false: "Taken down (docker compose down)"}[s.Managed]})
-					pl.Ops = append(pl.Ops, Op{Kind: "run", Cmd: append(args, "down"), Why: "Take down the stack " + s.Name + " (its files are on the pool)"})
+					pl.Ops = append(pl.Ops, Op{Kind: "run", Cmd: cmd, Why: "Take down the stack " + s.Name + " (its files are on the pool)"})
 					if s.Managed {
 						forget = append(forget, s.Name)
 					}
 				} else {
 					pl.Uses = append(pl.Uses, Use{Kind: "stack", Name: s.Name, Detail: "Mounts " + short(used, 3) + "; its compose file is in " + s.Dir,
 						Action: "Stopped. Its compose file isn't changed, so it won't start again until you edit that volume"})
-					pl.Ops = append(pl.Ops, Op{Kind: "run", Cmd: append(args, "stop"), Why: "Stop the stack " + s.Name + " (it mounts the pool)"})
+					pl.Ops = append(pl.Ops, Op{Kind: "run", Cmd: cmd, Why: "Stop the stack " + s.Name + " (it mounts the pool)"})
 				}
+			}
+			// What the plan doesn't stop would go on with the pool mounted
+			// inside it, also after it's unmounted here (#474)
+			names, err := m.Docker.Mounting(ctx, onPool)
+			if err != nil {
+				pl.Blocked = joinBlocked(pl.Blocked, "Packrat can't check which containers use the pool ("+err.Error()+").")
+			}
+			names = slices.DeleteFunc(names, func(n string) bool { return settled[n] })
+			if len(names) > 0 {
+				pl.Blocked = joinBlocked(pl.Blocked, plural(len(names), "A container runs", "Containers run")+" with a folder of the pool mounted, and the plan doesn't stop "+plural(len(names), "it", "them")+": "+strings.Join(names, ", ")+". Stop "+plural(len(names), "it", "them")+" first (docker stop "+strings.Join(names, " ")+").")
+			}
+			for _, n := range names {
+				settled[n] = true // said once
 			}
 		}
 	}
@@ -1226,13 +1243,13 @@ func (m *Manager) destroyUses(ctx context.Context, pl *Plan, d *destroyCtx) map[
 	if len(d.me.Disabled) > 0 {
 		pl.Notes = append(pl.Notes, fmt.Sprintf("The %d old schedule %s Packrat turned off for this pool stay off.", len(d.me.Disabled), plural(len(d.me.Disabled), "entry", "entries")))
 	}
-	return projects
+	return settled
 }
 
 // destroyOpen lists who has files open on the pool. SMB clients of its
-// shares are disconnected with them, and containers of the stacks the
-// plan takes down or stops go with them; anything else blocks the plan.
-func (m *Manager) destroyOpen(ctx context.Context, pl *Plan, d *destroyCtx, stacks map[string]bool) {
+// shares are disconnected with them, and the containers in settled are
+// stopped by the plan or block it already; anything else blocks the plan.
+func (m *Manager) destroyOpen(ctx context.Context, pl *Plan, d *destroyCtx, settled map[string]bool) {
 	if m.Holders == nil {
 		return
 	}
@@ -1262,8 +1279,7 @@ func (m *Manager) destroyOpen(ctx context.Context, pl *Plan, d *destroyCtx, stac
 		case "smb":
 			smb = append(smb, h.Name)
 		case "container":
-			project := strings.TrimPrefix(h.Href, "/docker?stack=")
-			if project == h.Href || !stacks[project] {
+			if !settled[h.Name] {
 				block = append(block, "container "+h.Name+" (stop it on the Docker page)")
 			}
 		case "export":

@@ -86,7 +86,7 @@ func StackBackupRemove(args []string) bool {
 const StackCheckEnv = "/run/packrat/stack-check.env"
 
 // composeCheck: compose -p NAME --project-directory DIR [--env-file
-// StackCheckEnv] -f - config --format json: New stack's check, the file
+// StackCheckEnv] -f - [--profile *] config --format json: New stack's check, the file
 // on stdin; writes nothing.
 func composeCheck(args []string) bool {
 	if len(args) == 12 && args[5] == "--env-file" && args[6] == StackCheckEnv {
@@ -104,7 +104,7 @@ func composeCheck(args []string) bool {
 	}
 	return args[0] == "compose" && args[1] == "-p" && ComposeProject(args[2]) &&
 		args[3] == "--project-directory" && ShareDir(args[4]) && args[5] == "-f" && args[6] == "-" &&
-		slices.Equal(rest, []string{"config", "--format", "json"})
+		(slices.Equal(rest, []string{"config", "--format", "json"}) || slices.Equal(rest, []string{"--profile", "*", "config", "--format", "json"}))
 }
 
 func dockerRead(args []string) bool {
@@ -223,7 +223,8 @@ func dockerWrite(args []string) bool {
 		return false
 	}
 	switch strings.Join(rest, " ") {
-	case "up -d", "up -d --force-recreate", "stop", "restart", "pull", "down":
+	case "up -d", "up -d --force-recreate", "up -d --remove-orphans", "up -d --force-recreate --remove-orphans", "stop", "restart", "pull",
+		"--profile * stop", "--profile * down", "--profile * down --remove-orphans":
 		return true
 	}
 	return false

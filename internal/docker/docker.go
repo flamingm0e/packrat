@@ -228,6 +228,8 @@ type Container struct {
 	// so Overview › Apps can start from a Homepage setup.
 	Homepage map[string]string `json:"-"`
 	full     string            // the whole ID
+	files    []string          // the compose files it was made from
+	oneOff   bool              // made by docker compose run
 }
 
 // Mount is a folder or volume a service uses, and where it lives.
@@ -698,6 +700,7 @@ func (m *Manager) listContainers(ctx context.Context, withStats, loose bool) (ma
 		}
 		ct := Container{ID: c.ID[:min(12, len(c.ID))], full: c.ID, Name: strings.Split(c.Names, ",")[0], Service: lb["com.docker.compose.service"], Image: c.Image,
 			State: c.State, Status: c.Status, Ports: ports(c.Ports), Shell: "docker exec -it " + c.Names + " sh"}
+		ct.files, ct.oneOff = splitFiles(lb["com.docker.compose.project.config_files"]), lb["com.docker.compose.oneoff"] == "True"
 		if c.State == "running" {
 			ct.Web = webPorts(c.Ports)
 		}
@@ -1197,6 +1200,8 @@ type Plan struct {
 	made     *unstarted // create: the stack, if it doesn't start
 	content  string     // what the revision holds besides: the reviewed files' hash, the volumes' identity
 	record   *config.Stacks
+	// leftovers: the containers that go because their service is gone
+	leftovers []string
 }
 
 // Result is what Apply did.
@@ -1335,6 +1340,9 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 				pl.ops = [][]string{s.args("up", "-d")}
 				pl.Notes = append(pl.Notes, "Applies the compose file and .env as they are now: only the containers whose settings changed are made again, and stopped ones start. Data in volumes and bind mounts stays.")
 			}
+			if m.leftovers(ctx, pl, rec.Stacks[i], "Redeploying", func() ([]string, error) { return m.services(ctx, rec.Stacks[i]) }) {
+				pl.ops[0] = append(pl.ops[0], removeOrphans)
+			}
 			pl.Notes = append(pl.Notes, "It doesn't look for newer images: Update stack does.")
 		}
 	default:
@@ -1344,7 +1352,7 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		pl.Commands = append(pl.Commands, "docker "+strings.Join(o, " "))
 	}
 	h := sha256.New()
-	j, _ := json.Marshal([]any{pl.Action, pl.Name, pl.Commands, pl.Pkr, pl.content})
+	j, _ := json.Marshal([]any{pl.Action, pl.Name, pl.Commands, pl.Pkr, pl.content, pl.leftovers})
 	h.Write(j)
 	pl.Revision = hex.EncodeToString(h.Sum(nil))[:16]
 	return pl, nil

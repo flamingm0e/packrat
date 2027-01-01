@@ -247,7 +247,9 @@ func (m *Manager) planEnv(ctx context.Context, q Request, pl *Plan, rec config.S
 	for _, override := range r.Files[1:] {
 		args = append(args, "-f", override)
 	}
-	out, err := m.Host.RunInput(ctx, compose, "docker", append(args, "config", "--format", "json")...)
+	args = append(args, "config", "--format", "json")
+	orphans := false
+	out, err := m.Host.RunInput(ctx, compose, "docker", args...)
 	if err != nil {
 		msg := strings.TrimSpace(err.Error())
 		if ee, ok := err.(*sys.ExitError); ok && strings.TrimSpace(ee.Stderr) != "" {
@@ -265,6 +267,9 @@ func (m *Manager) planEnv(ctx context.Context, q Request, pl *Plan, rec config.S
 			return inputErr("reading docker compose config: %v", err)
 		}
 		pl.Check = m.placed(ctx, q.Name, &cfg, pl)
+		orphans = m.leftovers(ctx, pl, r, "Redeploying", func() ([]string, error) {
+			return serviceNames(m.Host.RunInput(ctx, compose, "docker", allProfiles(args)...))
+		})
 	}
 
 	var gone []string
@@ -295,7 +300,7 @@ func (m *Manager) planEnv(ctx context.Context, q Request, pl *Plan, rec config.S
 		op.fresh, op.shown = true, "~ "+file+"   (new, root only)"
 	}
 	pl.sops = append(pl.sops, op)
-	m.upAfter(pl, r, q.Redeploy)
+	m.upAfter(pl, r, q.Redeploy, orphans)
 	pl.Pkr = "pkr stack edit " + q.Name + " --env FILE"
 	if q.Redeploy {
 		pl.Pkr += " --redeploy"

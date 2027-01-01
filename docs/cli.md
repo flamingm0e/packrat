@@ -2396,7 +2396,7 @@ pkr update set [--auto-security on|off] [--restart ask|window] [--window "DAY HH
                [--feed URL|official|none] [--feed-token]
 ```
 
-`--auto-check on` looks for Packrat releases automatically (a few minutes after packratd starts, every 6 hours, and when System opens); it's off by default, so releases are checked only by `pkr update check` or **Check for releases**. `--auto-packrat on` turns it on too, and `--auto-check off` turns `--auto-packrat` off. `--feed official` goes back to the official feed (the default), `none` turns the feed off.
+`--auto-check on` looks for Packrat releases automatically (a few minutes after packratd starts, every 6 hours, and when System opens); it's off by default, so releases are checked only by `pkr update check` or **Check for releases**, and by `pkr update install packrat` when none is known yet. `--auto-packrat on` turns it on too, and `--auto-check off` turns `--auto-packrat` off. `--feed official` goes back to the official feed (the default), `none` turns the feed off.
 
 `--window` takes `daily` or a weekday (`sun` … `sat`) and a start and end, such as `"sun 04:00-06:00"`; the end may be past midnight. Installing, restarting and changing settings need managing mode. See [System updates](updates.md).
 

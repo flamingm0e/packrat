@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -533,6 +534,38 @@ func TestReleaseCheckOnOpenNeedsAutoCheck(t *testing.T) {
 // A release checked on Beta isn't offered or installed once the channel is
 // Stable, even without a new check (#152); a review made on Beta doesn't
 // apply either.
+// Nothing known yet (packratd just started), or the last check failed:
+// asking to install looks at the feed first (#471).
+func TestReleasePlanChecksFirst(t *testing.T) {
+	m, _, fd := releaseRig(t, feedRelease{tag: "v0.10.0", version: "0.10.0", channel: "stable"})
+	setupJobs(t, m)
+	ctx := context.Background()
+	pl, err := m.Plan(ctx, Request{What: "packrat"})
+	if err != nil || pl.Version != "0.10.0" {
+		t.Fatalf("not checked yet: %+v %v", pl, err)
+	}
+	hits := fd.hits.Load()
+	if _, err := m.Plan(ctx, Request{What: "packrat"}); err != nil || fd.hits.Load() != hits {
+		t.Errorf("a known release was looked up again: %v", err)
+	}
+	m.forgetReleases()
+	list := fd.releases
+	fd.releases = []feedRelease{{tag: "v0.10.0", version: "0.10.0", channel: "nightly"}} // its manifest is refused
+	if _, err := m.Plan(ctx, Request{What: "packrat"}); err == nil {
+		t.Error("an unusable release was offered")
+	}
+	fd.releases = list
+	if pl, err := m.Plan(ctx, Request{What: "packrat"}); err != nil || pl.Version != "0.10.0" {
+		t.Errorf("after a failed check: %+v %v", pl, err)
+	}
+	none := "none"
+	m.SaveSettings(SettingsChange{Feed: &none})
+	hits = fd.hits.Load()
+	if _, err := m.Plan(ctx, Request{What: "packrat"}); !errors.Is(err, ErrInput) || fd.hits.Load() != hits {
+		t.Errorf("no feed: %v", err)
+	}
+}
+
 func TestReleaseForgottenOnChannelChange(t *testing.T) {
 	m, _, _ := releaseRig(t,
 		feedRelease{tag: "v0.11.0-beta.1", version: "0.11.0-beta.1", channel: "beta", prerelease: true},

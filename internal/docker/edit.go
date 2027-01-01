@@ -97,7 +97,9 @@ func (m *Manager) planEdit(ctx context.Context, q Request, pl *Plan, rec config.
 		return err
 	}
 	pl.sops = append(pl.sops, stackOp{file: file, before: cur, data: compose, shown: "~ " + file + "   (as reviewed)"})
-	m.upAfter(pl, r, q.Redeploy)
+	m.upAfter(pl, r, q.Redeploy, m.leftovers(ctx, pl, r, "Redeploying", func() ([]string, error) {
+		return serviceNames(m.Host.RunInput(ctx, []byte(compose), "docker", allProfiles(args)...))
+	}))
 	pl.Pkr = "pkr stack edit " + q.Name + " --file " + path.Base(file)
 	if q.Redeploy {
 		pl.Pkr += " --redeploy"
@@ -158,12 +160,23 @@ func (m *Manager) keepVersion(pl *Plan, stack, file string, cur []byte) error {
 	return nil
 }
 
+// allProfiles is a compose check (… config --format json) with every
+// profile on.
+func allProfiles(check []string) []string {
+	n := len(check) - 3
+	return slices.Concat(check[:n], []string{"--profile", "*"}, check[n:])
+}
+
 // upAfter ends an edit: docker compose up -d when asked, and the plan's
 // commands as shown.
-func (m *Manager) upAfter(pl *Plan, r config.Stack, redeploy bool) {
+func (m *Manager) upAfter(pl *Plan, r config.Stack, redeploy, orphans bool) {
 	if redeploy {
 		s := Stack{Name: r.Name, Files: r.Files}
-		pl.sops = append(pl.sops, stackOp{cmd: append([]string{"docker"}, s.args("up", "-d")...)})
+		up := append([]string{"docker"}, s.args("up", "-d")...)
+		if orphans {
+			up = append(up, removeOrphans)
+		}
+		pl.sops = append(pl.sops, stackOp{cmd: up})
 		pl.Notes = append(pl.Notes, "docker compose up -d recreates only the containers whose settings changed. Data in volumes and bind mounts stays.")
 	} else {
 		pl.Notes = append(pl.Notes, "Saved only: the containers keep running as they are until docker compose up -d runs (Save and redeploy, or Redeploy later). A restart isn't enough.")

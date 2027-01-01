@@ -34,7 +34,7 @@ func TestDeleteStack(t *testing.T) {
 	if len(d.Volumes) != 1 || d.Volumes[0].Name != "app_cache" || d.Volumes[0].Bytes != 5e6 || d.NoFolder != "" || !slices.Equal(d.Stays, []string{"/mnt/media"}) {
 		t.Fatalf("%+v", d)
 	}
-	if c := strings.Join(pl.Commands, "\n"); strings.Contains(c, "rm ") || strings.Contains(c, "volume rm") || !strings.Contains(c, "docker compose -p app -f /opt/stacks/app/compose.yaml down\n") {
+	if c := strings.Join(pl.Commands, "\n"); strings.Contains(c, "rm ") || strings.Contains(c, "volume rm") || !strings.Contains(c, "docker compose -p app -f /opt/stacks/app/compose.yaml --profile * down --remove-orphans\n") {
 		t.Errorf("by default only the containers go:\n%s", c)
 	}
 	all := q
@@ -60,7 +60,7 @@ func TestDeleteStack(t *testing.T) {
 	for _, s := range j.got.Steps {
 		cmds = append(cmds, strings.Join(s.Cmd, " "))
 	}
-	if !slices.Equal(cmds, []string{"", "docker compose -p app -f /opt/stacks/app/compose.yaml down", "docker volume rm app_cache", "rm -rf --one-file-system -- /opt/stacks/app", ""}) || !slices.Equal(j.got.Steps[4].Record.Drop, []string{"app"}) {
+	if !slices.Equal(cmds, []string{"", "docker compose -p app -f /opt/stacks/app/compose.yaml --profile * down --remove-orphans", "docker volume rm app_cache", "rm -rf --one-file-system -- /opt/stacks/app", ""}) || !slices.Equal(j.got.Steps[4].Record.Drop, []string{"app"}) {
 		t.Errorf("%q", cmds)
 	}
 	// a mount that isn't a dataset inside a pool is emptied, not removed
@@ -323,7 +323,7 @@ func TestDeleteListsLabeledVolumes(t *testing.T) {
 	f.Commands["docker volume inspect app_old"] = "move/volume-old.json"
 	pl, err := m.Plan(context.Background(), Request{Action: "delete", Name: "app", Volumes: true})
 	if err != nil || len(pl.Delete.Volumes) != 2 || pl.Delete.Volumes[1].Name != "app_old" ||
-		!strings.Contains(strings.Join(pl.Commands, "\n"), "down\ndocker volume rm app_cache\ndocker volume rm app_old\n") {
+		!strings.Contains(strings.Join(pl.Commands, "\n"), "down --remove-orphans\ndocker volume rm app_cache\ndocker volume rm app_old\n") {
 		t.Fatalf("%v %+v", err, pl)
 	}
 }
@@ -407,5 +407,53 @@ func TestBackupPreventsForgettingStack(t *testing.T) {
 	}
 	if _, err := m.Plan(t.Context(), Request{Action: "unmanage", Name: "app"}); err == nil || !strings.Contains(err.Error(), "nightly") {
 		t.Fatalf("unmanage: %v", err)
+	}
+}
+
+// Every container the review names goes: a renamed service's, an inactive
+// profile's and a one-off's too. With one from another compose file in the
+// project, those Compose can't tell apart stay, and so does what they may
+// use (#473).
+func TestDeleteTakesLeftoverContainers(t *testing.T) {
+	m, f, _ := deleteSetup(t)
+	g := &updRig{m: m, f: f}
+	line := func(id, name, service, oneOff, file string) string {
+		return strings.ReplaceAll(psLine(id, name, service, "running", oneOff, file), "project=dozzle", "project=app")
+	}
+	const file = "/opt/stacks/app/compose.yaml"
+	own := []string{line("1", "app-app-1", "app", "False", file), line("2", "app-old-1", "old", "False", file), line("3", "app-app-run-1", "app", "True", file)}
+	g.fixture(t, "docker ps -a --no-trunc --format json", strings.Join(own, "\n"))
+	q := Request{Action: "delete", Name: "app"}
+	pl, err := m.Plan(context.Background(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pl.Delete.Containers) != 3 || !strings.Contains(strings.Join(pl.Commands, "\n"), " --profile * down --remove-orphans") {
+		t.Errorf("%+v %q", pl.Delete, pl.Commands)
+	}
+	// a one-off of the renamed service: Compose leaves it while it runs
+	run := line("5", "app-old-run-1", "old", "True", file)
+	g.fixture(t, "docker ps -a --no-trunc --format json", strings.Join(append(slices.Clone(own), run), "\n"))
+	if _, err := m.Plan(context.Background(), q); err == nil || !strings.Contains(err.Error(), "docker stop app-old-run-1") {
+		t.Errorf("a running one-off: %v", err)
+	}
+	g.fixture(t, "docker ps -a --no-trunc --format json", strings.Join(append(slices.Clone(own), strings.Replace(run, "running", "exited", 1)), "\n"))
+	if p, err := m.Plan(context.Background(), q); err != nil || len(p.Delete.Containers) != 4 {
+		t.Errorf("an ended one-off: %v", err)
+	}
+	g.fixture(t, "docker ps -a --no-trunc --format json", strings.Join(append(own, line("4", "app-db-1", "db", "False", "/opt/other/compose.yaml")), "\n"))
+	two, err := m.Plan(context.Background(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := strings.Join(two.Commands, "\n"); !slices.Equal(two.Delete.Containers, []string{"app-app-1"}) || strings.Contains(c, "orphans") || !strings.Contains(c, " --profile * down") {
+		t.Errorf("%+v %s", two.Delete, c)
+	}
+	if two.Revision == pl.Revision || two.Delete.NoFolder == "" || two.Delete.NoVolumes == "" || !strings.Contains(strings.Join(two.Warnings, " "), "app-db-1") {
+		t.Errorf("%+v %q", two.Delete, two.Warnings)
+	}
+	q.Folder = true
+	if _, err := m.Plan(context.Background(), q); err == nil {
+		t.Error("the folder went with a container left that may use it")
 	}
 }

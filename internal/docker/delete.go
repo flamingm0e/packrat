@@ -62,8 +62,9 @@ func (m *Manager) planDelete(ctx context.Context, q Request, pl *Plan, rec confi
 	dir := path.Dir(s.Files[0])
 	d := &DeletePlan{Dir: dir, Containers: []string{}, Volumes: []DeleteVolume{}}
 	pl.Delete = d
-	for _, c := range s.Containers {
-		d.Containers = append(d.Containers, c.Name)
+	down, err := m.planDown(ctx, pl, s)
+	if err != nil {
+		return err
 	}
 	for _, mt := range s.Mounts {
 		if mt.Kind == "bind" && !under(mt.Host, dir) && !systemPath(mt.Host) && !slices.Contains(d.Stays, mt.Host) {
@@ -83,7 +84,9 @@ func (m *Manager) planDelete(ctx context.Context, q Request, pl *Plan, rec confi
 	}
 	// its folder
 	mount := false
-	if !sys.StackHome(dir) || strings.Count(dir, "/") < 2 {
+	if d.NoFolder != "" {
+		// said by planDown
+	} else if !sys.StackHome(dir) || strings.Count(dir, "/") < 2 {
 		d.NoFolder = dir + " is a system folder, or the top of a disk"
 	} else if mount, err = m.unused(ctx, q, ov, dir, s.Name); err != nil {
 		d.NoFolder = strings.TrimPrefix(err.Error(), ErrInput.Error()+": ")
@@ -107,7 +110,7 @@ func (m *Manager) planDelete(ctx context.Context, q Request, pl *Plan, rec confi
 	job := &jobs.DiskJob{Task: "delete-stack", Title: "Delete " + q.Name, Disks: []string{jobs.StackLock(q.Name)}, Steps: []jobs.Step{reviewStep()}}
 	pl.Pkr = "pkr stack delete " + q.Name
 	if s.ConfigError == "" {
-		job.Steps = append(job.Steps, jobs.Step{Kind: "unit", Label: "Remove the containers of " + q.Name, Cmd: append([]string{"docker"}, s.args("down")...)})
+		job.Steps = append(job.Steps, jobs.Step{Kind: "unit", Label: "Remove the containers of " + q.Name, Cmd: append([]string{"docker"}, s.args(down...)...)})
 		if q.Volumes {
 			// by name, not down --volumes: what that takes depends on
 			// whether the stack has containers just then
@@ -176,6 +179,30 @@ func (m *Manager) planDelete(ctx context.Context, q Request, pl *Plan, rec confi
 	}
 	pl.job = job
 	return nil
+}
+
+// planDown is the docker compose command that takes a stack's containers
+// down, and puts on the plan which go (see takeDown). When some stay, so do
+// the folder and the volumes, which they may use.
+func (m *Manager) planDown(ctx context.Context, pl *Plan, s *Stack) ([]string, error) {
+	d := pl.Delete
+	t, err := m.takeDown(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	if len(t.foreign) == 0 {
+		if len(t.runs) > 0 {
+			return nil, inputErr("still running: %s, made with docker compose run for a service the compose file no longer has. Docker doesn't take that down with the stack: stop it first (docker stop %s)", strings.Join(t.runs, ", "), strings.Join(t.runs, " "))
+		}
+		d.Containers, pl.leftovers = append(t.own, t.rest...), t.rest
+		return t.down(), nil
+	}
+	d.Containers, pl.leftovers = append(d.Containers, t.own...), append(t.rest, t.foreign...)
+	why := strings.Join(t.foreign, ", ") + " in the same Compose project came from another compose file"
+	pl.Warnings = append(pl.Warnings, "These containers stay: "+strings.Join(pl.leftovers, ", ")+". "+why+", and Docker can't remove the stack's own leftovers without it. Remove what you don't need with docker rm.")
+	d.NoFolder = why + ", so Packrat can't tell what still uses it"
+	d.NoVolumes = d.NoFolder
+	return t.down(), nil
 }
 
 // ownDataset plans destroying the ZFS dataset mounted at dir, and says in d

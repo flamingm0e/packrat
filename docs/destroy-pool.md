@@ -18,7 +18,7 @@ On **Storage › Pools**, press **Destroy…** at the bottom of the pool's card 
   | What | What happens |
   |---|---|
   | A Packrat [share](shares.md) in the pool | Stopped and removed (smb.conf, `/etc/exports` and rsync keys follow). SMB clients using it are disconnected. |
-  | A [Docker](docker.md) stack whose compose file is on the pool | Taken down (`docker compose down`) and, if Packrat manages it, forgotten. A managed stack with no containers is only forgotten. If Docker is installed but stopped and Packrat manages a stack on the pool, the destroy waits: start Docker first, or its containers would come back when Docker starts. A [backup plan](backups.md) that lists a forgotten stack loses it, and is removed when it has nothing else to back up. |
+  | A [Docker](docker.md) stack whose compose file is on the pool | Taken down (`docker compose down`), with the containers of services you [renamed or removed](docker.md#renamed-and-removed-services), and, if Packrat manages it, forgotten. A managed stack with no containers is only forgotten. If Docker is installed but stopped and Packrat manages a stack on the pool, the destroy waits: start Docker first, or its containers would come back when Docker starts. A [backup plan](backups.md) that lists a forgotten stack loses it, and is removed when it has nothing else to back up. |
   | A stack that only mounts a folder on the pool | Stopped (`docker compose stop`). Its compose file isn't changed, so it won't start again until you edit that volume. |
   | A [snapshot plan](backups.md) | Removed. A plan that also covers other pools keeps them and only loses this one. |
   | A [restic plan](backups.md) | Removed when all its folders are on the pool (or its repository is). A plan with folders elsewhere keeps those. A repository somewhere else (S3, B2, another pool) is kept, with its snapshots and its password file. |
@@ -28,7 +28,8 @@ On **Storage › Pools**, press **Destroy…** at the bottom of the pool's card 
   | The pool's [maintenance](maintenance.md) | The schedule is removed. |
 
   Old schedule lines Packrat turned off when it adopted the pool stay off.
-- **Who has files open.** If a program Packrat can't stop has files open on the pool (a process outside Packrat, an NFS export Packrat didn't write, a container that isn't in one of the stacks above), the page says what it is, and **Review the plan** stays off until you close it.
+- **Who has files open.** If a program Packrat can't stop has files open on the pool (a process outside Packrat, an NFS export Packrat didn't write, a container that the plan doesn't stop), the page says what it is, and **Review the plan** stays off until you close it.
+- **Containers that would keep running on it.** A container that runs with a folder of the pool mounted, and that the steps above don't stop, blocks the plan too, even with no file open: it would go on using the disks after the pool is gone. That can be one made with `docker run`, or one left from a renamed service in a stack that only mounts the pool. The page names it and the `docker stop` command.
 - **The disks afterwards.** **Wipe the disks so they're free for a new pool** is on by default:
   - **On:** after the pool is gone, Packrat clears the labels on its partitions and disks (`zpool labelclear`, `mdadm --zero-superblock`, `wipefs -a`). The [pool builder](create-pool.md) offers them as blank disks. For SnapRAID this also erases the files on the data disks.
   - **Off:** Packrat only takes the pool apart, and the disks keep what's on them:
@@ -114,9 +115,9 @@ What Packrat will run:
     ~ /etc/samba/smb.conf
     ~ /etc/exports
     ~ /etc/packrat/shares.toml
-  docker compose -p dozzle -f /NASPool/apps/dockge/stacks/dozzle/compose.yaml down
-  docker compose -p media -f /NASPool/apps/dockge/stacks/media/compose.yaml down
-  docker compose -p whoami -f /NASPool/apps/dockge/stacks/whoami/compose.yaml down
+  docker compose -p dozzle -f /NASPool/apps/dockge/stacks/dozzle/compose.yaml --profile * down --remove-orphans
+  docker compose -p media -f /NASPool/apps/dockge/stacks/media/compose.yaml --profile * down --remove-orphans
+  docker compose -p whoami -f /NASPool/apps/dockge/stacks/whoami/compose.yaml --profile * down --remove-orphans
   ~ /etc/packrat/stacks.toml
     - stack whoami
   ~ /etc/packrat/backups.toml
