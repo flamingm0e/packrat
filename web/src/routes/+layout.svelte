@@ -23,6 +23,7 @@
 	import '@fontsource/source-code-pro/latin-400.css';
 	import '@fontsource/source-code-pro/latin-500.css';
 	import '../app.css';
+	import { setContext } from 'svelte';
 	import { page } from '$app/state';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import Nav from '#lib/Nav.svelte';
@@ -117,6 +118,13 @@
 		else if (v !== loadedVersion) location.reload();
 	}
 
+	function updateAlerts(pools, disks) {
+		alerts = pools.filter((x) => x.imported && x.health !== 'healthy').length + disks.filter((x) => ['watch', 'failing'].includes(x.smart?.health)).length;
+	}
+	setContext('overviewAlerts', (pools, disks) => {
+		if (!embedded && page.url.pathname === '/') updateAlerts(pools, disks);
+	});
+
 	async function refresh() {
 		if (isLogin) return;
 		try {
@@ -135,8 +143,13 @@
 			}
 			status = await api.status();
 			checkVersion(status.version);
-			const [p, d] = await Promise.all([api.pools(), api.disks()]);
-			alerts = p.pools.filter((x) => x.imported && x.health !== 'healthy').length + d.disks.filter((x) => ['watch', 'failing'].includes(x.smart?.health)).length;
+			// Only the full navigation renders badges. Overview already
+			// fetches both lists and reports them through the context.
+			if (embedded || isDesktop) return;
+			if (page.url.pathname !== '/') {
+				const [p, d] = await Promise.all([api.pools(), api.disks()]);
+				updateAlerts(p.pools, d.disks);
+			}
 			jobsNow = (await api.jobCounts().catch(() => ({ counts: {} }))).counts.all ?? 0;
 		} catch {
 			/* the page shows its own error */

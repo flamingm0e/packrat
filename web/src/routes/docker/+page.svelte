@@ -1,4 +1,5 @@
 <script>
+	import { poll } from '#lib/poll.js';
 	// Docker (design: Docker.dc.html): stacks where they live (adopted in
 	// place, owner decision 2026-12-05), their containers, compose file and
 	// storage. Images, volumes and networks, editing compose files and a
@@ -36,26 +37,29 @@
 	let plan = $state(null), planned = $state(null), planErr = $state(''), busy = $state(false), result = $state(null);
 	let shell = $state(null), shellOpen = $state(false), copied = $state(false);
 
-	async function load() {
+	async function load(signal) {
 		try {
-			const [d, s] = await Promise.all([api.docker(), api.authState()]);
+			const [d, s] = await Promise.all([api.docker(signal), api.authState(signal)]);
 			ov = d; mode = s.mode; error = '';
 			const want = page.url.searchParams.get('stack');
 			// never fall back to the stack that was just deleted
 			const left = d.stacks.filter((x) => x.name !== deleted?.name);
 			if (!d.stacks.some((x) => x.name === sel)) sel = (left.find((x) => x.name === want) ?? left[0])?.name ?? '';
 			if (deleted?.state === 'running') {
-				const x = deleted, j = await api.job(x.id);
-				if (deleted === x && j.state !== 'waiting' && j.state !== 'running') { deleted = { ...x, state: j.state === 'done' ? 'done' : 'failed' }; await load(); }
+				const x = deleted, j = await api.job(x.id, signal);
+				if (deleted === x && j.state !== 'waiting' && j.state !== 'running') { deleted = { ...x, state: j.state === 'done' ? 'done' : 'failed' }; await load(signal); }
 			}
 		} catch (e) { error = e.message; }
 	}
+	// One timer for both rates. Check for new jobs every three seconds
+	// so a deletion started during an idle interval shows progress promptly.
 	onMount(() => {
-		load();
-		const t = setInterval(() => { if (!plan && !busy && !document.hidden) load(); }, 15000);
-		// a move or a delete under way: closer
-		const u = setInterval(() => { if (!plan && !busy && !document.hidden && (deleted?.state === 'running' || ov?.stacks.some((s) => s.job))) load(); }, 3000);
-		return () => { clearInterval(t); clearInterval(u); };
+		let next = 0;
+		return poll(async (signal) => {
+			if (Date.now() < next && deleted?.state !== 'running' && !ov?.stacks.some((s) => s.job)) return;
+			await load(signal);
+			if (!signal.aborted) next = Date.now() + 15000;
+		}, () => 3000, () => plan || busy || document.hidden);
 	});
 	$effect(() => {
 		const on = (e) => { mode = e.detail; };
@@ -254,7 +258,7 @@
 				{#if checkErr}<p class="note err" role="alert" style="flex: 1 1 100%">{checkErr}</p>{/if}
 			</section>
 		{/if}
-		<StackUpdates bind:this={updates} bind:open={allOpen} stacks={ov.stacks} {readOnly} onchange={load} />
+		<StackUpdates bind:this={updates} bind:open={allOpen} stacks={ov.stacks} {readOnly} onchange={() => load()} />
 		<div class="stacks" role="group" aria-label="Stacks">
 			{#each ov.stacks as s (s.name)}
 				<button class="stack" aria-pressed={s.name === sel} onclick={() => pick(s.name)}>
@@ -407,8 +411,8 @@
 
 			{#if term && cur.containers.some((x) => x.name === term.name)}<TerminalCard container={term} onclose={() => (term = null)} />{/if}
 			<div class="two">
-				<ComposeEditor stack={cur} {readOnly} {ago} onsaved={load} onredeploy={() => ask('up', true)} />
-				{#if cur.managed}<EnvEditor stack={cur} {readOnly} onsaved={load} onredeploy={() => ask('up', true)} />{/if}
+				<ComposeEditor stack={cur} {readOnly} {ago} onsaved={() => load()} onredeploy={() => ask('up', true)} />
+				{#if cur.managed}<EnvEditor stack={cur} {readOnly} onsaved={() => load()} onredeploy={() => ask('up', true)} />{/if}
 				{#if cur.managed && ov.updates}
 					<section class="card" aria-labelledby="upd-h">
 						<h2 id="upd-h">Updates</h2>

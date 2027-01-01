@@ -1,4 +1,5 @@
 <script>
+	import { visiblePoll } from '#lib/poll.js';
 	// Notifications (owner 2026-12-12: the Backups / Jobs / Network layout,
 	// design NotificationsSplit.dc.html): one list (open alerts, each its own
 	// row; channels; rules: where alerts go and quiet hours; history) beside
@@ -19,13 +20,13 @@
 	// heartbeat, rules, quiet, history
 	let show = $state(page.url.searchParams.get('show') ?? ''), filter = $state('all'), q = $state(''), detailEl = $state(null);
 
-	async function load() {
+	async function load(signal) {
 		try {
-			ov = sorted(await api.notifications()); error = '';
-			tz = (await api.maintenance().catch(() => null))?.time_zone || tz;
+			ov = sorted(await api.notifications(signal)); error = '';
+			tz = (await api.maintenance(signal).catch(() => null))?.time_zone || tz;
 		} catch (e) { error = e.message; }
 	}
-	$effect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); });
+	$effect(() => { return visiblePoll(load, 30000); });
 
 	const NAMES = { email: 'Email', ntfy: 'ntfy', telegram: 'Telegram', gotify: 'Gotify' };
 	const ABOUT = { email: 'Alerts by email, through your mail server or a relay.', ntfy: 'Push alerts to the ntfy app on your phone, from ntfy.sh or your own server.', telegram: 'A Telegram bot sends alerts to you or a group chat.', gotify: 'Your own Gotify server pushes alerts to its app.' };

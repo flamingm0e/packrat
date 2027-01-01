@@ -1,4 +1,5 @@
 <script>
+	import { visiblePoll } from '#lib/poll.js';
 	import { api } from '#lib/api.js';
 	import { bytes, pct, uptime, healthClass, smartState, engineLabel, cap, mbps } from '#lib/format.js';
 	import DiskSquares from '#lib/DiskSquares.svelte';
@@ -6,17 +7,20 @@
 	import CpuChart from '#lib/CpuChart.svelte';
 	import MemChart from '#lib/MemChart.svelte';
 	import Apps from '#lib/Apps.svelte';
+	import { getContext } from 'svelte';
 
 	let status = $state(null), pools = $state([]), disks = $state([]), net = $state(null), error = $state(''), loading = $state(true), kernel = $state(null);
 
-	async function loadNet() {
-		try { net = await api.throughput(); } catch { /* keep the last chart */ }
+	async function loadNet(signal) {
+		try { net = await api.throughput(signal); } catch { /* keep the last chart */ }
 	}
-	$effect(() => { loadNet(); const t = setInterval(loadNet, 10000); return () => clearInterval(t); });
+	$effect(() => { return visiblePoll(loadNet, 10000); });
 
-	async function load() {
+	const updateAlerts = getContext('overviewAlerts');
+	async function load(signal) {
 		try {
-			[status, { pools }, { disks }, kernel] = await Promise.all([api.status(), api.pools(), api.disks(), api.kernel().catch(() => null)]);
+			[status, { pools }, { disks }, kernel] = await Promise.all([api.status(signal), api.pools(signal), api.disks(signal), api.kernel(signal).catch(() => null)]);
+			updateAlerts(pools, disks);
 			error = '';
 		} catch (e) {
 			error = e.message;
@@ -24,7 +28,7 @@
 			loading = false;
 		}
 	}
-	$effect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); });
+	$effect(() => { return visiblePoll(load, 30000); });
 
 	// The CPU, Memory and Network tiles each open a panel in place, one at
 	// a time (issue #74, design OverviewCPU.dc.html; owner request 2026-12-05,
@@ -32,14 +36,14 @@
 	let mon = $state(null), panel = $state(null), clients = $state(null);
 	const cpuOpen = $derived(panel === 'cpu');
 	const toggle = (p) => (panel = panel === p ? null : p);
-	async function loadMon() {
-		try { mon = await api.monitor('live', true, panel === 'mem' ? 'mem' : 'cpu'); } catch { /* the tiles fall back to the status */ }
+	async function loadMon(signal) {
+		try { mon = await api.monitor('live', true, panel === 'mem' ? 'mem' : 'cpu', false, signal); } catch { /* the tiles fall back to the status */ }
 	}
-	$effect(() => { panel; loadMon(); const t = setInterval(loadMon, panel ? 2000 : 10000); return () => clearInterval(t); });
-	async function loadClients() {
-		try { clients = (await api.netClients()).clients; } catch { clients = clients ?? []; }
+	$effect(() => { panel; return visiblePoll(loadMon, panel ? 2000 : 10000); });
+	async function loadClients(signal) {
+		try { clients = (await api.netClients(signal)).clients; } catch { clients = clients ?? []; }
 	}
-	$effect(() => { if (panel !== 'net') return; loadClients(); const t = setInterval(loadClients, 5000); return () => clearInterval(t); });
+	$effect(() => { if (panel !== 'net') return; return visiblePoll(loadClients, 5000); });
 	const cpuNow = $derived(mon?.cpu.now);
 	const mem = $derived(mon?.memory?.total ? mon.memory : null);
 	const memPct = (v) => (mem ? Math.max(0, Math.min(100, (v / mem.total) * 100)) : 0);

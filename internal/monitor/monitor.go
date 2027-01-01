@@ -115,6 +115,19 @@ type Snapshot struct {
 	Note string `json:"note,omitempty"`
 }
 
+type sample struct {
+	at     time.Time
+	cpu    CPU
+	mem    Memory
+	io     []IO
+	groups []Proc
+	flat   []Proc
+	all    []Proc // every process, for the tree
+	gpus   []GPU
+	// ctrs: each container's CPU and memory, by its 12-character ID
+	ctrs map[string]ContainerUsage
+}
+
 // Monitor samples on Run and answers Snapshot.
 type Monitor struct {
 	Root      string // "/" (tests: a fixture tree)
@@ -122,20 +135,12 @@ type Monitor struct {
 	DB        *sql.DB // minute history (nil: memory only)
 	Now       func() time.Time
 
-	mu      sync.Mutex
-	live    []Point // every 2 s, last 4 minutes
-	minutes []Point // minute averages, last 7 days
-	cur     struct {
-		cpu    CPU
-		mem    Memory
-		io     []IO
-		groups []Proc
-		flat   []Proc
-		all    []Proc // every process, for the tree
-		gpus   []GPU
-		// ctrs: each container's CPU and memory, by its 12-character ID
-		ctrs map[string]ContainerUsage
-	}
+	tickMu     sync.Mutex // serialize sampling and counter updates
+	mu         sync.Mutex // published sample and histories
+	live       []Point    // every 2 s, last 4 minutes
+	minutes    []Point    // minute averages, last 7 days
+	published  sample     // immutable once published
+	cur        sample     // owned by the sampler
 	prevCPU    [][]uint64 // /proc/stat rows: total, then per thread
 	prevDisk   map[string][3]uint64
 	prevNet    map[string][2]uint64
@@ -196,12 +201,13 @@ func (m *Monitor) Run(ctx context.Context) {
 
 // Tick takes one sample.
 func (m *Monitor) Tick(ctx context.Context) {
+	m.tickMu.Lock()
+	defer m.tickMu.Unlock()
 	now := m.now()
-	// Outside the lock: collecting the inventory can take seconds on a
+	// Outside the publication lock: collecting the inventory can take seconds on a
 	// NAS with many disks, and every reader would wait for it (#81).
 	m.refreshPools(ctx, now)
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.cur = sample{at: now}
 	dt := now.Sub(m.prevAt).Seconds()
 	first := m.prevAt.IsZero() || dt <= 0
 	m.prevAt = now
@@ -233,24 +239,8 @@ func (m *Monitor) Tick(ctx context.Context) {
 	}
 	c.TempC = m.temp()
 	m.cur.cpu = c
-	if !first {
-		m.live = append(m.live, p)
-		if len(m.live) > liveLen {
-			m.live = m.live[len(m.live)-liveLen:]
-		}
-		m.minute(p)
-	}
-
 	// Memory
 	m.cur.mem = memory(m.read("proc/meminfo"), m.read("proc/spl/kstat/zfs/arcstats"))
-	if n := len(m.memLive); n == 0 || now.Sub(m.memLive[n-1].T) >= memEvery-interval/2 {
-		mm := m.cur.mem
-		m.memLive = append(m.memLive, MemPoint{T: now, Apps: mm.Apps, ARC: mm.ARC, Cache: mm.Cache, Free: mm.Free})
-		if len(m.memLive) > memLen {
-			m.memLive = m.memLive[len(m.memLive)-memLen:]
-		}
-	}
-
 	// Disks and network
 	if !first {
 		m.cur.io = m.ioNow(dt)
@@ -260,6 +250,32 @@ func (m *Monitor) Tick(ctx context.Context) {
 
 	// Processes
 	m.procs(dt, dtotal, first)
+
+	// Publish all series together. Later ticks allocate fresh slices and
+	// maps, so readers can keep the previous sample while we collect.
+	m.mu.Lock()
+	m.published = m.cur
+	var closed *Point
+	if !first {
+		m.live = append(m.live, p)
+		if len(m.live) > liveLen {
+			m.live = m.live[len(m.live)-liveLen:]
+		}
+		closed = m.minute(p)
+	}
+
+	if n := len(m.memLive); n == 0 || now.Sub(m.memLive[n-1].T) >= memEvery-interval/2 {
+		mm := m.cur.mem
+		m.memLive = append(m.memLive, MemPoint{T: now, Apps: mm.Apps, ARC: mm.ARC, Cache: mm.Cache, Free: mm.Free})
+		if len(m.memLive) > memLen {
+			m.memLive = m.memLive[len(m.memLive)-memLen:]
+		}
+	}
+
+	m.mu.Unlock()
+	if closed != nil {
+		m.saveMinute(*closed, p.T.Add(-keep))
+	}
 }
 
 func round1(f float64) float64 { return float64(int(f*10+0.5)) / 10 }
@@ -383,7 +399,8 @@ func memory(meminfo, arcstats string) Memory {
 }
 
 // minute folds a live point into the current minute's average.
-func (m *Monitor) minute(p Point) {
+func (m *Monitor) minute(p Point) *Point {
+	var closed *Point
 	t := p.T.Truncate(time.Minute)
 	if !m.minuteOpen.IsZero() && !t.Equal(m.minuteOpen) && len(m.minuteAcc) > 0 {
 		var avg Point
@@ -399,11 +416,12 @@ func (m *Monitor) minute(p Point) {
 		for len(m.minutes) > 0 && m.minutes[0].T.Before(cut) {
 			m.minutes = m.minutes[1:]
 		}
-		m.saveMinute(avg, cut)
+		closed = &avg
 		m.minuteAcc = nil
 	}
 	m.minuteOpen = t
 	m.minuteAcc = append(m.minuteAcc, p)
+	return closed
 }
 
 func (m *Monitor) loadHistory() {
@@ -440,12 +458,10 @@ func (m *Monitor) saveMinute(p Point, cut time.Time) {
 
 // refreshPools maps disks to pools every 30 s.
 func (m *Monitor) refreshPools(ctx context.Context, now time.Time) {
-	m.mu.Lock()
 	due := m.Inventory != nil && now.Sub(m.poolAt) >= 30*time.Second
 	if due {
 		m.poolAt = now
 	}
-	m.mu.Unlock()
 	if !due {
 		return
 	}
@@ -469,9 +485,7 @@ func (m *Monitor) refreshPools(ctx context.Context, now time.Time) {
 			poolOf[d.Name] = "system:" + d.Name
 		}
 	}
-	m.mu.Lock()
 	m.poolOf = poolOf
-	m.mu.Unlock()
 }
 
 var reWhole = regexp.MustCompile(`^(sd[a-z]+|vd[a-z]+|nvme\d+n\d+|xvd[a-z]+)$`)
@@ -592,7 +606,7 @@ type procInfo struct {
 
 func (m *Monitor) scanProcs() []procInfo {
 	dirs, _ := os.ReadDir(m.path("proc"))
-	var out []procInfo
+	out := make([]procInfo, 0, len(dirs))
 	for _, d := range dirs {
 		pid, err := strconv.Atoi(d.Name())
 		if err != nil {
@@ -710,9 +724,9 @@ func (m *Monitor) container(id string) (string, string) {
 func (m *Monitor) procs(dt float64, dtotal uint64, first bool) {
 	ps := m.scanProcs()
 	gpu := m.gpus(ps, dt, first)
-	cur := map[int][3]uint64{}
+	cur := make(map[int][3]uint64, len(ps))
 	groups := map[string]*Proc{}
-	var flat, all []Proc
+	flat, all := make([]Proc, 0, len(ps)), make([]Proc, 0, len(ps))
 	for _, p := range ps {
 		cur[p.pid] = [3]uint64{p.ticks, p.read, p.writ}
 		prev, seen := m.prevProc[p.pid]
@@ -786,11 +800,11 @@ type ContainerUsage struct {
 func (m *Monitor) Containers() map[string]ContainerUsage {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.cur.ctrs == nil {
+	if m.published.ctrs == nil {
 		return nil
 	}
-	out := make(map[string]ContainerUsage, len(m.cur.ctrs))
-	for k, v := range m.cur.ctrs {
+	out := make(map[string]ContainerUsage, len(m.published.ctrs))
+	for k, v := range m.published.ctrs {
 		out[k] = v
 	}
 	return out
@@ -821,13 +835,13 @@ const (
 func (m *Monitor) Snapshot(rng string, view View, sortBy string) Snapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s := Snapshot{At: m.prevAt, Range: rng, CPU: m.cur.cpu, Memory: m.cur.mem, IO: append([]IO{}, m.cur.io...), GPUs: append([]GPU{}, m.cur.gpus...)}
+	s := Snapshot{At: m.published.at, Range: rng, CPU: m.published.cpu, Memory: m.published.mem, IO: append([]IO{}, m.published.io...), GPUs: append([]GPU{}, m.published.gpus...)}
 	switch rng {
 	case "1h", "24h", "7d":
 		span := map[string]time.Duration{"1h": time.Hour, "24h": 24 * time.Hour, "7d": keep}[rng]
 		step := map[string]int{"1h": 1, "24h": 5, "7d": 30}[rng]
 		s.Interval = step * 60
-		s.CPU.Points = bucket(m.minutes, m.prevAt.Add(-span), step)
+		s.CPU.Points = bucket(m.minutes, m.published.at.Add(-span), step)
 	default:
 		s.Range, s.Interval = "live", int(interval.Seconds())
 		s.CPU.Points = append([]Point{}, m.live...)
@@ -840,11 +854,11 @@ func (m *Monitor) Snapshot(rng string, view View, sortBy string) Snapshot {
 	}
 	s.Memory.Points = append([]MemPoint{}, m.memLive...)
 	if view == Tree {
-		s.Procs = tree(m.cur.all, sortBy)
+		s.Procs = tree(m.published.all, sortBy)
 	} else {
-		src := m.cur.groups
+		src := m.published.groups
 		if view == Processes {
-			src = m.cur.flat
+			src = m.published.flat
 		}
 		s.Procs = append([]Proc{}, src...)
 		sortProcs(s.Procs, sortBy)
@@ -886,20 +900,20 @@ func bucket(ps []Point, since time.Time, n int) []Point {
 
 // note explains a high iowait: the busiest pool, and a job using it.
 func (m *Monitor) note() string {
-	if m.cur.cpu.Now.IOWait < 10 {
+	if m.published.cpu.Now.IOWait < 10 {
 		return ""
 	}
 	var busy *IO
-	for i := range m.cur.io {
-		if m.cur.io[i].Kind != "net" && (busy == nil || m.cur.io[i].Busy > busy.Busy) {
-			busy = &m.cur.io[i]
+	for i := range m.published.io {
+		if m.published.io[i].Kind != "net" && (busy == nil || m.published.io[i].Busy > busy.Busy) {
+			busy = &m.published.io[i]
 		}
 	}
-	s := "iowait is " + strconv.Itoa(int(m.cur.cpu.Now.IOWait)) + "%: the CPU is mostly waiting for disks, not busy"
+	s := "iowait is " + strconv.Itoa(int(m.published.cpu.Now.IOWait)) + "%: the CPU is mostly waiting for disks, not busy"
 	if busy != nil && busy.Busy > 20 {
 		s += ". " + busy.Name + "'s disks are " + strconv.Itoa(int(busy.Busy)) + "% busy"
 	}
-	for _, g := range m.cur.groups {
+	for _, g := range m.published.groups {
 		if strings.HasPrefix(g.What, "Packrat job") && (g.Read+g.Write) > 1e6 {
 			s += " (" + g.What + ": " + g.Name + ")"
 			break

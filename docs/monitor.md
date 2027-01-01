@@ -4,6 +4,8 @@ The **System monitor** shows what the CPU, memory, GPU, disks and network are do
 
 It's read-only: it reads `/proc` and `/sys` and runs nothing. It works the same in read-only and managing mode.
 
+When you switch to another browser tab, the monitor and Overview pause their chart requests. They refresh when you return. The NAS keeps collecting samples, and `pkr top` continues to work independently.
+
 ![The system monitor](images/monitor.png)
 
 ## What it shows

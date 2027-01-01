@@ -56,8 +56,18 @@ async function handle(r) {
 	return body;
 }
 
+// signal cancels a read; a page's refresh passes one with a time limit
+// (poll.js).
 async function get(path, signal) {
-	return handle(await fetch(apiPath(path), { signal, headers: { Accept: 'application/json' } }));
+	try {
+		const body = await handle(await fetch(apiPath(path), { signal, headers: { Accept: 'application/json' } }));
+		// canceled while the answer came in: body would be empty
+		signal?.throwIfAborted();
+		return body;
+	} catch (e) {
+		if (signal?.reason?.name === 'TimeoutError') throw new Error('No answer in time. Trying again.');
+		throw e;
+	}
 }
 
 // Every state-changing request carries X-Packrat (CSRF protection).
@@ -140,15 +150,15 @@ export const api = {
 	// from a backup (snapshot restic:…, Phase 13): a review, then a job
 	filesRestorePlan: (place, snapshot, paths, to) => post('/api/v1/files/restore', { place, snapshot, paths, to, plan: true }),
 	filesRestoreApply: (place, snapshot, paths, to, revision) => post('/api/v1/files/restore', { place, snapshot, paths, to, revision }),
-	status: () => get('/api/v1/status'),
-	disks: () => get('/api/v1/disks'),
+	status: (signal) => get('/api/v1/status', signal),
+	disks: (signal) => get('/api/v1/disks', signal),
 	disk: (name) => get(`/api/v1/disks/${encodeURIComponent(name)}`),
-	pools: () => get('/api/v1/pools'),
+	pools: (signal) => get('/api/v1/pools', signal),
 	folders: (path) => get('/api/v1/files/folders?path=' + encodeURIComponent(path)),
 	pool: (id) => get(`/api/v1/pools/${encodeURIComponent(id)}`),
-	throughput: () => get('/api/v1/network/throughput'),
-	netClients: () => get('/api/v1/network/clients'),
-	authState: () => get('/api/v1/auth/state'),
+	throughput: (signal) => get('/api/v1/network/throughput', signal),
+	netClients: (signal) => get('/api/v1/network/clients', signal),
+	authState: (signal) => get('/api/v1/auth/state', signal),
 	login: (username, password, code) => post('/api/v1/auth/login', { username, password, ...(code ? { code } : {}) }),
 	logout: () => post('/api/v1/auth/logout'),
 	mode: () => get('/api/v1/mode'),
@@ -162,7 +172,7 @@ export const api = {
 	applySingleDisk: (opts) => post('/api/v1/singledisk/apply', opts),
 	planCreate: (opts) => post('/api/v1/builder/plan', opts),
 	applyCreate: (opts) => post('/api/v1/builder/apply', opts),
-	monitor: (range = 'live', group = true, sort = 'cpu', tree = false) => get(`/api/v1/monitor?range=${range}&group=${group ? 1 : 0}&sort=${sort}${tree ? '&tree=1' : ''}`),
+	monitor: (range = 'live', group = true, sort = 'cpu', tree = false, signal) => get(`/api/v1/monitor?range=${range}&group=${group ? 1 : 0}&sort=${sort}${tree ? '&tree=1' : ''}`, signal),
 	poolDisks: (pool) => get(`/api/v1/pools/${encodeURIComponent(pool)}/disks`),
 	removeInfo: (pool, disk) => get(`/api/v1/pools/${encodeURIComponent(pool)}/remove/${encodeURIComponent(disk)}`),
 	replaceInfo: (pool, disk) => get(`/api/v1/pools/${encodeURIComponent(pool)}/replace/${encodeURIComponent(disk)}`),
@@ -175,17 +185,17 @@ export const api = {
 	setPoolSpindown: (pool, after_minutes) => post(`/api/v1/pools/${encodeURIComponent(pool)}/spindown`, { after_minutes }),
 	setDiskSpindown: (disk, after_minutes) => post(`/api/v1/disks/${encodeURIComponent(disk)}/spindown`, { after_minutes }),
 	spinDownNow: (disk) => post(`/api/v1/disks/${encodeURIComponent(disk)}/spindown`, {}),
-	maintenance: () => get('/api/v1/maintenance'),
+	maintenance: (signal) => get('/api/v1/maintenance', signal),
 	setSchedule: (change) => post('/api/v1/maintenance/schedule', change),
 	planJob: (req) => post('/api/v1/jobs/plan', req),
 	runJob: (req) => post('/api/v1/jobs', req),
-	job: (id) => get(`/api/v1/jobs/${id}`),
+	job: (id, signal) => get(`/api/v1/jobs/${id}`, signal),
 	jobs: (group, q) => get('/api/v1/jobs?' + qs({ group, q })),
 	jobCounts: () => get('/api/v1/jobs?counts=1'),
 	cancelJob: (id) => post(`/api/v1/jobs/${id}/cancel`),
 	dismissJob: (id) => post(`/api/v1/jobs/${id}/dismiss`),
 	dismissJobs: () => post('/api/v1/jobs/dismiss'),
-	notifications: () => get('/api/v1/notifications'),
+	notifications: (signal) => get('/api/v1/notifications', signal),
 	saveChannel: (c) => post('/api/v1/notifications/channel', c),
 	enableChannel: (kind, enabled) => post(`/api/v1/notifications/channel/${kind}/enable`, { enabled }),
 	removeChannel: (kind) => post(`/api/v1/notifications/channel/${kind}/remove`),
@@ -199,7 +209,7 @@ export const api = {
 	pauseNotify: (minutes) => post('/api/v1/notifications/pause', { minutes }),
 	alerts: (limit = 200, before = 0) => get(`/api/v1/alerts?limit=${limit}${before ? `&before=${before}` : ''}`),
 	dismissAlert: (id) => post(`/api/v1/alerts/${id}/dismiss`, {}),
-	kernel: () => get('/api/v1/system/kernel'),
+	kernel: (signal) => get('/api/v1/system/kernel', signal),
 	datasets: (pool) => get(`/api/v1/datasets?pool=${encodeURIComponent(pool)}`),
 	snapshots: (name) => get(`/api/v1/datasets/snapshots?name=${encodeURIComponent(name)}`),
 	planDataset: (q) => post('/api/v1/datasets/plan', q),
@@ -253,7 +263,7 @@ export const api = {
 	planSnapshotRemove: (q) => post('/api/v1/snapshots/remove/plan', q),
 	applySnapshotRemove: (q) => post('/api/v1/snapshots/remove/apply', q),
 	// Overview › Apps (owner, 2026-12-13)
-	apps: () => get('/api/v1/apps').then((r) => ({ ...r, apps: (r.apps ?? []).map((a) => ({ ...a, icon_url: a.icon_url ? apiPath(a.icon_url) : a.icon_url })) })),
+	apps: (signal) => get('/api/v1/apps', signal).then((r) => ({ ...r, apps: (r.apps ?? []).map((a) => ({ ...a, icon_url: a.icon_url ? apiPath(a.icon_url) : a.icon_url })) })),
 	appCandidates: () => get('/api/v1/apps/candidates'),
 	addApp: (q) => post('/api/v1/apps/add', q),
 	setApp: (q) => post('/api/v1/apps/set', q),
@@ -261,7 +271,7 @@ export const api = {
 	orderApps: (ids) => post('/api/v1/apps/order', { ids }),
 	renameAppGroup: (from, to) => post('/api/v1/apps/group', { from, to }),
 	uploadAppIcon: (id, file) => postFile(`/api/v1/apps/${encodeURIComponent(id)}/icon`, file),
-	docker: () => get('/api/v1/docker'),
+	docker: (signal) => get('/api/v1/docker', signal),
 	dockerBrief: () => get('/api/v1/docker?brief=1'),
 	dockerResources: () => get('/api/v1/docker/resources'),
 	planDockerResource: (q) => post('/api/v1/docker/resources/plan', q),
@@ -291,31 +301,31 @@ export const api = {
 	davPasswords: (user) => get(`/api/v1/accounts/${encodeURIComponent(user)}/webdav`),
 	addDavPassword: (user, name) => post(`/api/v1/accounts/${encodeURIComponent(user)}/webdav`, { name }),
 	removeDavPassword: (user, name) => post(`/api/v1/accounts/${encodeURIComponent(user)}/webdav/remove`, { name }),
-	firewall: () => get('/api/v1/firewall'),
+	firewall: (signal) => get('/api/v1/firewall', signal),
 	firewallPlan: (q) => post('/api/v1/firewall/plan', q),
-	tailscale: () => get('/api/v1/tailscale'),
-	wireguard: () => get('/api/v1/wireguard'),
+	tailscale: (signal) => get('/api/v1/tailscale', signal),
+	wireguard: (signal) => get('/api/v1/wireguard', signal),
 	wireguardPlan: (q) => post('/api/v1/wireguard/plan', q),
 	wireguardApply: (q) => post('/api/v1/wireguard/apply', q),
-	wgConnections: () => get('/api/v1/wireguard/connections'),
+	wgConnections: (signal) => get('/api/v1/wireguard/connections', signal),
 	wgConnPlan: (q) => post('/api/v1/wireguard/connections/plan', q),
 	wgConnApply: (q) => post('/api/v1/wireguard/connections/apply', q),
-	proxy: () => get('/api/v1/proxy'),
+	proxy: (signal) => get('/api/v1/proxy', signal),
 	proxyPlan: (q) => post('/api/v1/proxy/plan', q),
 	proxyApply: (q) => post('/api/v1/proxy/apply', q),
 	proxyDNS: (q) => post('/api/v1/proxy/dns', q),
 	proxyPeople: () => get('/api/v1/proxy/people'),
 	proxyRenew: (name) => post('/api/v1/proxy/renew', { name }),
-	ddns: () => get('/api/v1/ddns'),
+	ddns: (signal) => get('/api/v1/ddns', signal),
 	ddnsSet: (q) => post('/api/v1/ddns', q),
 	ddnsUpdate: () => post('/api/v1/ddns/update'),
 	ddnsOff: () => post('/api/v1/ddns/off'),
 	tailscalePlan: (q) => post('/api/v1/tailscale/plan', q),
 	tailscaleApply: (q) => post('/api/v1/tailscale/apply', q),
-	zerotier: () => get('/api/v1/zerotier'),
+	zerotier: (signal) => get('/api/v1/zerotier', signal),
 	zerotierPlan: (q) => post('/api/v1/zerotier/plan', q),
 	zerotierApply: (q) => post('/api/v1/zerotier/apply', q),
-	netbird: () => get('/api/v1/netbird'),
+	netbird: (signal) => get('/api/v1/netbird', signal),
 	netbirdPlan: (q) => post('/api/v1/netbird/plan', q),
 	netbirdApply: (q) => post('/api/v1/netbird/apply', q),
 	beszel: () => get('/api/v1/beszel'),
@@ -326,12 +336,12 @@ export const api = {
 	beszelLog: () => get('/api/v1/beszel/log'),
 	beszelPlan: (q) => post('/api/v1/beszel/plan', q),
 	beszelApply: (q) => post('/api/v1/beszel/apply', q),
-	pangolin: () => get('/api/v1/pangolin'),
+	pangolin: (signal) => get('/api/v1/pangolin', signal),
 	pangolinLog: () => get('/api/v1/pangolin/log'),
 	pangolinPlan: (q) => post('/api/v1/pangolin/plan', q),
 	pangolinApply: (q) => post('/api/v1/pangolin/apply', q),
 	firewallApply: (q) => post('/api/v1/firewall/apply', q),
-	network: () => get('/api/v1/network'),
+	network: (signal) => get('/api/v1/network', signal),
 	planNetwork: (q) => post('/api/v1/network/plan', q),
 	applyNetwork: (q) => post('/api/v1/network/apply', q),
 	confirmNetwork: (token) => post('/api/v1/network/confirm', { token }),
@@ -378,7 +388,7 @@ export const api = {
 	setAppearance: (theme, fonts) => post('/api/v1/appearance', { theme, fonts }),
 	// linked systems (owner, 2026-12-14): always this NAS's own, never a
 	// linked system's (a window of one can't manage links)
-	systems: (check = false) => get(`/api/v1/systems${check ? '?check=1' : ''}`),
+	systems: (check = false, signal) => get(`/api/v1/systems${check ? '?check=1' : ''}`, signal),
 	systemCode: (access) => post('/api/v1/systems/code', { access }),
 	cancelSystemCode: () => post('/api/v1/systems/code/cancel'),
 	checkSystem: (url, code) => post('/api/v1/systems/check', { url, code }),

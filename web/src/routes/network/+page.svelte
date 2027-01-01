@@ -1,4 +1,5 @@
 <script>
+	import { poll } from '#lib/poll.js';
 	// Network (owner 2026-12-12: the Backups / Jobs layout, design
 	// NetworkSplit.dc.html): one list on the left (Interfaces, Protection,
 	// Remote access, Services) and the picked item, or a summary, on the right;
@@ -37,9 +38,9 @@
 	let ts = $state(null), zt = $state(null), nb = $state(null), pg = $state(null), wg = $state(null), wc = $state(null), dd = $state(null), px = $state(null), clients = $state(null);
 	let show = $state(page.url.searchParams.get('show') ?? ''), filter = $state('all'), q = $state(''), detailEl = $state(null);
 
-	async function load() {
+	async function load(signal) {
 		try {
-			const [o, s, st] = await Promise.all([api.network(), api.authState(), api.status()]);
+			const [o, s, st] = await Promise.all([api.network(signal), api.authState(signal), api.status(signal)]);
 			ov = o; mode = s.mode; host = st.hostname ?? ''; error = '';
 			// without NetworkManager the ports come from System, refreshed with
 			// the network state (#246)
@@ -47,12 +48,15 @@
 			if (show.startsWith('if:') && !o.interfaces.some((i) => 'if:' + i.name === show)) choose('');
 			else if (show.startsWith('if:') && sel !== show.slice(3)) pick(show.slice(3));
 			if (o.pending?.state !== 'applying' && o.pending?.state !== 'waiting') { token = ''; sessionStorage.removeItem('packrat-net-token'); }
-		} catch (e) { error = e.message; }
+		} catch (e) {
+			// no answer while a change counts down is expected (#470)
+			if (!pending || left === 0 || e.status) error = e.message;
+		}
 	}
-	async function traffic() { try { mon = await api.monitor(); } catch { /* the list shows no traffic */ } }
+	async function traffic(signal) { try { mon = await api.monitor('live', true, 'cpu', false, signal); } catch { /* the list shows no traffic */ } }
 	// what the list shows of the rest; each panel loads its own details
-	async function others() {
-		const [a, b, c, d, e, f, g, h, i, j] = await Promise.allSettled([api.firewall(), api.tailscale(), api.wireguard(), api.wgConnections(), api.ddns(), api.proxy(), api.netClients(), api.zerotier(), api.netbird(), api.pangolin()]);
+	async function others(signal) {
+		const [a, b, c, d, e, f, g, h, i, j] = await Promise.allSettled([api.firewall(signal), api.tailscale(signal), api.wireguard(signal), api.wgConnections(signal), api.ddns(signal), api.proxy(signal), api.netClients(signal), api.zerotier(signal), api.netbird(signal), api.pangolin(signal)]);
 		if (a.status === 'fulfilled') fw = a.value;
 		if (b.status === 'fulfilled') ts = b.value;
 		if (c.status === 'fulfilled') wg = c.value;
@@ -66,11 +70,14 @@
 	}
 	onMount(() => {
 		token = sessionStorage.getItem('packrat-net-token') ?? '';
-		load(); traffic(); others();
 		const t = setInterval(() => { now = Date.now(); }, 1000);
-		const r = setInterval(() => { if (!document.hidden) { if ((!plan && !planning) || pending) load(); traffic(); } }, 4000);
-		const o = setInterval(() => { if (!document.hidden) others(); }, 15000);
-		return () => { clearInterval(t); clearInterval(r); clearInterval(o); };
+		// A slow service must not queue more requests or hold up traffic
+		// and pending network change checks.
+		const hidden = () => document.hidden;
+		const state = poll(load, () => 4000, () => hidden() || ((plan || planning) && !pending));
+		const rates = poll(traffic, () => 4000, hidden);
+		const services = poll(others, () => 15000, hidden);
+		return () => { clearInterval(t); state(); rates(); services(); };
 	});
 	$effect(() => {
 		const on = (e) => { mode = e.detail; };

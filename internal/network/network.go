@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -256,7 +257,77 @@ func (m *Manager) Overview(ctx context.Context) (*Overview, error) {
 		return nil, err
 	}
 	st.ov.Pending = m.status()
+	if st.ov.Pending != nil {
+		st.ov.Pending = m.settle(ctx, st)
+	}
 	return st.ov, nil
+}
+
+// settings is what a rollback must bring back: every profile, and how each
+// port is set up and runs. An address from DHCP isn't compared, as it may
+// be a new one, only that there is one.
+type settings struct {
+	profiles map[string]profile
+	ports    map[string]port
+}
+
+type port struct {
+	kind, uuid, memberOf, static string
+	connected, hasAddress        bool
+	mtu                          int
+}
+
+func (st *state) settings() *settings {
+	s := &settings{profiles: st.profiles, ports: map[string]port{}}
+	for _, i := range st.ov.Interfaces {
+		v := port{kind: i.Kind, uuid: i.UUID, memberOf: i.MemberOf, connected: strings.HasPrefix(i.State, "connected"), hasAddress: len(i.Addresses) > 0, mtu: i.MTUNow}
+		if i.Mode == "static" && slices.Contains(i.Addresses, i.Address) {
+			v.static = i.Address
+		}
+		s.ports[i.Name] = v
+	}
+	return s
+}
+
+// settleFor is how long after the deadline a change still shows as
+// waiting, with no time left: NetworkManager may be putting it back.
+const settleFor = 20 * time.Second
+
+// settle looks whether a change that wasn't confirmed in time was put back:
+// it says so only when NetworkManager has let go of the checkpoint and the
+// settings are what they were before (#469, and #307).
+func (m *Manager) settle(ctx context.Context, st *state) *Pending {
+	m.mu.Lock()
+	p := m.pending
+	if p == nil || !p.expired {
+		defer m.mu.Unlock()
+		if p == nil {
+			return nil
+		}
+		return m.view(p)
+	}
+	before, ck := p.before, p.checkpoint
+	m.mu.Unlock()
+	back := before != nil && st.ov.Handled && reflect.DeepEqual(before, st.settings()) && m.released(ctx, ck)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p.expired && back {
+		p.State, p.Error, p.expired = "rolled-back", "", false
+		p.Log = append(p.Log, "Checked: the old settings are back.")
+	}
+	v := m.view(p)
+	if p.expired && m.now().Sub(p.Deadline) < settleFor {
+		v.State, v.Error, v.Left = "waiting", "", 0
+	}
+	return v
+}
+
+// released: NetworkManager no longer holds the checkpoint. False when it
+// can't be told.
+func (m *Manager) released(ctx context.Context, ck string) bool {
+	out, err := m.Host.Run(ctx, "busctl", "get-property", nm, nmPath, nm, "Checkpoints")
+	f := strings.Fields(string(out))
+	return err == nil && len(f) >= 2 && f[0] == "ao" && !slices.Contains(f[2:], `"`+ck+`"`)
 }
 
 func (m *Manager) read(ctx context.Context) (*state, error) {
@@ -997,6 +1068,10 @@ type pending struct {
 	token      string
 	checkpoint string
 	ended      time.Time
+	// before: the settings the change started from. expired: not confirmed
+	// in time, and not seen to be put back yet (settle).
+	before  *settings
+	expired bool
 	// move: the restore timer stands in for the checkpoint; moveFrom is
 	// the old setup (ifupdown, netplan).
 	move     bool
@@ -1034,7 +1109,7 @@ func (m *Manager) status() *Pending {
 		if p.move {
 			p.Log = append(p.Log, "Not kept in time: the restore timer put the old network setup back.")
 		} else {
-			p.State = "failed"
+			p.State, p.expired = "failed", true
 			p.Error = "The confirmation expired. NetworkManager should roll back automatically. Check connectivity and the current settings."
 			p.Log = append(p.Log, p.Error)
 		}
@@ -1091,11 +1166,20 @@ func (m *Manager) Apply(ctx context.Context, q Request) (*Result, error) {
 	if q.Revision != pl.Revision {
 		return nil, ErrStale
 	}
+	// what to compare with if it isn't confirmed; without it, Packrat just
+	// can't say the old settings are back
+	var before *settings
+	if pl.Action != "move" {
+		if st, err := m.read(ctx); err == nil && st.ov.Handled {
+			before = st.settings()
+		}
+	}
 	summary := pl.Interface
 	for _, c := range pl.Changes {
 		summary += " · " + c.Label + " " + c.After
 	}
 	m.mu.Lock()
+	p.before = before
 	p.Summary, p.NewAddress, p.Deadline = summary, pl.NewAddress, m.now().Add(m.rollback())
 	if pl.Action == "move" {
 		p.Summary = "Move to NetworkManager · " + pl.Interface
@@ -1296,8 +1380,11 @@ func (m *Manager) keep(ctx context.Context, allowed func(*pending) error) (*Pend
 		return nil, inputErr("the change is still being applied: try again in a moment")
 	case "waiting":
 	default:
-		v := m.view(p)
+		v, expired := m.view(p), p.expired
 		m.mu.Unlock()
+		if expired {
+			return v, inputErr("too late: the change wasn't confirmed in time")
+		}
 		return v, inputErr("too late: the old settings are back (%s)", p.State)
 	}
 	ck := p.checkpoint

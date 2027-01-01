@@ -397,6 +397,50 @@ func (s *slowNM) Run(ctx context.Context, name string, args ...string) ([]byte, 
 }
 
 // #112: two confirmations at once both report the change kept.
+// Not confirmed in time: the old settings are back only once they are seen
+// to be, and NetworkManager let go of the checkpoint (#469).
+func TestExpiredIsChecked(t *testing.T) {
+	m, f := setup(t)
+	ctx := context.Background()
+	now := m.Now()
+	m.Now = func() time.Time { return now }
+	const held = "busctl get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.NetworkManager Checkpoints"
+	show := "nmcli -t -f " + profileFields + " connection show uuid " + eth1
+	old := f.Commands[show]
+	q := Request{Action: "set", Interface: "eth1", Mode: "static", Address: "192.168.122.30/24"}
+	pl, _ := m.Plan(ctx, q)
+	q.Revision = pl.Revision
+	res, err := m.Apply(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	see := func(what, state string) {
+		t.Helper()
+		ov, err := m.Overview(ctx)
+		if err != nil || ov.Pending == nil || ov.Pending.State != state || (ov.Pending.Error != "") != (state == "failed") || ov.Pending.Left != 0 {
+			t.Errorf("%s: %+v %v, want %s", what, ov.Pending, err, state)
+		}
+	}
+	f.Commands[show] = "profile-" + eth1 + "-static.txt" // the change is in place
+	f.Commands[held] = "checkpoints-held.txt"
+	now = now.Add(61 * time.Second)
+	see("just expired", "waiting")
+	if _, err := m.Confirm(ctx, res.Pending.Token); !errors.Is(err, ErrInput) || strings.Contains(err.Error(), "are back") {
+		t.Errorf("late confirm: %v", err)
+	}
+	now = now.Add(settleFor)
+	see("never put back", "failed")
+	f.Commands[show] = old
+	see("settings back, checkpoint still held", "failed")
+	f.Commands[held] = "checkpoints-none.txt"
+	f.Commands[show] = "profile-" + eth1 + "-static.txt"
+	see("checkpoint gone, settings not back", "failed")
+	f.Commands[show] = old
+	see("put back", "rolled-back")
+	f.Exit[held] = 1 // and it isn't asked again
+	see("afterwards", "rolled-back")
+}
+
 func TestOverlappingConfirmations(t *testing.T) {
 	m, f := setup(t)
 	ctx := context.Background()

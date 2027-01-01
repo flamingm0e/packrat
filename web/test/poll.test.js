@@ -33,3 +33,26 @@ test('poll fetches nothing while paused, and carries on after', async () => {
 	assert.equal(n, 1);
 	stop();
 });
+
+test('a slow refresh cannot overlap the next poll or restart after cleanup', async () => {
+	const gate = Promise.withResolvers();
+	let runs = 0;
+	const stop = poll(async () => { runs++; await gate.promise; }, () => 1);
+	await sleep(20);
+	assert.equal(runs, 1);
+	stop();
+	gate.resolve();
+	await sleep(20);
+	assert.equal(runs, 1);
+});
+
+test('poll cancels a run that is never answered, and runs again', async () => {
+	let runs = 0;
+	const stop = poll((signal) => {
+		runs++;
+		return runs > 1 ? undefined : new Promise((done) => signal.addEventListener('abort', done));
+	}, () => 20, () => false, 30);
+	await sleep(150);
+	stop();
+	assert.ok(runs > 1, `${runs} runs`);
+});

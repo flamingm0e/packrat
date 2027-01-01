@@ -216,6 +216,32 @@ func (m *Monitor) gpuName(driver, id string) string {
 	return name
 }
 
+// drmFiles needs only the descriptor numbers. Read them in bounded
+// batches without sorting or constructing a DirEntry for every socket.
+func (m *Monitor) drmFiles(base string) []string {
+	dir := m.path(base + "/fd")
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var files []string
+	for {
+		names, err := f.Readdirnames(128)
+		for _, name := range names {
+			if to, e := os.Readlink(dir + "/" + name); e == nil && strings.HasPrefix(to, "/dev/dri/") {
+				files = append(files, base+"/fdinfo/"+name)
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	// Keep the same order for clients with several open descriptors.
+	sort.Strings(files)
+	return files
+}
+
 // gpuFiles is the fdinfo paths of each process's open GPU files.
 func (m *Monitor) gpuFiles(ps []procInfo, now time.Time) map[int][]string {
 	all := m.gpuFDs == nil || now.Sub(m.gpuFDAt) >= gpuFDEvery
@@ -231,12 +257,7 @@ func (m *Monitor) gpuFiles(ps []procInfo, now time.Time) map[int][]string {
 		base := "proc/" + strconv.Itoa(p.pid)
 		var files []string
 		if p.pid != 2 && p.ppid != 2 { // kernel threads have no open files
-			fds, _ := os.ReadDir(m.path(base + "/fd"))
-			for _, fd := range fds {
-				if to, err := os.Readlink(m.path(base + "/fd/" + fd.Name())); err == nil && strings.HasPrefix(to, "/dev/dri/") {
-					files = append(files, base+"/fdinfo/"+fd.Name())
-				}
-			}
+			files = m.drmFiles(base)
 		}
 		next[p.pid] = files
 	}

@@ -21,7 +21,7 @@
 	import { apps, app, sectionOf, appOfPath, migrate, load, save, defaults, lastUser, USER_APPS, toNas, fromNas, unsynced, markSynced } from '#lib/desktop/apps.js';
 	import { pop, toRail } from '#lib/desktop/motion.js';
 	import ShutdownDialog from '#lib/ShutdownDialog.svelte';
-	import { poll } from '#lib/poll.js';
+	import { poll, visiblePoll } from '#lib/poll.js';
 	import { mbps, pct } from '#lib/format.js';
 
 	// Each user's own settings. The page starts with this browser's copy of
@@ -105,18 +105,18 @@
 		const m = Math.round((Date.now() - new Date(t)) / 60000);
 		return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
 	}
-	async function refresh() {
+	async function refresh(signal) {
 		try {
-			auth = await api.authState();
+			auth = await api.authState(signal);
 			if (auth.user && (auth.user !== who.user || auth.role !== who.role)) {
 				who = { user: auth.user, role: auth.role };
 				prefs = load(who.user, who.role);
 			}
 			if (auth.user && loadedFor !== `${who.role}:${who.user}`) fromNAS();
 			// share users have no alerts to see (Notifications is for admins)
-			if (auth.role !== 'user') alerts = ((await api.notifications().catch(() => null))?.open ?? []).filter((a) => !a.dismissed).length;
+			if (auth.role !== 'user') alerts = ((await api.notifications(signal).catch(() => null))?.open ?? []).filter((a) => !a.dismissed).length;
 			// linked systems (owner, 2026-12-14): this NAS asks each one every 30 s
-			if (auth.role !== 'user') { const x = await api.systems().catch(() => null); if (x) { links = x.links ?? []; linksLoaded = true; } }
+			if (auth.role !== 'user') { const x = await api.systems(false, signal).catch(() => null); if (x) { links = x.links ?? []; linksLoaded = true; } }
 		} catch { /* the layout sends to login */ }
 	}
 	// Share users (owner, 2026-12-14): Files, their shares and shortcuts of
@@ -133,7 +133,7 @@
 	function deleteMyCut(c) { prefs.myCuts = (prefs.myCuts ?? []).filter((x) => x.id !== c.id); }
 	function newShortcut() { if (isUser) { myCut = null; myOpen = true; } else { editApp = null; newSc = true; } }
 	function editShortcut(a) { if (a.mine) { myCut = a; myOpen = true; } else { editApp = a; newSc = true; } }
-	$effect(() => { refresh(); const t = setInterval(refresh, 30000); return () => clearInterval(t); });
+	$effect(() => { return visiblePoll(refresh, 30000); });
 	$effect(() => { const t = setInterval(() => (now = new Date()), 15000); return () => clearInterval(t); });
 
 	// Menus on the rail: the launcher, the system switcher, alerts, the avatar.

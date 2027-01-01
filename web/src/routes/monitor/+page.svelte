@@ -1,4 +1,5 @@
 <script>
+	import { visiblePoll } from '#lib/poll.js';
 	// System monitor (issue #74; design: Monitor.dc.html, PhoneMonitor.dc.html).
 	// Read-only: what uses the CPU, memory, disks and network, by service,
 	// container and job; GPUs, and the processes as a tree (owner, 2026-12-24).
@@ -8,9 +9,9 @@
 
 	let s = $state(null), error = $state(''), range = $state('live'), grouped = $state(true), asTree = $state(false), sort = $state('cpu');
 	const tree = $derived(!grouped && asTree);
-	async function load() {
+	async function load(signal) {
 		try {
-			s = await api.monitor(range, grouped, sort, tree);
+			s = await api.monitor(range, grouped, sort, tree, signal);
 			error = '';
 		} catch (e) {
 			error = e.message;
@@ -18,9 +19,7 @@
 	}
 	$effect(() => {
 		range; grouped; sort; tree;
-		load();
-		const t = setInterval(load, range === 'live' ? 2000 : 60000);
-		return () => clearInterval(t);
+		return visiblePoll(load, range === 'live' ? 2000 : 60000);
 	});
 	const RANGES = [['live', 'Live'], ['1h', '1 h'], ['24h', '24 h'], ['7d', '7 d']];
 	const total = (p) => (p ? Math.round(p.user + p.system + p.iowait) : 0);

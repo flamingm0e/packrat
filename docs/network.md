@@ -78,6 +78,8 @@ Kept: the new settings stay.
 
 Before it changes anything, Packrat makes a NetworkManager **checkpoint** with a 60-second timeout, then changes the profiles. If the change isn't confirmed within those 60 seconds, **NetworkManager itself** puts every profile and port back as it was, even if Packrat or your browser are gone. Packrat reserves the last five seconds for rollback. If the commands run out of time, it stops applying changes and requests rollback. If the checkpoint expired or rollback could not be confirmed, check connectivity and the current addresses before trying again.
 
+When the time is up, Packrat compares the settings with what they were before the change, and says that the old settings are back only when they match. If it can't tell, it says so: check the settings yourself. After a change that moved the address, the page at the old address may need up to half a minute to answer again.
+
 Only one change waits at a time. While NetworkManager holds a checkpoint for another change, Packrat refuses to apply a new one, so the first never loses its rollback: that is a change of Packrat's own that isn't kept or undone yet (also one made just before packratd restarted, which the page no longer shows), or one made in another tool such as Cockpit. It's over within a few minutes at most; apply again then.
 
 How you confirm depends on where you are:

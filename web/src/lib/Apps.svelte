@@ -1,4 +1,5 @@
 <script>
+	import { visiblePoll } from '#lib/poll.js';
 	// Overview › Apps (owner, 2026-12-13; design OverviewApps*.dc.html):
 	// tiles for the Docker containers the admin picked and for shortcuts,
 	// in groups, each with its app's icon (downloaded from dashboard-icons
@@ -10,10 +11,10 @@
 
 	let list = $state(null), error = $state(''), q = $state(''), edit = $state(false), busy = $state(false), note = $state('');
 
-	async function load() {
-		try { list = await api.apps(); error = ''; } catch (e) { error = e.message; }
+	async function load(signal) {
+		try { list = await api.apps(signal); error = ''; } catch (e) { error = e.message; }
 	}
-	$effect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); });
+	$effect(() => { return visiblePoll(load, 30000); });
 
 	const apps = $derived(list?.apps ?? []);
 	const groupNames = $derived([...new Set(apps.map((a) => a.group))]);

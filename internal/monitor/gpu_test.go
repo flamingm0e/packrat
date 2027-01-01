@@ -149,3 +149,20 @@ func TestTree(t *testing.T) {
 		}
 	}
 }
+
+func TestDRMFiles(t *testing.T) {
+	m := Monitor{Root: t.TempDir()}
+	openGPU(t, m.Root, 101, "9", "")
+	for i := 10; i < 310; i++ {
+		if err := os.Symlink("socket:[123]", m.path("proc/101/fd/"+itoa(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	openGPU(t, m.Root, 101, "311", "")
+	if got := strings.Join(m.drmFiles("proc/101"), ","); got != "proc/101/fdinfo/311,proc/101/fdinfo/9" {
+		t.Fatal(got)
+	}
+	if got := m.drmFiles("proc/102"); len(got) != 0 {
+		t.Fatal(got)
+	}
+}

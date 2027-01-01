@@ -13,7 +13,7 @@ import (
 	"packrat/internal/inventory"
 )
 
-func write(t *testing.T, root, p, s string) {
+func write(t testing.TB, root, p, s string) {
 	t.Helper()
 	full := filepath.Join(root, p)
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -25,7 +25,7 @@ func write(t *testing.T, root, p, s string) {
 }
 
 // proc writes a process: comm, ppid, ticks, rss pages, io, cgroup.
-func proc(t *testing.T, root string, pid, ppid int, comm string, ticks int, rd, wr int, cg string) {
+func proc(t testing.TB, root string, pid, ppid int, comm string, ticks int, rd, wr int, cg string) {
 	f := make([]string, 22)
 	for i := range f {
 		f[i] = "0"
@@ -220,5 +220,22 @@ func TestMemoryHistory(t *testing.T) {
 	p := pts[len(pts)-1]
 	if p.ARC != 15032385536 || p.Free != 4194304*1024 || p.Cache != 4194304*1024 || p.Apps <= 0 {
 		t.Errorf("point = %+v", p)
+	}
+}
+
+// BenchmarkProcessSample includes the fixture reads, grouping and ranking.
+func BenchmarkProcessSample(b *testing.B) {
+	m := Monitor{Root: b.TempDir()}
+	for i := 100; i < 1100; i++ {
+		proc(b, m.Root, i, 1, "worker", 0, 1, 2, "/system.slice/service"+itoa(i%60)+".service")
+	}
+	m.procs(2, 400, true)
+	if len(m.cur.all) != 1000 {
+		b.Fatal(len(m.cur.all))
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		m.procs(2, 400, false)
 	}
 }
