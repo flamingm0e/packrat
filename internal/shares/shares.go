@@ -33,6 +33,7 @@ import (
 	"packrat/internal/signin"
 	"packrat/internal/steps"
 	"packrat/internal/sys"
+	"packrat/internal/treeacl"
 	"packrat/internal/tz"
 )
 
@@ -54,6 +55,10 @@ type Manager struct {
 	Hostname func() string
 	LAN      func() string
 	Now      func() time.Time
+	// Lookup finds a user or @group on the system (nil: the accounts there)
+	Lookup func(name string) (treeacl.Who, error)
+	// SavedDir keeps the permissions from before (inside.go; "": treeacl.Dir)
+	SavedDir string
 	// WebPort is packratd's HTTPS port, where WebDAV is served (0: 8484).
 	WebPort int
 	mu      sync.Mutex
@@ -689,7 +694,10 @@ type Plan struct {
 	Unknown  []string `json:"unknown,omitempty"`
 	Global   []string `json:"global,omitempty"`
 	Revision string   `json:"revision"`
-	ops      []op
+	// Inside says what is in the folder already that the access doesn't
+	// reach (LookInside; not part of the revision).
+	Inside []string `json:"inside,omitempty"`
+	ops    []op
 	// after: steps once the shares are live, best effort (taking adopted
 	// shares out of Samba's registry and /etc/exports.d)
 	after  []op
@@ -1254,7 +1262,7 @@ func (b *builder) create(q Request) error {
 		if _, err := b.m.Host.ModTime(q.Path); err != nil {
 			b.run("mkdir", "-p", q.Path)
 		} else if fstype != "fuse.rclone" {
-			b.pl.Notes = append(b.pl.Notes, "The folder already exists. Packrat sets the permissions of the folder itself; files already in it keep theirs.")
+			b.pl.Notes = append(b.pl.Notes, "The folder already exists. Packrat sets the permissions of the folder itself; what is already in it keeps its own.")
 		}
 		if source == "" || (fstype != "zfs" && !strings.HasPrefix(fstype, "fuse") && strings.Count(q.Path, "/") <= 1) {
 			b.pl.Warnings = append(b.pl.Warnings, "This folder doesn't seem to be in a pool. Check that it isn't on the system disk.")
@@ -1616,7 +1624,7 @@ func (b *builder) set(q Request) error {
 		was := old.Access["everyone"]
 		if old.Adopted && len(old.SMB.Raw) > 0 {
 			was = "-" // Packrat hasn't set this folder's permissions yet
-			b.pl.Notes = append(b.pl.Notes, "Packrat sets the folder's permissions for the first time: files already in it keep theirs.")
+			b.pl.Notes = append(b.pl.Notes, "Packrat sets the folder's permissions for the first time: what is already in it keeps its own.")
 		}
 		if fstype == "fuse.rclone" {
 			b.pl.Notes = append(b.pl.Notes, rcloneNote)

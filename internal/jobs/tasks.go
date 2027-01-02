@@ -837,7 +837,7 @@ func unitLines(out, unit string, snapraid bool) []string {
 }
 
 // logLines drops the progress tags kept for polling (snapraid's run:…,
-// a replication's "progress N" and "sofar 1.2 GiB").
+// a replication's "progress N", a share's access job's "progress N%" and "sofar 1.2 GiB").
 func logLines(lines []string) []string {
 	var out []string
 	for _, l := range lines {
@@ -849,7 +849,7 @@ func logLines(lines []string) []string {
 	return out
 }
 
-var reReplProgress = regexp.MustCompile(`^(progress [0-9]+(\.[0-9]+)?|sofar [0-9.]+ [KMGTP]?i?B)$`)
+var reReplProgress = regexp.MustCompile(`^(progress [0-9]+(\.[0-9]+)?%?|sofar [0-9.]+ [KMGTP]?i?B)$`)
 
 func minutes(m int) string {
 	if m < 60 {

@@ -19,6 +19,10 @@ var Groups = [][2]string{{"storage", "Storage"}, {"backups", "Backups"}, {"sync"
 var systemTasks = []string{"install-tools", "install-tailscale", "remove-tailscale", "install-zerotier", "remove-zerotier",
 	"install-netbird", "remove-netbird", "install-newt", "install-beszel", "install-wireguard", "install-caddy", "install-signin"}
 
+// ShareAccess is the task of a job that gives a share's access to what is
+// inside it, or takes that back.
+const ShareAccess = "share-access"
+
 // Group is where a job comes from: storage (pool maintenance, SMART),
 // backups (snapshot plans, restic, replication), sync (sync jobs), disks (add, replace,
 // remove), files (copies from Files, moved stacks), system (updates, storage tools).
@@ -31,7 +35,7 @@ func Group(j *Job) string {
 		return "sync"
 	case j.Kind == "update" || j.Kind == "recovery" || slices.Contains(systemTasks, j.Task):
 		return "system"
-	case j.Task == "copy-files" || slices.Contains(StackTasks, j.Task):
+	case j.Task == "copy-files" || j.Task == ShareAccess || slices.Contains(StackTasks, j.Task):
 		return "files"
 	case j.Kind == "disk":
 		return "disks"
@@ -47,7 +51,7 @@ var groupSQL = `CASE
  WHEN json_extract(data,'$.kind') IN ('snapshot','replication') OR substr(json_extract(data,'$.pool'),1,7)='restic-' THEN 'backups'
  WHEN json_extract(data,'$.kind')='rsync' THEN 'sync'
  WHEN json_extract(data,'$.kind') IN ('update','recovery') OR json_extract(data,'$.task') IN ('` + strings.Join(systemTasks, "','") + `') THEN 'system'
- WHEN json_extract(data,'$.task')IN ('copy-files','` + strings.Join(StackTasks, "','") + `') THEN 'files'
+ WHEN json_extract(data,'$.task')IN ('copy-files','share-access','` + strings.Join(StackTasks, "','") + `') THEN 'files'
  WHEN json_extract(data,'$.kind')='disk' THEN 'disks'
  ELSE 'storage' END`
 
@@ -78,6 +82,9 @@ func From(j *Job) (string, string) {
 	case "files":
 		if slices.Contains(StackTasks, j.Task) {
 			return "Docker", "/docker"
+		}
+		if j.Task == ShareAccess {
+			return "Shares", "/shares"
 		}
 		return "Files", "/files"
 	case "disks":

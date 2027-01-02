@@ -8,7 +8,7 @@
 	import { size } from '#lib/format.js';
 
 	// cp: { step: pick | review | copying | done, place, paths, to, sub, job, msg, error }
-	let { cp = $bindable(), places, busy = false, engine, onreview, onremote, oncancel, onclose, onopen } = $props();
+	let { cp = $bindable(), places, hidden = false, busy = false, engine, onreview, onremote, oncancel, onclose, onopen } = $props();
 
 	const all = $derived([...places.shares, ...(places.pools ?? []), ...(places.disks ?? []), ...places.remotes]);
 	const from = $derived(all.find((p) => p.id === cp.place));
@@ -29,7 +29,7 @@
 	async function list(to, sub) {
 		const s = ++seq;
 		loading = true; listErr = '';
-		try { const r = await api.filesList(to, sub); if (s === seq) folders = r.entries.filter((e) => e.dir); }
+		try { const r = await api.filesList(to, sub, '', hidden); if (s === seq) folders = r.entries.filter((e) => e.dir); }
 		catch (e) { if (s === seq) { folders = []; listErr = e.message; } }
 		if (s === seq) loading = false;
 	}
@@ -54,11 +54,12 @@
 	onMount(() => el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
 	// Each response updates the job without restarting the two-second timer.
 	$effect(() => {
-		if (cp.step === 'copying') return watchCopy(cp, api.job);
+		if (cp.step === 'copying') return watchCopy(cp, places.admin ? api.job : api.filesJob);
 	});
 
 	const j = $derived(cp.job);
 	const res = $derived.by(() => { try { return JSON.parse(j?.params?.result ?? 'null'); } catch { return null; } });
+	const itemsOf = (x) => `${n(x)} ${x === 1 ? 'item' : 'items'}`;
 	const n = (x) => (x ?? 0).toLocaleString('en-US');
 	const files = (x) => `${n(x)} ${x === 1 ? 'file' : 'files'}`;
 	const took = $derived.by(() => {
@@ -108,7 +109,7 @@
 			</div>
 		{/if}
 		<p class="cap">{rem || from?.kind === 'remote' ? 'Runs as a job with rclone, as before. Files already there unchanged are skipped, and changed ones are replaced for good (the old ones are not kept). Nothing else is deleted at the destination.'
-			: 'Copies, never moves: the originals stay. A file whose name is taken there is skipped, unless you choose to replace it in the next step, which shows the size and the room before anything is written.'}</p>
+			: 'The originals stay: Move to… moves them. A file whose name is taken there is skipped, unless you choose to replace it in the next step, which shows the size and the room before anything is written.'}</p>
 		{#if cp.msg}<p class="box info" role="status">{cp.msg}</p>{/if}
 		{#if cp.error}<p class="box err" role="alert">{cp.error}</p>{/if}
 		<div class="btns">
@@ -119,33 +120,38 @@
 	</section>
 {:else if cp.step === 'copying'}
 	<section class="card cp running" aria-labelledby="{id}-run-h">
-		<h2 id="{id}-run-h">Copying {items} to {target?.name}</h2>
+		<h2 id="{id}-run-h">{cp.move ? 'Moving' : 'Copying'} {items} to {target?.name}</h2>
 		<div class="bar" role="progressbar" aria-label="Copied so far" aria-valuenow={Math.max(0, Math.round(j.progress ?? 0))} aria-valuemin="0" aria-valuemax="100"><div style="width: {Math.max(0, j.progress ?? 0)}%"></div></div>
 		<div class="prog"><span>{j.state === 'waiting' ? (j.waiting_for ? `Waiting for ${j.waiting_for}` : 'Starting') : j.progress_text || 'Starting'}</span>{#if j.eta}<span class="mu">{j.eta}</span>{/if}</div>
-		<a href="/jobs" title="The job continues if you close Files">Jobs</a>
+		{#if places.admin}<a href="/jobs" title="The job continues if you close Files">Jobs</a>{/if}
 		{#if cp.error}<p class="box err" role="alert">{cp.error}</p>{/if}
-		<button class="btn" disabled={busy} onclick={oncancel}>Cancel the copy</button>
+		<button class="btn" disabled={busy} onclick={oncancel}>Cancel the {cp.move ? 'move' : 'copy'}</button>
 	</section>
 {:else if cp.step === 'done' && j.state === 'done'}
 	<section class="card cp" aria-labelledby="{id}-done-h">
-		<h2 id="{id}-done-h">Copied to {target?.name}</h2>
-		<p class="txt">{#if res}{files(res.copied)}{res.replaced ? ` copied and ${n(res.replaced)} replaced` : ''}, {size(+(j.params?.copied_bytes ?? 0))}{took ? ` in ${took}` : ''}.{:else}{j.result}.{/if} The originals are still in <span class="mono">{from?.name}</span>.{res?.replaced ? ' The files replaced are in the recycle bin for 14 days.' : ''}</p>
+		<h2 id="{id}-done-h">{!cp.move ? 'Copied' : res?.stays?.length ? 'Not everything moved' : 'Moved'} to {target?.name}</h2>
+		{#if cp.move}
+			<p class="txt">{#if res && j.outcome !== 'error'}{itemsOf(res.moved)} moved{took ? ` in ${took}` : ''}.{res.origin_bins?.length ? ' The originals are in the recycle bin for 14 days: restore them there to undo it.' : ''}{:else}{j.result}.{/if}{res?.replaced ? ` ${files(res.replaced)} replaced: the old ones are in the recycle bin too.` : ''}</p>
+			{#if res?.stays?.length}{@render left(`${itemsOf(res.stays.length)} not moved: still where ${res.stays.length === 1 ? 'it was' : 'they were'}`, res.stays, res.stays.length)}{:else if j.outcome === 'warn'}<p class="box warn">{j.result}.</p>{/if}
+		{:else}<p class="txt">{#if res}{files(res.copied)}{res.replaced ? ` copied and ${n(res.replaced)} replaced` : ''}, {size(+(j.params?.copied_bytes ?? 0))}{took ? ` in ${took}` : ''}.{:else}{j.result}.{/if} The originals are still in <span class="mono">{from?.name}</span>.{res?.replaced ? ' The files replaced are in the recycle bin for 14 days.' : ''}</p>{/if}
 		{#if res?.differ_count}{@render left(`${files(res.differ_count)} not copied: a different file has the name`, res.differ ?? [], res.differ_count)}{/if}
 		{#if res?.missing_count}{@render left(`${files(res.missing_count)} couldn't be copied`, res.missing ?? [], res.missing_count)}{/if}
 		{#if res?.links}<p class="box warn">{n(res.links)} {res.links === 1 ? 'link' : 'links'} left out: {target?.name} can't keep links.</p>{/if}
-		{#if j.outcome === 'warn'}<p class="cap">The job's log on the <a href="/jobs">Jobs</a> page has the details.</p>{/if}
+		{#if j.outcome === 'warn' && places.admin}<p class="cap">The job's log on the <a href="/jobs">Jobs</a> page has the details.</p>{/if}
 		<div class="btns"><button class="btn" onclick={onclose}>Close</button><button class="primary" onclick={onopen}>Open the folder</button></div>
 	</section>
 {:else if cp.step === 'done'}
 	<section class="card cp" aria-labelledby="{id}-can-h">
-		<h2 id="{id}-can-h">{j.state === 'canceled' ? 'Copy canceled' : "The copy didn't finish"}</h2>
-		{#if j.state === 'canceled' && j.params?.copied_bytes}
+		<h2 id="{id}-can-h">{j.state === 'canceled' ? (cp.move ? 'Move canceled' : 'Copy canceled') : `The ${cp.move ? 'move' : 'copy'} didn't finish`}</h2>
+		{#if cp.move}<p class="txt">{j.result}.</p>
+		{:else if j.state === 'canceled' && j.params?.copied_bytes}
 			<p class="txt">{size(+j.params.copied_bytes)} is in <span class="mono">{j.params.into}</span>, every file complete. Copy again to carry on: they're skipped.</p>
 		{:else if j.state === 'canceled' && j.params?.replaced}<p class="txt">Every file is complete. Copy again to carry on.</p>
 		{:else if j.state === 'canceled'}<p class="txt">Nothing was copied yet.</p>
 		{:else}<p class="box err">{j.result}</p>{/if}
 		{#if j.state === 'canceled' && j.params?.replaced}<p class="txt">{files(+j.params.replaced)} replaced so far: the old ones are in the recycle bin.</p>{/if}
-		<div class="btns"><button class="btn" onclick={onclose}>Close</button><button class="primary" disabled={busy} onclick={onreview}>Copy again…</button></div>
+		{#if cp.error}<p class="box err" role="alert">{cp.error}</p>{/if}
+		<div class="btns"><button class="btn" onclick={onclose}>Close</button><button class="primary" disabled={busy} onclick={onreview}>{cp.move ? 'Move' : 'Copy'} again…</button></div>
 	</section>
 {/if}
 

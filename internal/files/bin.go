@@ -329,7 +329,9 @@ func binRemove(r *os.Root, q Req) (*Resp, error) {
 		if err != nil {
 			return &Resp{Done: n}, err
 		}
-		err = bin.RemoveAll(stamp)
+		if err = notMounted(bin, stamp); err == nil {
+			err = bin.RemoveAll(stamp)
+		}
 		bin.Close()
 		topR.Close()
 		if err != nil {

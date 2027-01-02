@@ -232,7 +232,7 @@ Commands:
   remote unmount NAME  Stop the mount and remove its unit
   files                The places Files can open (the file browser): shares; for admins also the mounted
                        pools (pool/NAME) and disks (disk/NAME), which take SHARE's place below, opened as root
-  files ls SHARE[:PATH] [--snapshot ID]
+  files ls SHARE[:PATH] [--snapshot ID] [--all]   (--all: hidden files too)
                        A folder's files: mode, owner, size, modified
   files snapshots SHARE[:FOLDER]
                        ZFS snapshots that hold a share's folder (for --snapshot): those of the dataset the folder is on;
@@ -244,10 +244,16 @@ Commands:
                        Download a file (a folder comes as a .zip)
   files put LOCAL SHARE:PATH [--replace]
                        Upload a file
+  files edit SHARE:PATH
+                       Edit a text file (UTF-8, up to 2 MiB) in $VISUAL or $EDITOR (else vi). Saved only if nobody
+                       changed it meanwhile; the old version goes to the recycle bin
   files cp FROM:PATH… TO:FOLDER   Copy between shares, pools and disks, as a job: a review first (size, room,
                        owners). A name that's taken is skipped, unless --replace newer (older files there)
                        or --replace differ: the old ones go to the recycle bin [--dry-run] [--yes] [--wait]
-  files mkdir SHARE:PATH · files mv SHARE:PATH NEW-PATH
+  files mkdir SHARE:PATH · files mv SHARE:PATH NEW-PATH   (NEW-PATH is in the same place)
+  files mv FROM:PATH… TO:FOLDER   Move to another share, pool or disk, as a job, reviewed like files cp: it copies,
+                       checks the copy, then puts the originals in the recycle bin [--replace newer|differ]
+                       [--dry-run] [--yes] [--wait]
   files rm SHARE:PATH…  Move to the share's recycle bin (kept 14 days)
   files restore SHARE:PATH --snapshot ID [--to FOLDER] [--replace]
                        Copy back from a snapshot (as "name (restored)" unless --replace)
@@ -271,6 +277,10 @@ Commands:
   share delete <name>  Stop sharing it (the folder or dataset and its files stay)
   share adopt <name>…  Take over shares from smb.conf / /etc/exports, as they are
                [--drop-unknown] [--reset-global]
+  share check <name>   Who is refused by what was in the share before (reads every folder, changes nothing)
+  share apply-access <name>   Give everything inside the share's access, as a job: a review first, only adds,
+                       can be undone [--dry-run] [--yes] [--wait]
+  share undo-access <name>    Put back the permissions from before the last apply-access [--dry-run] [--yes] [--wait]
   share unmanage       Stop managing shares: put the hand-written files back
   snapshot list        ZFS snapshot plans, other tools' snapshot schedules and snapshots
   snapshot show <plan> One plan: schedule, retention, last run, newest snapshots
@@ -650,7 +660,8 @@ func main() {
 		user: fs.String("user", "", "notify set email: SMTP user name (asks for the password); files bin, files bin empty (admins): only this bin folder's deletes (robin, admin-alex)"), from: fs.String("from", "", "notify set email: from address; desktop default set: whose desktop to copy; systems hand-over: whose copies they were (NAME@DATE); replication bring-back: the linked system that has the copy"),
 		to: fs.String("to", "", "notify set email: to addresses, comma-separated; replication create/set: the target, POOL/DS or USER@HOST:POOL/DS (Btrfs: a folder, /mnt/cold/nas or root@HOST:/mnt/cold/nas)"), url: fs.String("url", "", "notify set ntfy|gotify: URL (ntfy: server and topic); apps add/set: the address a tile opens"),
 		chat: fs.String("chat", "", "notify set telegram: chat ID"), level: fs.String("level", "", "notify route: critical, warning or info; logs: error, or warning (and errors)"),
-		secret: fs.Bool("secret", false, "notify set: ask for a new password or token"), all: fs.Bool("all", false, "alerts: show up to 1000; job dismiss: every job that needs attention")}
+		secret: fs.Bool("secret", false, "notify set: ask for a new password or token"), all: fs.Bool("all", false, "alerts: show up to 1000; job dismiss: every job that needs attention; files ls: hidden files too")}
+	ff.all = nf.all
 	df := dsFlags{preset: fs.String("preset", "", "dataset create: general, media, db or backup"), volume: fs.String("volume", "", "dataset create: make a volume (zvol) of SIZE"),
 		quota: fs.String("quota", "", "dataset create: quota (e.g. 2T)"), encrypt: fs.String("encrypt", "", "dataset create: passphrase or keyfile"),
 		recursive: fs.Bool("recursive", false, "dataset destroy: also its children and snapshots; subvolume delete: also the subvolumes inside it; snapshot and replication create/set: also the datasets inside")}
@@ -921,7 +932,7 @@ func main() {
 		err = cmdRemote(c, out, at(args, 1), args[min(2, len(args)):], *po.dryRun, *po.yes, remoteFlags{at: *po.mount, path: *sf.path, cache: *rcache, cacheSize: *rcacheSize, cacheOn: *rcacheOn})
 	case "files bin":
 		err = cmdFilesBin(c, out, args[2:], *nf.user, *mf.older, *po.dryRun, *po.yes)
-	case "files", "files places", "files ls", "files snapshots", "files versions", "files get", "files put", "files cp", "files mkdir", "files mv", "files rm", "files restore":
+	case "files", "files places", "files ls", "files snapshots", "files versions", "files get", "files put", "files edit", "files cp", "files mkdir", "files mv", "files rm", "files restore":
 		err = cmdFiles(c, out, at(args, 1), args[min(2, len(args)):], ff, *nf.to, po, mf)
 	case "share list", "shares list", "share ls", "shares":
 		err = cmdShareList(c, out)
@@ -940,6 +951,8 @@ func main() {
 		err = cmdUserWebDAV(c, out, args)
 	case "user quota", "user quotas":
 		err = cmdUserQuota(c, out, args, po)
+	case "share check", "share apply-access", "share undo-access":
+		err = cmdShareInside(c, out, args[1], at(args, 2), po, mf)
 	case "share space":
 		err = cmdShareSpace(c, out, at(args, 2))
 	case "user key", "user keys":
@@ -2375,7 +2388,7 @@ func applyFailed(res manage.Result) error {
 func noDryRun(args []string, probe bool) string {
 	two := strings.Join(first(args, 2), " ")
 	switch two {
-	case "files put", "files mkdir", "files mv", "files rm", "files restore",
+	case "files put", "files mkdir", "files rm", "files restore",
 		"job cancel", "job dismiss", "alerts dismiss", "net undo", "net confirm",
 		"notify set", "notify on", "notify off", "notify remove", "notify test", "notify route", "notify quiet", "notify pause",
 		"docker start", "maintenance set", "ddns set", "ddns update", "ddns off", "proxy dns", "proxy renew", "remote add", "remote import", "remote remove", "remote unmount", "update set", "update restart", "system shutdown",

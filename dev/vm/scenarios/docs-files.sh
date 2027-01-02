@@ -34,6 +34,23 @@ if [ ! -d $F/Finance ]; then
   rm $F/Finance/budget.ods
 fi
 
+# a picture and a text file that open (files-view, files-edit)
+if [ ! -e "$F/Trip 2026/compose.yaml" ]; then
+  cp /usr/share/backgrounds/*.jpg "$F/Trip 2026/beach.jpg" 2>/dev/null || [ ! -e /tmp/beach.jpg ] || cp /tmp/beach.jpg "$F/Trip 2026/beach.jpg"
+  cat > "$F/Trip 2026/compose.yaml" <<'Y'
+services:
+  album:
+    image: nginx:1.27   # serves the pictures
+    restart: unless-stopped
+    ports:
+      - "8081:80"
+    volumes:
+      - ./photos:/usr/share/nginx/html:ro
+    environment:
+      TZ: Europe/Amsterdam
+Y
+fi
+
 if ! zfs list NASPool/photos/inner >/dev/null 2>&1; then
   zfs create NASPool/photos/inner
   mkdir -p /NASPool/photos/inner/scans /NASPool/photos/2026/Trip

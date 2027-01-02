@@ -120,7 +120,7 @@ func (r *Runner) copyUnit(ctx context.Context, j *Job, c files.CopyJob, step, sh
 			return err
 		}
 	}
-	_, err := r.Host.Run(ctx, "systemd-run", sys.CopyUnitArgs(j.Unit, fmt.Sprintf("Packrat job %d: %s", j.ID, step), c.Root, args)...)
+	_, err := r.Host.Run(ctx, "systemd-run", sys.CopyUnitArgs(j.Unit, fmt.Sprintf("Packrat job %d: %s", j.ID, step), c.Root, c.User, args)...)
 	if err != nil {
 		if loaded, _ := r.unitLoaded(ctx, j.Unit); loaded {
 			j.logf(r.now(), j.Unit+" is already running: following it")
@@ -249,6 +249,9 @@ type comparison struct {
 	res    *files.CopyResult
 	bins   []string
 	err    error
+	// a move's last part
+	moved   *files.Moved
+	moveErr error
 }
 
 // copyCompare follows the comparison (r.mu is held), and ends the job.
@@ -276,6 +279,9 @@ func (r *Runner) copyCompare(j *Job, c files.CopyJob) error {
 				x.res.Replaced = n
 				x.res.Copied = max(x.res.Copied-n, 0)
 			}
+			if c.Move && x.err == nil && ctx.Err() == nil {
+				x.moved, x.moveErr = r.finishMove(ctx, c, since)
+			}
 			close(x.done)
 		}()
 	}
@@ -292,7 +298,11 @@ func (r *Runner) copyCompare(j *Job, c files.CopyJob) error {
 		j.logf(now, "The files replaced are in "+strings.Join(x.bins, ", "))
 	}
 	if x.err != nil {
-		j.finish(now, Done, "warn", "Copied, but comparing both sides failed: "+x.err.Error())
+		text := "Copied, but comparing both sides failed: " + x.err.Error()
+		if c.Move {
+			text += ". The originals are all still there"
+		}
+		j.finish(now, Done, "warn", text)
 		return nil
 	}
 	res := x.res
@@ -305,6 +315,14 @@ func (r *Runner) copyCompare(j *Job, c files.CopyJob) error {
 		text = fmt.Sprintf("%s copied and %d replaced, %s; the old ones are in the recycle bin", countOf(res.Copied, "file", "files"), res.Replaced, files.Size(res.Bytes))
 	}
 	outcome := "ok"
+	if c.Move {
+		text = r.moveResult(j, c, x)
+		if x.moveErr != nil || x.moved != nil && len(x.moved.Stays) > 0 {
+			outcome = "warn"
+		}
+		b, _ := json.Marshal(res) // with what moveResult put in
+		j.Params["result"] = string(b)
+	}
 	list := func(what string, names []string, total int64) {
 		j.logf(now, what)
 		for _, f := range names {
@@ -341,10 +359,20 @@ func countOf(n int64, one, many string) string {
 }
 
 // copyCanceled is what a canceled copy says it left.
-func (r *Runner) copyCanceled(j *Job) string {
+func (r *Runner) copyCanceled(j *Job) (s string) {
+	c, cerr := copyJob(j)
 	if x := r.compares[j.ID]; x != nil {
 		x.cancel()
+		if c.Move { // what's on its way to the recycle bin gets there
+			<-x.done
+		}
 		delete(r.compares, j.ID)
+		if c.Move && x.res != nil && x.moved != nil && x.moved.Moved > 0 {
+			return ". It was nearly done: " + r.moveResult(j, c, x)
+		}
+	}
+	if cerr == nil && c.Move {
+		defer func() { s += ". The originals are all still there" }()
 	}
 	replaced := ""
 	if c, err := copyJob(j); err == nil {
@@ -355,4 +383,53 @@ func (r *Runner) copyCanceled(j *Job) string {
 		return replaced + ". Every file is complete: copy again to carry on"
 	}
 	return fmt.Sprintf(". %s is in %s, every file complete: copy again to carry on", files.Size(n), j.Params["into"]) + replaced
+}
+
+// finishMove puts the originals of a move in the recycle bin.
+func (r *Runner) finishMove(ctx context.Context, c files.CopyJob, since time.Time) (*files.Moved, error) {
+	if r.MoveFinish != nil {
+		return r.MoveFinish(c)
+	}
+	return files.FinishMove(ctx, c, since, r.now(), func() bool { return r.Managing == nil || r.Managing() })
+}
+
+// moveResult says how a move ended, and records it in the copy's result.
+func (r *Runner) moveResult(j *Job, c files.CopyJob, x *comparison) string {
+	m := x.moved
+	if m == nil {
+		m = &files.Moved{Stays: []string{}}
+	}
+	x.res.Moved, x.res.Stays, x.res.OriginBins = m.Moved, m.Stays, m.Bins
+	text := fmt.Sprintf("%s moved (%s copied, %s)", countOf(m.Moved, "item", "items"), countOf(x.res.Copied, "file", "files"), files.Size(x.res.Bytes))
+	if x.res.Replaced > 0 {
+		text += fmt.Sprintf(", %d replaced", x.res.Replaced)
+	}
+	if len(m.Bins) > 0 {
+		text += "; the originals are in the recycle bin"
+		j.logf(r.now(), "The originals are in the recycle bin of "+strings.Join(m.Bins, ", "))
+	}
+	if x.moveErr != nil {
+		text += "; the originals not moved yet are still there: " + x.moveErr.Error()
+	}
+	if n := len(m.Stays); n > 0 {
+		text += fmt.Sprintf("; %s: %s", countOf(int64(n), "item stayed where it was", "items stayed where they were"), m.Stays[0])
+		if n > 1 {
+			text += fmt.Sprintf(" (and %d more, see the log)", n-1)
+		}
+		j.logf(r.now(), "Not moved, the originals stayed:")
+		for _, s := range m.Stays {
+			j.Log = append(j.Log, "          "+s)
+		}
+	}
+	return text
+}
+
+// CopyOwner is the share user a move runs as, and whether j is a copy or
+// move at all: Files shows a share user only their own.
+func CopyOwner(j *Job) (string, bool) {
+	if j.Kind != "copy" {
+		return "", false
+	}
+	c, err := copyJob(j)
+	return c.User, err == nil
 }

@@ -210,7 +210,7 @@ func TestByteRange(t *testing.T) {
 		s, n int64
 		ok   bool
 	}{{"bytes=0-", 0, 10, true}, {"bytes=2-4", 2, 3, true}, {"bytes=-3", 7, 3, true}, {"bytes=8-20", 8, 2, true}, {"bytes=10-", 0, 0, false}, {"bytes=1-2,4-5", 0, 0, false}, {"items=1-2", 0, 0, false}} {
-		s, n, ok := byteRange(c.h, 10)
+		s, n, ok := files.ByteRange(c.h, 10)
 		if ok != c.ok || (ok && (s != c.s || n != c.n)) {
 			t.Errorf("%s: %d %d %v", c.h, s, n, ok)
 		}
@@ -270,5 +270,42 @@ func TestDeletePreconditionsAndForeignDestination(t *testing.T) {
 	tag = do(m, p, "HEAD", a, "").Header().Get("ETag")
 	if w := do(m, p, "DELETE", a, "", "If-Match", tag); w.Code != 204 {
 		t.Fatal(w.Code)
+	}
+}
+
+// A sync tool sends each file's date, and misses edits without it (#502).
+func TestUploadDate(t *testing.T) {
+	m, p, dir := rig(t)
+	url, f := "/dav/family/dated.txt", dir+"/dated.txt"
+	put := func(body, date string, more ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		return do(m, p, "PUT", url, body, append([]string{"X-OC-Mtime", date}, more...)...)
+	}
+	date := func() int64 {
+		t.Helper()
+		fi, err := os.Stat(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.ModTime().Unix()
+	}
+	for _, d := range []string{"1600000000", "1600000000.25"} {
+		if w := put("one", d); w.Code/100 != 2 || w.Header().Get("X-OC-Mtime") != "accepted" || date() != 1600000000 {
+			t.Errorf("%s: %d %v, dated %d", d, w.Code, w.Header(), date())
+		}
+	}
+	// the same date and size again is still another version
+	tag := do(m, p, "GET", url, "").Header().Get("ETag")
+	if w := put("two", "1600000000", "If-Match", tag); w.Code != http.StatusNoContent {
+		t.Fatalf("matching tag: %d", w.Code)
+	}
+	if w := put("six", "1600000000", "If-Match", tag); w.Code != http.StatusPreconditionFailed {
+		t.Errorf("an old tag after an edit with the same date and size: %d", w.Code)
+	}
+	// no date, or one that makes no sense: the upload's time
+	for _, d := range []string{"", "yesterday", "-5", "0", "99999999999999"} {
+		if w := put("new", d); w.Code != http.StatusNoContent || w.Header().Get("X-OC-Mtime") != "" || time.Since(time.Unix(date(), 0)) > time.Minute {
+			t.Errorf("%q: %d %v, dated %d", d, w.Code, w.Header(), date())
+		}
 	}
 }

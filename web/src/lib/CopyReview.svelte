@@ -7,13 +7,14 @@
 	import { onMount } from 'svelte';
 	import { size } from '#lib/format.js';
 
-	let { plan, toName, busy = false, error = '', onback, onreplace, onstart } = $props();
+	let { plan, toName, admin = true, busy = false, error = '', onback, onreplace, onstart } = $props();
 	let el = $state();
 	onMount(() => el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
 
 	const n = (x) => x.toLocaleString('en-US');
 	const files = (x) => `${n(x)} ${x === 1 ? 'file' : 'files'}`;
 	const names = $derived(plan.paths.map((p) => p.split('/').pop()).join(', '));
+	const going = $derived(plan.paths.length - (plan.stays?.length ?? 0));
 	const facts = $derived([
 		['From', plan.from ? `${plan.from}: ${names}` : plan.paths.join(', ')],
 		['Into', plan.into],
@@ -21,11 +22,13 @@
 		['Room', `${size(plan.free)} free${plan.new_bytes > plan.free ? ': not enough' : ''}`],
 		['Owners', plan.owners],
 		...(plan.replaces_count ? [['Replaced', `${files(plan.replaces_count)}, ${size(plan.replaces_bytes)}. The old ones go to the recycle bin of ${plan.bins.join(', ')} for 14 days, and take up room there until then.`]] : []),
-		...(plan.differ_count || plan.replaces_count ? [] : [['Name taken', 'None of the files there is in the way.']])
+		...(plan.origin_bins?.length ? [['Originals', `Then go to the recycle bin of ${plan.origin_bins.join(', ')} for 14 days`]] : []),
+		...(plan.stays?.length || plan.differ_count || plan.replaces_count ? [] : [['Name taken', 'None of the files there is in the way.']])
 	]);
-	const asks = $derived(plan.can_differ > 0 || !!plan.replace);
+	// a share user's move never replaces a file
+	const asks = $derived((!plan.move || admin) && (plan.can_differ > 0 || !!plan.replace));
 	const choices = $derived([
-		['', 'Skip it', 'The file there stays as it is.'],
+		['', plan.move ? 'Leave the item where it is' : 'Skip it', plan.move ? 'An item moves whole or not at all.' : 'The file there stays as it is.'],
 		['newer', 'Replace it if the copy is newer', files(plan.can_newer)],
 		['differ', 'Replace it if it differs', `${files(plan.can_differ)}: another size or date, older ones too`]
 	]);
@@ -46,7 +49,7 @@
 {/snippet}
 
 <section class="card rv" aria-labelledby="{id}-cprv-h" bind:this={el}>
-	<h2 id="{id}-cprv-h">Copy {plan.paths.length} {plan.paths.length === 1 ? 'item' : 'items'} to {toName}</h2>
+	<h2 id="{id}-cprv-h">{plan.move ? 'Move' : 'Copy'} {plan.paths.length} {plan.paths.length === 1 ? 'item' : 'items'} to {toName}</h2>
 	<dl>{#each facts as [k, v] (k)}<dt>{k}</dt><dd>{v}</dd>{/each}</dl>
 	{#if asks}
 		<fieldset>
@@ -57,6 +60,7 @@
 			<div class="cap">Files only {toName} has are never deleted, and a file never replaces a folder.</div>
 		</fieldset>
 	{/if}
+	{@render list('Not moved, nor copied', plan.stays ?? [], plan.stays?.length)}
 	{@render list('Replaced', plan.replaces, plan.replaces_count)}
 	{@render list('Not copied: a different file has the name', plan.differ, plan.differ_count)}
 	{#each plan.warnings ?? [] as w, i (i)}<p class="note warn">{w}</p>{/each}
@@ -73,7 +77,7 @@
 	{#if error}<p class="note err" role="alert">{error}</p>{/if}
 	<div class="btns">
 		<button class="btn" disabled={busy} onclick={onback}>Back</button>
-		{#if !plan.problem}<button class="primary" disabled={busy} onclick={onstart}>{busy ? (picked === null ? 'Starting…' : 'Looking at the files…') : plan.replaces_count ? `Copy, and replace ${files(plan.replaces_count)}` : 'Copy as a job'}</button>{/if}
+		{#if !plan.problem}<button class="primary" disabled={busy} onclick={onstart}>{busy ? (picked === null ? 'Starting…' : 'Looking at the files…') : plan.replaces_count ? `${plan.move ? 'Move' : 'Copy'}, and replace ${files(plan.replaces_count)}` : plan.move ? `Move ${going} ${going === 1 ? 'item' : 'items'}` : 'Copy as a job'}</button>{/if}
 	</div>
 </section>
 

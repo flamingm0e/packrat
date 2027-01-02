@@ -23,6 +23,7 @@ const (
 	CopyNoXattr = "keep-x"   // the same, without extended attributes either
 	CopyShare   = "share"    // into a share: its own ownership and permissions, as an upload
 	CopyFAT     = "fat"      // exFAT, FAT, NTFS: files and dates only
+	CopyUser    = "user"     // a share user's move: as CopyShare, leaving the dates of folders (they may be someone else's)
 )
 
 // copyXattr leaves out SELinux labels: a copy gets the ones of where it is.
@@ -34,6 +35,7 @@ var copyModes = map[string][]string{
 	CopyNoXattr: {"-aH"},
 	CopyShare:   {"-rltH", "--chmod=ugo=rwX"},
 	CopyFAT:     {"-rt", "--modify-window=2"},
+	CopyUser:    {"-rltHO", "--chmod=ugo=rwX"},
 }
 
 // CopySkipped are the folders a copy leaves out wherever they are: ZFS's
@@ -141,31 +143,50 @@ func CopyRoot(p string) bool { return CopyPath(p) && !strings.ContainsAny(p, `"'
 // copyProps confine a copy: the unit sees every filesystem read-only but
 // the destination's place, so a folder swapped for a link while the copy
 // runs (as root) can't send it anywhere else.
-func copyProps(unit, root string) []string {
-	return []string{"-p", "ProtectSystem=strict", "-p", `ReadWritePaths="` + root + `"`, "-p", outProp(unit)}
+//
+// user is the share user a move runs as ("" = root): the system then
+// decides what it may read and write.
+func copyProps(unit, root, user string) []string {
+	p := []string{"-p", "ProtectSystem=strict", "-p", `ReadWritePaths="` + root + `"`, "-p", outProp(unit)}
+	if user != "" {
+		p = append(p, "-p", "User="+user)
+	}
+	return p
 }
 
+var copyUserName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$`)
+
 // CopyUnitArgs builds the systemd-run arguments for a copy. root is the
-// place written to; rsync is CopyArgs' or ReplaceArgs' result.
-func CopyUnitArgs(unit, desc, root string, rsync []string) []string {
+// place written to, user who it runs as ("" = root); rsync is CopyArgs' or
+// ReplaceArgs' result.
+func CopyUnitArgs(unit, desc, root, user string, rsync []string) []string {
 	cmd := []string{"env", "rsync"}
 	for _, a := range rsync {
 		cmd = append(cmd, strings.ReplaceAll(a, "$", "$$")) // systemd expands $NAME in a command
 	}
 	a := JobUnitArgs(unit, desc, cmd)
-	return append(append(append([]string{}, a[:2]...), copyProps(unit, root)...), a[2:]...)
+	return append(append(append([]string{}, a[:2]...), copyProps(unit, root, user)...), a[2:]...)
 }
 
 // copyUnit allows exactly what CopyUnitArgs builds.
 func copyUnit(args []string) bool {
-	const n = 6 // copyProps
-	if len(args) < 2+n || !strings.HasPrefix(args[0], "--unit=") {
+	n := 6 // copyProps
+	if len(args) < 2+n+2 || !strings.HasPrefix(args[0], "--unit=") {
 		return false
 	}
 	unit := strings.TrimPrefix(args[0], "--unit=")
 	root, ok := strings.CutPrefix(args[5], `ReadWritePaths="`)
 	root, ok2 := strings.CutSuffix(root, `"`)
-	if !ok || !ok2 || !CopyRoot(root) || !slices.Equal(args[2:2+n], copyProps(unit, root)) {
+	user, as := strings.CutPrefix(args[2+n+1], "User=")
+	if as {
+		if !copyUserName.MatchString(user) || user == "root" {
+			return false
+		}
+		n += 2
+	} else {
+		user = ""
+	}
+	if !ok || !ok2 || !CopyRoot(root) || !slices.Equal(args[2:2+n], copyProps(unit, root, user)) {
 		return false
 	}
 	inner, ok := jobUnit(append(append([]string{}, args[:2]...), args[2+n:]...))
@@ -180,7 +201,7 @@ func copyUnit(args []string) bool {
 		cmd = append(cmd, strings.ReplaceAll(a, "$$", "$"))
 	}
 	if dst, bin, ok := replaceArgs(unit, cmd); ok {
-		return (dst == root || strings.HasPrefix(dst, root+"/")) && strings.HasPrefix(bin, strings.TrimSuffix(root, "/")+"/")
+		return !as && (dst == root || strings.HasPrefix(dst, root+"/")) && strings.HasPrefix(bin, strings.TrimSuffix(root, "/")+"/")
 	}
 	dst, ok := copyArgs(cmd)
 	return ok && (dst == root || strings.HasPrefix(dst, root+"/"))

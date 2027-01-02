@@ -52,3 +52,18 @@ func TestCopyRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestMoveRequest(t *testing.T) {
+	if _, other, err := moveRequest([]string{"photos:a", "b/c"}); other || err != nil {
+		t.Errorf("a rename: %v %v", other, err)
+	}
+	q, other, err := moveRequest([]string{"photos:a", "b", "team:in"})
+	if !other || err != nil || !q.Move || q.ToPlace != "team" || q.To != "in" || !slices.Equal(q.Paths, []string{"a", "b"}) {
+		t.Errorf("%+v %v %v", q, other, err)
+	}
+	for _, bad := range [][]string{{"photos:a"}, {"photos:a", "b", "c"}, {"photos:a", "remote:b2:x"}, {"remote:b2:x", "photos:"}} {
+		if q, _, err := moveRequest(bad); err == nil {
+			t.Errorf("%q: %+v", bad, q)
+		}
+	}
+}

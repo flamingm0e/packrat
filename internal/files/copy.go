@@ -41,6 +41,8 @@ type CopyRequest struct {
 	// Replace is what happens to a different file that has the name:
 	// "" skips it, ReplaceNewer or ReplaceDiffer replace it.
 	Replace string `json:"replace,omitempty"`
+	// Move removes the originals once they're copied (move.go).
+	Move bool `json:"move,omitempty"`
 }
 
 // CopyPlan is a copy's review.
@@ -68,10 +70,15 @@ type CopyPlan struct {
 	ReplacesBytes int64    `json:"replaces_bytes"`
 	Bins          []string `json:"bins"`
 	// CanNewer and CanDiffer are how many each choice would replace.
-	CanNewer  int64    `json:"can_newer"`
-	CanDiffer int64    `json:"can_differ"`
-	Notes     []string `json:"notes"`
-	Warnings  []string `json:"warnings"`
+	// Stays: a move's items that can't go, each with why: they aren't
+	// copied either. OriginBins: the folders whose recycle bins take the
+	// originals of the others.
+	Stays      []string `json:"stays,omitempty"`
+	OriginBins []string `json:"origin_bins,omitempty"`
+	CanNewer   int64    `json:"can_newer"`
+	CanDiffer  int64    `json:"can_differ"`
+	Notes      []string `json:"notes"`
+	Warnings   []string `json:"warnings"`
 	// Problem says why it can't be copied ("" = it can).
 	Problem  string `json:"problem,omitempty"`
 	Command  string `json:"command"`
@@ -104,6 +111,11 @@ type CopyJob struct {
 	Kept    int64         `json:"kept,omitempty"`
 	// BinUser is the folder in the recycle bins the old ones go to.
 	BinUser string `json:"bin_user,omitempty"`
+	// Move: then the originals go, each from its Origin (as Srcs). User is
+	// the share user it all runs as ("" = root).
+	Move    bool         `json:"move,omitempty"`
+	Origins []CopyOrigin `json:"origins,omitempty"`
+	User    string       `json:"user,omitempty"`
 }
 
 // CopyResult is what a finished copy left behind.
@@ -116,6 +128,11 @@ type CopyResult struct {
 	Missing  []string `json:"missing"`
 	MissN    int64    `json:"missing_count"`
 	Links    int64    `json:"links"` // left out where links can't be kept
+	// Moved: a move's items whose originals are in the recycle bins of
+	// OriginBins; Stays: those that stayed, and why.
+	Moved      int64    `json:"moved,omitempty"`
+	Stays      []string `json:"stays,omitempty"`
+	OriginBins []string `json:"origin_bins,omitempty"`
 }
 
 // ErrCopy is a copy that can't be planned as asked.
@@ -138,7 +155,7 @@ var fatName = regexp.MustCompile(`["*:<>?\\|\x00-\x1f]`)
 // PlanCopy reviews a copy. It reads every folder copied, so it can take a
 // while on a large one; ctx stops it.
 func (m *Manager) PlanCopy(ctx context.Context, who Who, q CopyRequest) (*CopyPlan, error) {
-	if !who.Admin {
+	if !who.Admin && !q.Move {
 		return nil, copyErr("copying between shares, pools and disks is for admins")
 	}
 	if len(q.Paths) == 0 || len(q.Paths) > 200 {
@@ -157,6 +174,11 @@ func (m *Manager) PlanCopy(ctx context.Context, who Who, q CopyRequest) (*CopyPl
 	}
 	pl := &CopyPlan{CopyRequest: q, Differ: []string{}, Replaces: []string{}, Bins: []string{}, Notes: []string{}, Warnings: []string{}}
 	j := &pl.Job
+	if q.Move {
+		if err := m.planMove(ctx, who, from, to, pl); err != nil {
+			return nil, err
+		}
+	}
 	if j.Root, pl.Into, err = realFolder(to, q.To); err != nil {
 		return nil, err
 	}
@@ -214,6 +236,13 @@ func (m *Manager) PlanCopy(ctx context.Context, who Who, q CopyRequest) (*CopyPl
 			}
 		}
 		j.Srcs = append(j.Srcs, src)
+		if q.Move {
+			o, err := m.origin(ctx, from, p, src)
+			if err != nil {
+				return nil, err
+			}
+			j.Origins = append(j.Origins, o)
+		}
 		var ss unix.Statfs_t
 		if err := unix.Statfs(dir, &ss); err != nil {
 			return nil, err
@@ -237,6 +266,9 @@ func (m *Manager) PlanCopy(ctx context.Context, who Who, q CopyRequest) (*CopyPl
 		pl.Warnings = append(pl.Warnings, fmt.Sprintf("%s is %s, which can't keep owners, permissions or links. Files and their dates are copied; links are left out.", to.Name, fat))
 	case share != "":
 		j.Mode, pl.Owners = sys.CopyShare, "The files get the share's own owner and permissions, as an upload does"
+		if j.User != "" {
+			j.Mode, pl.Owners = sys.CopyUser, "The files become yours, with the share's permissions, as an upload does"
+		}
 		if to.Name != share || to.Kind != "share" {
 			pl.Notes = append(pl.Notes, "This folder is in the share "+share+", so the files get the share's own permissions.")
 		}
@@ -250,11 +282,31 @@ func (m *Manager) PlanCopy(ctx context.Context, who Who, q CopyRequest) (*CopyPl
 		}
 	}
 
-	s := &copyScan{ctx: ctx, fat: fat != "", fat4G: fat == "FAT", replace: q.Replace, block: blockSize(&st), links: map[[2]uint64]bool{}, relinks: map[[2]uint64]bool{}, acls: j.Mode == sys.CopyNoACL || j.Mode == sys.CopyNoXattr}
-	for _, src := range j.Srcs {
-		if err := s.walk(src, path.Join(j.Dst, path.Base(src)), path.Base(src)); err != nil {
-			return nil, err
+	s, stays, err := scanAs(ctx, m, j.User, j.Root, ScanReq{Srcs: j.Srcs, Dst: j.Dst, FAT: fat != "", FAT4G: fat == "FAT", Replace: q.Replace, Block: blockSize(&st),
+		ACLs: j.Mode == sys.CopyNoACL || j.Mode == sys.CopyNoXattr, Move: q.Move})
+	if err != nil {
+		return nil, err
+	}
+	if s.noWrite {
+		return nil, copyErr("you may not add files to %s", j.Dst)
+	}
+	if q.Move {
+		srcs, origins := j.Srcs, j.Origins
+		j.Srcs, j.Origins = nil, nil
+		for i, why := range stays {
+			if why == movedAway {
+				why = "it's gone"
+			}
+			if why != "" {
+				pl.Stays = append(pl.Stays, shownName(path.Base(srcs[i]))+": "+why)
+				continue
+			}
+			j.Srcs, j.Origins = append(j.Srcs, srcs[i]), append(j.Origins, origins[i])
+			if !slices.Contains(pl.OriginBins, origins[i].Root) {
+				pl.OriginBins = append(pl.OriginBins, origins[i].Root)
+			}
 		}
+		pl.Notes = append(pl.Notes, "Each original goes to the recycle bin once everything in it is there and nothing in it changed meanwhile. It can be restored from there for 14 days, and takes up its space until then.")
 	}
 	pl.Files, pl.Bytes, pl.NewFiles, pl.NewBytes, pl.Same = s.files, s.bytes, s.newFiles, s.newBytes, s.same
 	pl.Differ, pl.DifferCount = append(pl.Differ, s.differ...), s.differN
@@ -269,7 +321,7 @@ func (m *Manager) PlanCopy(ctx context.Context, who Who, q CopyRequest) (*CopyPl
 		}
 	}
 
-	if s.merged != "" && j.Mode != sys.CopyFAT && j.Mode != sys.CopyShare {
+	if s.merged != "" && j.Mode != sys.CopyFAT && j.Mode != sys.CopyShare && j.Mode != sys.CopyUser {
 		stay := "The files in it stay as they are"
 		if len(s.pairs) > 0 {
 			stay = "Files only it has stay as they are"
@@ -292,6 +344,9 @@ func (m *Manager) PlanCopy(ctx context.Context, who Who, q CopyRequest) (*CopyPl
 		pl.Warnings = append(pl.Warnings, plural(s.tooBig, "file is", "files are")+" 4 GiB or larger, which FAT can't hold. They won't be copied.")
 	}
 	switch {
+	case q.Move && len(j.Srcs) == 0:
+		pl.Problem = "Nothing can be moved as it is."
+	case q.Move && s.need <= pl.Free: // also when it's all there already: then only the originals go
 	case s.newFiles == 0 && s.newDirs == 0 && s.differN == 0 && len(s.pairs) == 0:
 		pl.Problem = "Everything is there already: there's nothing to copy."
 	case s.newFiles == 0 && s.newDirs == 0 && len(s.pairs) == 0 && q.Replace == ReplaceNewer:
@@ -305,6 +360,9 @@ func (m *Manager) PlanCopy(ctx context.Context, who Who, q CopyRequest) (*CopyPl
 	}
 	args := sys.CopyArgs(j.Mode, j.Srcs, j.Dst)
 	pl.Command = "rsync"
+	if j.User != "" {
+		pl.Command = "sudo -u " + j.User + " rsync"
+	}
 	for _, a := range args {
 		pl.Command += " " + shellQuote(a)
 	}
@@ -315,7 +373,16 @@ func (m *Manager) PlanCopy(ctx context.Context, who Who, q CopyRequest) (*CopyPl
 			pl.Command += " " + shellQuote(a)
 		}
 	}
+	if q.Move {
+		pl.Command += "\n# then look at both sides, and put each original that is whole there in the recycle bin of " + strings.Join(pl.OriginBins, ", ")
+	}
+	if q.Move && len(j.Srcs) == 0 {
+		pl.Command = ""
+	}
 	pl.Pkr = "pkr files cp"
+	if q.Move {
+		pl.Pkr = "pkr files mv"
+	}
 	for _, p := range pl.Paths {
 		pl.Pkr += " " + shellQuote(q.Place+":"+p)
 	}
@@ -324,7 +391,7 @@ func (m *Manager) PlanCopy(ctx context.Context, who Who, q CopyRequest) (*CopyPl
 		pl.Pkr += " --replace " + q.Replace
 	}
 	h := sha256.New()
-	json.NewEncoder(h).Encode([]any{pl.CopyRequest, j, pl.Differ}) //nolint:errcheck // a hash takes everything
+	json.NewEncoder(h).Encode([]any{pl.CopyRequest, j, pl.Differ, pl.Stays}) //nolint:errcheck // a hash takes everything
 	for _, st := range j.Steps {
 		io.WriteString(h, strings.Join(st.Names, "\x00")) //nolint:errcheck
 	}
@@ -371,11 +438,9 @@ func CheckCopy(j CopyJob) error {
 // and what isn't (a name taken by a different file, a file that couldn't
 // be copied). Files changed since the copy started aren't reported.
 func CompareCopy(ctx context.Context, j CopyJob, since time.Time) (*CopyResult, error) {
-	s := &copyScan{ctx: ctx, fat: j.Mode == sys.CopyFAT, block: 1, links: map[[2]uint64]bool{}, since: since}
-	for _, src := range j.Srcs {
-		if err := s.walk(src, path.Join(j.Dst, path.Base(src)), path.Base(src)); err != nil {
-			return nil, err
-		}
+	s, _, err := scanAs(ctx, &Manager{}, j.User, j.Root, ScanReq{Srcs: j.Srcs, Dst: j.Dst, FAT: j.Mode == sys.CopyFAT, Compare: true, Since: since})
+	if err != nil {
+		return nil, err
 	}
 	return &CopyResult{Copied: max(s.same-j.Same, 0), Bytes: max(s.sameBytes-j.SameBytes, 0), Differ: append([]string{}, s.differ...), DifferN: s.differN,
 		Missing: append([]string{}, s.missing...), MissN: s.missN, Links: s.linksOut}, nil
@@ -391,6 +456,13 @@ type copyScan struct {
 	// replace is the review's choice: pairs are the files it replaces.
 	replace string
 	since   time.Time // the comparison after a copy: when it started
+
+	// late: count what changed after it; user: count what can't be read;
+	// other: neither files, folders nor links
+	late                 time.Time
+	user                 bool
+	noWrite              bool // user may not add files to the destination
+	lateN, unread, other int64
 
 	files, bytes, newFiles, newDirs, newBytes, need, same, sameBytes int64
 	differ, missing                                                  []string
@@ -420,6 +492,9 @@ func (s *copyScan) walk(src, dst, shown string) error {
 func (s *copyScan) item(src, dst, shown string, fi fs.FileInfo, dstDir bool) error {
 	if err := s.ctx.Err(); err != nil {
 		return err
+	}
+	if !s.late.IsZero() && changed(fi).After(s.late) {
+		s.lateN++
 	}
 	var di fs.FileInfo
 	if dstDir { // the folder it goes into is there
@@ -453,6 +528,9 @@ func (s *copyScan) item(src, dst, shown string, fi fs.FileInfo, dstDir bool) err
 		ents, err := readDirNoLink(src)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
+		} else if s.user && errors.Is(err, fs.ErrPermission) {
+			s.unread++
+			return nil
 		} else if err != nil {
 			return fmt.Errorf("reading %s: %w", shown, err)
 		}
@@ -476,7 +554,11 @@ func (s *copyScan) item(src, dst, shown string, fi fs.FileInfo, dstDir bool) err
 			return nil
 		}
 	case !fi.Mode().IsRegular():
+		s.other++
 		return nil // sockets, devices: not files people miss
+	}
+	if s.user && fi.Mode().IsRegular() && unix.Access(src, unix.R_OK) != nil {
+		s.unread++
 	}
 	s.files++
 	size := int64(0)

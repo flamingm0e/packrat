@@ -67,6 +67,9 @@ type Runner struct {
 	// CopyCheck looks at a copy's ends again as it starts (nil:
 	// files.CheckCopy; tests).
 	CopyCheck func(files.CopyJob) error
+	// MoveFinish puts a move's originals in the recycle bin (nil:
+	// files.FinishMove; tests).
+	MoveFinish func(files.CopyJob) (*files.Moved, error)
 	// CopyLists is where copies' lists of files to replace are kept ("":
 	// sys.CopyList's folder; tests).
 	CopyLists string

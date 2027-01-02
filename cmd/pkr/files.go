@@ -24,6 +24,7 @@ import (
 type fileFlags struct {
 	snapshot *string
 	replace  *replaceFlag
+	all      *bool // files ls: hidden files too
 	backups  *bool // files versions: look in the share's restic backups (Phase 13)
 }
 
@@ -87,8 +88,12 @@ func cmdFiles(c *client, out *printer, sub string, args []string, ff fileFlags, 
 		if err != nil {
 			return err
 		}
+		hidden := ""
+		if *ff.all {
+			hidden = "1"
+		}
 		var v api.FilesList
-		body, err := c.get("/api/v1/files/list?"+q("place", place, "path", p, "snapshot", *ff.snapshot), &v)
+		body, err := c.get("/api/v1/files/list?"+q("place", place, "path", p, "snapshot", *ff.snapshot, "hidden", hidden), &v)
 		if err != nil || out.raw(body) {
 			return err
 		}
@@ -101,6 +106,9 @@ func cmdFiles(c *client, out *printer, sub string, args []string, ff fileFlags, 
 			rows = append(rows, []string{e.Mode, e.Owner, size, e.MTime.Local().Format("2 Jan 2006 15:04"), name})
 		}
 		out.table(rows)
+		if v.Hidden > 0 {
+			fmt.Printf("\n%s hidden: --all shows them\n", count(v.Hidden, "item"))
+		}
 		return nil
 	case "snapshots":
 		place, p, err := splitPlace(at(args, 0))
@@ -238,9 +246,20 @@ func cmdFiles(c *client, out *printer, sub string, args []string, ff fileFlags, 
 		}
 		fmt.Printf("Uploaded %s to %s:%s\n", src, place, p)
 		return nil
+	case "edit":
+		return cmdFilesEdit(c, args)
 	case "cp":
 		return cmdFilesCopy(c, out, args, string(*ff.replace), po, mf)
 	case "mkdir", "mv", "rm", "restore":
+		if sub == "mv" {
+			if q, other, err := moveRequest(args); err != nil {
+				return err
+			} else if other {
+				return runCopy(c, out, q, string(*ff.replace), po, mf)
+			} else if *po.dryRun {
+				return errors.New("files mv in the same place has no --dry-run: it renames at once")
+			}
+		}
 		place, p, err := splitPlace(at(args, 0))
 		if err != nil {
 			return err
@@ -250,9 +269,6 @@ func cmdFiles(c *client, out *printer, sub string, args []string, ff fileFlags, 
 		case "mkdir":
 			err = c.post("/api/v1/files/mkdir", api.FilesChange{Place: place, Path: p}, &res)
 		case "mv":
-			if at(args, 1) == "" {
-				return fmt.Errorf("usage: pkr files mv SHARE:PATH NEW-PATH")
-			}
 			err = c.post("/api/v1/files/rename", api.FilesChange{Place: place, Path: p, To: strings.Trim(at(args, 1), "/")}, &res)
 		case "rm":
 			paths := []string{p}
@@ -314,7 +330,7 @@ func cmdFiles(c *client, out *printer, sub string, args []string, ff fileFlags, 
 		}[sub])
 		return nil
 	}
-	return fmt.Errorf("usage: pkr files [ls|snapshots|versions|get|put|cp|mkdir|mv|rm|restore] … (pkr help)")
+	return fmt.Errorf("usage: pkr files [ls|snapshots|versions|get|put|edit|cp|mkdir|mv|rm|restore] … (pkr help)")
 }
 
 func apiErr(resp *http.Response) error {

@@ -245,7 +245,7 @@ func writeReadOnly(w http.ResponseWriter, p files.Place) {
 func writeFilesError(w http.ResponseWriter, err error) {
 	var he *files.HelperError
 	if errors.As(err, &he) {
-		code := map[string]int{"not_found": http.StatusNotFound, "denied": http.StatusForbidden, "exists": http.StatusConflict, "invalid": http.StatusBadRequest, "full": http.StatusInsufficientStorage}[he.Code]
+		code := map[string]int{"not_found": http.StatusNotFound, "denied": http.StatusForbidden, "exists": http.StatusConflict, "changed": http.StatusConflict, "other_fs": http.StatusConflict, "invalid": http.StatusBadRequest, "full": http.StatusInsufficientStorage}[he.Code]
 		if code == 0 {
 			code = http.StatusInternalServerError
 		}
@@ -261,6 +261,9 @@ type FilesList struct {
 	Path     string       `json:"path"`
 	Snapshot string       `json:"snapshot,omitempty"`
 	Entries  []FilesEntry `json:"entries"`
+	// Hidden is how many names starting with a dot were left out (not
+	// counted on a remote).
+	Hidden int `json:"hidden,omitempty"`
 }
 
 // FilesEntry is an entry with its owner's names.
@@ -272,7 +275,7 @@ type FilesEntry struct {
 func (s *Server) filesList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if rname, ok := s.remote(r, q.Get("place")); ok {
-		es, err := s.Remotes.Ls(r.Context(), rname, q.Get("path"))
+		es, err := s.Remotes.Ls(r.Context(), rname, q.Get("path"), q.Get("hidden") == "1")
 		if err != nil {
 			writeRemotesError(w, err)
 			return
@@ -317,12 +320,12 @@ func (s *Server) filesList(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	res, err := s.Files.Run(r.Context(), s.who(r), files.Req{Op: "ls", Root: root, Path: dir}, nil)
+	res, err := s.Files.Run(r.Context(), s.who(r), files.Req{Op: "ls", Root: root, Path: dir, Hidden: q.Get("hidden") == "1"}, nil)
 	if err != nil {
 		writeFilesError(w, err)
 		return
 	}
-	out := FilesList{Place: q.Get("place"), Path: path.Clean("/" + q.Get("path"))[1:], Snapshot: q.Get("snapshot"), Entries: []FilesEntry{}}
+	out := FilesList{Place: q.Get("place"), Path: path.Clean("/" + q.Get("path"))[1:], Snapshot: q.Get("snapshot"), Entries: []FilesEntry{}, Hidden: res.Hidden}
 	for _, e := range res.Entries {
 		out.Entries = append(out.Entries, FilesEntry{Entry: e, Owner: s.Files.Names(e.UID, e.GID)})
 	}
@@ -443,7 +446,7 @@ func (s *Server) filesDownload(w http.ResponseWriter, r *http.Request) {
 		}
 		if q.Get("zip") == "" && len(paths) == 1 {
 			dir, name := path.Split(strings.Trim(paths[0], "/"))
-			if es, err := s.Remotes.Ls(r.Context(), rname, dir); err == nil {
+			if es, err := s.Remotes.Ls(r.Context(), rname, dir, true); err == nil {
 				for _, e := range es {
 					if e.Name == name && !e.Dir {
 						w.Header().Set("Content-Type", "application/octet-stream")
@@ -715,6 +718,10 @@ func (s *Server) trashMount(w http.ResponseWriter, r *http.Request, p files.Plac
 func (s *Server) filesUpload(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if rname, ok := s.remote(r, q.Get("place")); ok {
+		if q.Get("keep") == "1" {
+			writeError(w, http.StatusBadRequest, "invalid", "files on a remote can't be edited here: a remote has no recycle bin. Download the file, or copy it to a share")
+			return
+		}
 		if err := s.Remotes.Put(r.Context(), s.streamer(), rname, q.Get("path"), r.Body, q.Get("replace") == "1"); err != nil {
 			writeRemotesError(w, err)
 			return
@@ -732,12 +739,26 @@ func (s *Server) filesUpload(w http.ResponseWriter, r *http.Request) {
 		writeReadOnly(w, p)
 		return
 	}
-	res, err := s.Files.Run(r.Context(), who, files.Req{Op: "put", Root: p.Root, Path: q.Get("path"), Replace: q.Get("replace") == "1"}, r.Body)
+	req, op := files.Req{Op: "put", Root: p.Root, Path: q.Get("path"), Replace: q.Get("replace") == "1"}, "upload"
+	// The editor's save: only over the file that was opened, whose content
+	// goes to the recycle bin a delete of it would use (owner, 2027-01-02).
+	if q.Get("keep") == "1" {
+		op = "save"
+		if req.IfMatch = r.Header.Get("If-Match"); req.IfMatch == "" {
+			writeError(w, http.StatusBadRequest, "bad_request", "keep=1 needs If-Match: the ETag of the file that was opened")
+			return
+		}
+		req.Replace, req.Recycle = true, s.Files.RecycleFor(who)
+		if sh, in, ok := s.Files.ShareAt(r.Context(), p, req.Path); ok {
+			req.Root, req.Path = sh.Root, in
+		}
+	}
+	res, err := s.Files.Run(r.Context(), who, req, r.Body)
 	if err != nil {
 		writeFilesError(w, err)
 		return
 	}
-	slog.Info("files", "op", "upload", "user", who.Name, "place", p.Name, "path", q.Get("path"))
+	slog.Info("files", "op", op, "user", who.Name, "place", p.Name, "path", q.Get("path"))
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -798,7 +819,7 @@ func (s *Server) filesCopyPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	who := s.who(r)
-	if !who.Admin {
+	if !who.Admin && !q.Move {
 		writeError(w, http.StatusForbidden, "admins_only", "copying between shares, pools and disks is for admins")
 		return
 	}
@@ -823,11 +844,15 @@ func (s *Server) filesCopyPlan(w http.ResponseWriter, r *http.Request) {
 // copyLocal starts a reviewed copy between shares, pools and disks.
 func (s *Server) copyLocal(w http.ResponseWriter, r *http.Request, c FilesCopy) {
 	pl := s.copies.take(c.Revision)
-	if pl == nil || pl.Place != c.Place || pl.ToPlace != c.ToPlace || pl.To != c.To || pl.Replace != c.Replace || !slices.Equal(pl.Paths, c.Paths) {
+	if pl == nil || pl.Place != c.Place || pl.ToPlace != c.ToPlace || pl.To != c.To || pl.Replace != c.Replace || pl.Move != c.Move || pl.Job.User != copyUser(s.who(r)) || !slices.Equal(pl.Paths, c.Paths) {
 		writeError(w, http.StatusConflict, "review", "review this copy first: it hasn't been reviewed, or that was too long ago")
 		return
 	}
-	job := jobs.CopyFiles{Title: fmt.Sprintf("Copy %d %s from %s to %s", len(pl.Paths), map[bool]string{true: "item", false: "items"}[len(pl.Paths) == 1], c.Place, c.ToPlace),
+	verb, items := "Copy", len(pl.Paths)
+	if pl.Move {
+		verb, items = "Move", len(pl.Job.Srcs)
+	}
+	job := jobs.CopyFiles{Title: fmt.Sprintf("%s %d %s from %s to %s", verb, items, map[bool]string{true: "item", false: "items"}[items == 1], c.Place, c.ToPlace),
 		Key: copyKey(pl.Job), Job: pl.Job, Cmd: pl.Command}
 	// What the copy uses is reserved: without the inventory that isn't known,
 	// so it doesn't start (#477). The review stays good for another try.
@@ -871,13 +896,56 @@ func (s *Server) copyLocal(w http.ResponseWriter, r *http.Request, c FilesCopy) 
 		writeError(w, http.StatusBadRequest, "invalid", strings.TrimPrefix(err.Error(), jobs.ErrInput.Error()+": "))
 		return
 	}
-	slog.Info("files", "op", "copy", "user", s.who(r).Name, "place", c.Place, "to", c.ToPlace, "job", j.ID)
+	slog.Info("files", "op", strings.ToLower(verb), "user", s.who(r).Name, "place", c.Place, "to", c.ToPlace, "job", j.ID)
 	writeJSON(w, http.StatusOK, j)
 }
 
 // copyKey names a copy by its two ends, the same each time it's run.
 func copyKey(c files.CopyJob) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(c.Srcs, "\n")+"\n\n"+c.Dst)))[:16]
+	ends := strings.Join(c.Srcs, "\n") + "\n\n" + c.Dst
+	if c.Move {
+		ends += "\nmove"
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(ends)))[:16]
+}
+
+// copyUser is whose account a move runs as ("" = root).
+func copyUser(who files.Who) string {
+	if who.Admin {
+		return ""
+	}
+	return who.Name
+}
+
+// filesJob finds the copy or move a request names. A share user's session
+// reaches only Files, and there only the moves they started: any other
+// job isn't there for them.
+func (s *Server) filesJob(w http.ResponseWriter, r *http.Request) (*jobs.Job, bool) {
+	id, ok := jobID(w, r)
+	if !ok {
+		return nil, false
+	}
+	who := s.who(r)
+	j, err := s.Jobs.Get(id)
+	if err == nil {
+		if user, ok := jobs.CopyOwner(j); ok && (who.Admin || user == who.Name && user != "") {
+			return j, true
+		}
+	}
+	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no job %d in Files", id))
+	return nil, false
+}
+
+func (s *Server) getFilesJob(w http.ResponseWriter, r *http.Request) {
+	if j, ok := s.filesJob(w, r); ok {
+		writeJSON(w, http.StatusOK, j)
+	}
+}
+
+func (s *Server) cancelFilesJob(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.filesJob(w, r); ok {
+		s.cancelJob(w, r)
+	}
 }
 
 func (s *Server) filesCopy(w http.ResponseWriter, r *http.Request) {
@@ -886,7 +954,7 @@ func (s *Server) filesCopy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	if !s.who(r).Admin || s.Jobs == nil {
+	if !s.who(r).Admin && !c.Move || s.Jobs == nil {
 		writeError(w, http.StatusForbidden, "admins_only", "copying to other places is for admins")
 		return
 	}
@@ -894,6 +962,10 @@ func (s *Server) filesCopy(w http.ResponseWriter, r *http.Request) {
 	_, toRemote := s.remote(r, c.ToPlace)
 	if !fromRemote && !toRemote {
 		s.copyLocal(w, r, c)
+		return
+	}
+	if c.Move {
+		writeError(w, http.StatusBadRequest, "invalid", "files can't be moved to or from a remote: copy them, look at the copy, then delete the originals")
 		return
 	}
 	// A local review must never turn into an unreviewed remote copy (#485).

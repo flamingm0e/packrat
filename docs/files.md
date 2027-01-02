@@ -16,11 +16,11 @@ Nothing outside a share can be reached: every path is opened inside the share's 
 
 ## Browse
 
-Pick a share on the left. The toolbar above the list has **Copy to…** (admins), **Move to…**, **Rename** and **Delete** for the items you tick. The list shows each folder (with how many items it holds) and file, its size, when it changed, its owner and its permissions; **Grid** shows larger icons and pictures instead. **Search** filters the folder you're in by name. Click a folder to open it, or a file to see its details beside the list (**Details** in the toolbar hides them): size, modified, owner, permissions and full path, with **Download**, **Rename** and **Delete**. Double-click a file to download it.
+Pick a share on the left. The toolbar above the list has **Copy to…** (admins), **Move to…**, **Rename** and **Delete** for the items you tick. The list shows each folder (with how many items it holds) and file, its size, when it changed, its owner and its permissions; **Grid** shows larger icons and pictures instead. **Search** filters the folder you're in by name. Click a folder to open it, or a file to see its details beside the list (**Details** in the toolbar hides them): size, modified, owner, permissions and full path, with **Open**, **Download**, **Rename** and **Delete**. Double-click a file to [open it](#open-a-file); one the browser can't show is downloaded instead.
 
 ### Right-click menu
 
-Right-click a file or folder for what you can do with it: **Open** or **Details**, **Download**, **Copy to…** (admins), **Move to…**, **Rename…** and **Delete…**. Right-click one of several ticked items and the menu works on all of them; right-click another item and it works on that one only. In a snapshot or a backup it has **Restore**. Right-click an empty part of the list for **New folder…**, **Upload files…**, **Upload folder…**, **Select all** and **Refresh**.
+Right-click a file or folder for what you can do with it: **Open** (a folder, or a file the browser can show), **Details**, **Download**, **Copy to…** (admins), **Move to…**, **Rename…** and **Delete…**. Right-click one of several ticked items and the menu works on all of them; right-click another item and it works on that one only. In a snapshot or a backup it has **Restore**. Right-click an empty part of the list for **New folder…**, **Upload files…**, **Upload folder…**, **Select all** and **Refresh**.
 
 ![Files: the right-click menu of a file](images/files-menu.png)
 
@@ -28,7 +28,9 @@ The menu shows only what you may do there, and each item asks or shows its revie
 
 ### Hidden files
 
-Hidden files (names starting with a dot, like `.recycle` and ZFS's `.zfs`) aren't shown.
+Files and folders whose name starts with a dot, such as `.env` or `.config`, are hidden at first. The line below the list says how many there are. **Hidden files** in the toolbar shows or hides them in every tab, and this browser remembers it for your account. From a terminal, use `pkr files ls SHARE:FOLDER --all`.
+
+Some are never listed: `.recycle` (open it with **Recycle bin**), the snapshot folders `.zfs` and `.snapshots` (use **View as of**), and unfinished uploads. A backup always lists its hidden files.
 
 ### Work in two folders
 
@@ -38,18 +40,54 @@ Choose **Split view** to open the current folder in a second pane. Click inside 
 
 - Use the star beside the path to pin or unpin a live folder. **Locations** shows or hides the sidebar. This browser remembers favorites and the split setting for your account. A favorite on a disk, pool or remote that isn't there is hidden until it's back. Open tabs last only while Files stays open.
 - Use **Back**, **Up** or **Refresh** beside the path. Select a file to open **Details**, which is below the list in split view, or use the toolbar to toggle it. Local JPEG, PNG, GIF and WebP files up to 256 KiB in List or 12 MiB in Grid can show thumbnails. The browser loads the original image for a thumbnail. Remotes, snapshots and backups keep file icons.
-- Tick items in either view. For an admin, **Copy to…** starts with the other pane’s folder when it is a valid live destination. Check the destination before continuing. Local copies still require review. **Move to…** stays within the current place.
+- Tick items in either view. For an admin, **Copy to…** starts with the other pane’s folder when it is a valid live destination. Check the destination before continuing. Local copies still require review.
+- Drag files or folders from one pane onto the list in the other, or onto a folder in it, to move them there. **Move to…** opens with that folder picked, and nothing moves until you confirm. To move several, tick them and drag one of them.
 - Expand or collapse **Transfers** below the panes to follow uploads and local copy jobs, even after switching tabs. Keep Files open for browser uploads. Local copy jobs continue on the NAS and are listed under **Jobs**.
 
 The layout is a browser preference. The same [copy operations](#copy-to-another-place-admins) are available with `pkr files cp`.
+
+## Open a file
+
+Double-click a file, or choose **Open** in its details or its right-click menu, to see it without downloading it. **‹** and **›** (or the arrow keys) go to the previous and next file of the folder that opens, in the order of the list. Escape closes it.
+
+![Files: a picture opened, with the buttons for the previous and next file](images/files-view.png)
+
+| Opens | Which files |
+|---|---|
+| Pictures | JPEG, PNG, GIF, WebP, AVIF, BMP, ICO and SVG. HEIC only in browsers that can show it, such as Safari |
+| PDF | In the browser's own PDF viewer |
+| Audio and video | MP3, M4A, AAC, Ogg, Opus, FLAC, WAV; MP4, WebM, Ogg, MOV and MKV, as far as your browser plays what's in them. Nothing is converted |
+| Text | UTF-8 text of up to 2 MiB, in the [editor](#edit-a-text-file) |
+
+Files in snapshots, backups and remotes open too, read-only. A video from a backup plays from the start only: a backup can't be read from the middle. Office documents don't open; download them.
+
+Nothing in a file can run in Packrat: web pages open as their text, and an SVG is only ever a picture.
+
+### Edit a text file
+
+A text file opens in an editor with line numbers, colors for the common formats (YAML, JSON, shell, Markdown, Python and many more), search (Ctrl+F) and undo. **Save**, or Ctrl+S (⌘S on a Mac), saves it.
+
+![Files: a compose file open in the editor, changed and not saved yet](images/files-edit.png)
+
+- **The old version goes to the recycle bin** of the share for 14 days with each save. To get it back, open the **[Recycle bin](#the-recycle-bin)**; a restore never replaces anything, so rename or delete the new file first.
+- **Nobody's work is overwritten.** If someone else changed the file since you opened it, nothing is saved and the editor says so: **Save mine as a copy** saves yours beside it as `name (copy)`, or **Discard mine and reload** shows the file as it is now.
+- The file keeps its owner, permissions, line endings and byte order mark. If it has a mix of line endings, the line at the bottom says which kind saving gives every line.
+- You need the right to change the file and to add files to its folder. In a snapshot, a backup, a remote or read-only mode the editor only shows the file.
+- Closing it, or going to another file, asks first when there are changes you haven't saved.
+
+On the NAS, `pkr files edit SHARE:PATH` opens the file in your terminal's editor (`$VISUAL` or `$EDITOR`, else `vi`) and saves it under the same rules.
 
 ## Upload, new folder, rename, move
 
 - **Upload** sends one or more files to the folder you're in when you pick them, with progress under **Transfers** at the bottom of the page. Browsing elsewhere while they upload doesn't change where they go. A file that already exists isn't replaced: the upload fails with "already exists", also when someone else saves a file with that name while the upload is running (from a terminal, `--replace` replaces it). Each file streams into a hidden temporary file (`.packrat-upload-…`) beside it and takes its name only when it's all there, so a cut-off upload never leaves half a file under the real name, and a file it was replacing keeps its contents. An upload cut off when the browser closes or the connection drops can leave its temporary file behind; it doesn't block uploading the file again, and the next upload to that folder removes leftovers older than a day. For many or very large files, copying over SMB is faster.
 - **Upload folder** sends a whole folder from your computer, with everything inside it, into the folder you're in: Packrat makes its folders first, then uploads each file into place. A folder that already exists there is used as it is, and files in it that already exist aren't replaced (each says "already exists"). Empty folders aren't sent: browsers leave them out. It works on remotes too.
+- **Drag and drop:** drag files or folders from your computer onto the list to upload them into the folder you're in, or onto a folder in the list to upload them into that one. The line at the bottom of the list names the folder before you let go. The same rules apply: folders that exist are used, and files that exist aren't replaced. Empty folders come along here. Where you can't write (a read-only share, a snapshot or backup, the recycle bin) nothing can be dropped.
+
+![Files: files from the computer held over the Taxes folder, which is marked](images/files-drop.png)
+
 - **New folder** makes a folder where you are.
 - **Rename** (tick one item, or use it in a file's details) renames a file or folder in place.
-- **Move to…** (select files with their checkboxes) browses the share's folders: pick one and **Move here**.
+- **Move to…** (select files with their checkboxes) browses the share's folders: pick one and **Move here**. Under **Place** you can pick another share, or a pool or disk (admins): see [Move to another place](#move-to-another-place).
 - **Select a range:** click a file or tick its box, then hold **Shift** and click another: everything between them is ticked. Shift+click again to make the range longer or shorter. Files you ticked independently stay selected even if you shrink the range past them. Shift+click opens nothing. It works in **List** and **Grid**.
 - **Select all:** the checkbox in the list's header row selects every item the folder shows (only the matching ones while you search), and clears them again. With some selected, **Select all N** in the selection bar does the same, and so does Ctrl+A (⌘A on a Mac) when you aren't typing in a field.
 
@@ -57,11 +95,11 @@ The layout is a browser preference. The same [copy operations](#copy-to-another-
 
 ## Download
 
-A file downloads as it is, three ways: the download button at the end of its row (it shows when you point at the row or select it, and always on a phone or tablet), double-clicking it, or **Download** in its details. Ticking a single file offers **Download** in the bar too. To download several, or a folder, select them and use **Download as .zip** in the bar that appears: Packrat builds the zip as it sends it, so nothing is stored on the NAS. Symbolic links aren't followed into the zip.
+A file downloads as it is, two ways: the download button at the end of its row (it shows when you point at the row or select it, and always on a phone or tablet), or **Download** in its details, its right-click menu and wherever it's [open](#open-a-file). Ticking a single file offers **Download** in the bar too. To download several, or a folder, select them and use **Download as .zip** in the bar that appears: Packrat builds the zip as it sends it, so nothing is stored on the NAS. Symbolic links aren't followed into the zip.
 
 ## Delete and the recycle bin
 
-**Delete** moves files to the share's **recycle bin**, `.recycle/<user>/<date-time>/` at the top of the share (a second delete in the same second gets `<date-time>-2`, so nothing in the bin is ever replaced), keeping their folders. Packrat empties it after **14 days**, checking every 6 hours (not in [read-only mode](read-only-mode.md)). It empties only folders it could have made: `.recycle` and each user's folder in it must be real folders (not symlinks), each user's folder must belong to that user (an admin's, `admin-<name>`, to root), and a folder for a user who no longer exists is left as it is. To get something back before then, open the **Recycle bin** (below). A file on another ZFS dataset inside the share, such as a backups share with a dataset of its own for each machine, can't be moved into the share's bin, since a move between datasets would copy it. It goes to the same `.recycle/<user>/<date-time>/` folder at the top of **its own dataset** instead, keeping its folders below that, and is emptied after 14 days in the same way. The top folder of a dataset can't be deleted from Files: delete the dataset under **Storage › Datasets**.
+**Delete** moves files to the share's **recycle bin**, `.recycle/<user>/<date-time>/` at the top of the share (a second delete in the same second gets `<date-time>-2`, so nothing in the bin is ever replaced), keeping their folders. Packrat empties it after **14 days**, checking every 6 hours (not in [read-only mode](read-only-mode.md)). It empties only folders it could have made: `.recycle` and each user's folder in it must be real folders (not symlinks), each user's folder must belong to that user (an admin's, `admin-<name>`, to root), and a folder for a user who no longer exists is left as it is. To get something back before then, open the **Recycle bin** (below). A file on another ZFS dataset inside the share, such as a backups share with a dataset of its own for each machine, can't be moved into the share's bin, since a move between datasets would copy it. It goes to the same `.recycle/<user>/<date-time>/` folder at the top of **its own dataset** instead, keeping its folders below that, and is emptied after 14 days in the same way. The top folder of a dataset can't be deleted from Files: delete the dataset under **Storage › Datasets**. Nor can a folder that has a dataset or disk mounted somewhere inside it, and one that is in a recycle bin from an older version is never emptied: what's in that dataset is live. **Restore** puts it back.
 
 On a ZFS or Btrfs share, older snapshots keep deleted files too (see below).
 
@@ -155,7 +193,7 @@ From a terminal, name a pool `pool/NAME` and a disk `disk/NAME`, where a share's
 
 ## Copy to another place (admins)
 
-**Copy to…** in the toolbar copies what you picked to any share, pool or mounted disk, or to another folder of the same place. It copies, never moves: the originals stay. It needs managing mode.
+**Copy to…** in the toolbar copies what you picked to any share, pool or mounted disk, or to another folder of the same place. The originals stay; to move them, see [Move to another place](#move-to-another-place). It needs managing mode.
 
 1. Pick files and folders, then **Copy to…**. Under **To** are the shares, pools, mounted disks and [remotes](#remotes-admins), with the room on each pool and disk. A disk mounted read-only can't be picked.
 2. Open the folder to copy into, or make one with **New folder here…**.
@@ -198,7 +236,7 @@ A folder that's there already is copied into. Folders on both sides get the owne
 
 Links are copied as links, never followed. Recycle bins (`.recycle`) and snapshot folders inside what you picked are left out.
 
-**While it runs**, the panel shows how much is copied, the speed and the time left. A restart or shutdown is refused until it ends, and a restart planned for the maintenance window waits for it. The copy goes on if you close the page; it's on the [Jobs](jobs.md) page too. **Cancel the copy** keeps every file that's complete. Copy the same thing again to carry on: files already there are skipped. That's also the way on after a restart or a failure.
+**While it runs**, the panel shows how much is copied, the speed and the time left. A restart or shutdown is refused until it ends, and a restart planned for the maintenance window waits for it. The copy goes on if you close the page; it's on the [Jobs](jobs.md) page too. **Cancel the copy** keeps every file that's complete. Copy the same thing again to carry on: files already there are skipped. Rarely, a cancel leaves the unfinished file behind under a hidden name with random letters, like `.video.mkv.X8fYbG`: show **Hidden files** and delete it. That's also the way on after a restart or a failure.
 
 A copy is refused, before anything is written, when it doesn't fit, when the destination is read-only, or when a folder would go into itself. While a copy runs, the pools at both ends can't be destroyed or exported and their disks can't be changed or unmounted. A copy to or from a SnapRAID array waits for a sync or rebuild there, and a sync waits for the copy; a scrub doesn't matter.
 
@@ -233,6 +271,49 @@ Replaced (1):
 Started job 507. Follow it with: pkr job show 507
   05:13:23  waiting
   05:13:28  done · 5 files copied and 1 replaced, 80.2 KiB; the old ones are in the recycle bin
+```
+
+## Move to another place
+
+**Move to…** also moves files to another share, and for an admin to a pool or mounted disk. Share users can move between the shares they can write to. Remotes can't be moved to or from: copy the files, look at the copy, then delete the originals.
+
+1. Tick the files and folders, choose **Move to…**, and pick the **Place** and the folder. In split view, you can drag them to the other pane instead.
+2. **Review…** shows the size, the room there and what can't move. Nothing has changed yet.
+3. **Move 2 items** starts it as a job. Follow it under **Transfers**.
+
+![Move to… open on a folder of the photos share](images/files-move.png)
+
+![The review of a move: from, into, size, room, owners, and where the originals go](images/files-move-review.png)
+
+Packrat copies the items first, compares both sides, and only then puts the originals in the recycle bin of the place they came from. So:
+
+- **You can undo a move.** Restore the originals from the [Recycle bin](#upload-new-folder-rename-move) for 14 days, then delete the copies.
+- **It doesn't free space at once.** The originals take up room until the bin is emptied.
+- **An item moves whole or not at all.** If anything in a folder can't be copied, or its name is taken by a different file there, the review lists the folder under **Not moved, nor copied**. If something in it changes while it's copied, the original stays, and the result says so.
+- **Canceling is safe.** The files copied so far stay at the destination and the originals stay where they are. If the job was already removing originals, the result says which went to the recycle bin.
+
+As a share user you move with your own account. The files become yours at the destination, and you can't move what you may not read, or may not remove from its folder. For an admin, owners and permissions are kept as for a [copy](#copy-to-another-place-admins), and the review can replace files that are there; share users can't replace files this way.
+
+A folder that is a dataset or a share of its own, or has a dataset or disk mounted inside it, can't be moved: pick what's in it. Recycle bins and snapshot folders don't move either.
+
+Moving within one place only renames the files, and is done at once. When the folder is on another dataset in the same place, Packrat shows the review and runs the move as a job.
+
+From a terminal:
+
+```console
+$ sudo pkr files mv pool/NASPool:apps/old-album pool/fastPool:in --yes --wait
+Move 1 item from pool/NASPool to pool/fastPool
+  apps/old-album
+
+Into:    /mnt/fast/in
+Size:    800 KiB in 2 files
+Room:    2.5 GiB free
+Owners:  Kept as they are, with permissions, dates and links
+Then:    the originals go to the recycle bin of /NASPool
+…
+Started job 207. Follow it with: pkr job show 207
+  06:47:10  waiting
+  06:47:15  done · 1 item moved (2 files copied, 800 KiB); the originals are in the recycle bin
 ```
 
 ## Read-only mode

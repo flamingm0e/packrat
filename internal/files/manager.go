@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/user"
@@ -713,6 +714,12 @@ func (m *Manager) purgeShare(share *os.Root, cut time.Time) int {
 			if !m.managing() { // switched to read-only meanwhile
 				bin.Close()
 				return n
+			}
+			if err := notMounted(bin, s); err != nil {
+				// a dataset that went along with a folder deleted before
+				// that was refused: what's in it is live
+				slog.Warn("files: a delete stays in the recycle bin", "user", u, "delete", s, "err", err)
+				continue
 			}
 			if bin.RemoveAll(s) == nil {
 				n++

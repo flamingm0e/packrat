@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -382,5 +383,65 @@ func TestBusyUnreadable(t *testing.T) {
 	g.r.Store.Close()
 	if _, err := g.r.Busy("zfs-tank"); err == nil || !strings.Contains(err.Error(), "can't be read") {
 		t.Errorf("closed: %v", err)
+	}
+}
+
+// A move runs as its user and ends with its originals in the bin, or says
+// what stayed.
+func TestMoveEnds(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	for _, d := range []string{src, dst} {
+		if err := os.WriteFile(d+"/a", []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-time.Hour)
+		os.Chtimes(d+"/a", old, old) //nolint:errcheck
+	}
+	for _, x := range []struct {
+		name    string
+		moved   *files.Moved
+		err     error
+		outcome string
+		want    []string
+	}{
+		{"all", &files.Moved{Moved: 1, Bins: []string{"/tank"}}, nil, "ok", []string{"1 item moved", "the originals are in the recycle bin"}},
+		{"stayed", &files.Moved{Stays: []string{"a: it changed while it was copied"}}, nil, "warn", []string{"0 items moved", "stayed where it was: a: it changed"}},
+		{"stopped", &files.Moved{}, errors.New("Packrat was switched to read-only mode"), "warn", []string{"still there: Packrat was switched"}},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			g, c := copyRig(t)
+			g.r.MoveFinish = func(files.CopyJob) (*files.Moved, error) { return x.moved, x.err }
+			c.Job.Srcs, c.Job.Dst, c.Job.Move = []string{src + "/a"}, dst, true
+			b, _ := json.Marshal(c.Job)
+			now := g.now
+			j := &Job{Kind: "copy", Task: "copy-files", Pool: "copy-k", State: Running, Started: &now, Step: "copy", Disks: []string{}, Params: map[string]string{"copy": string(b)}}
+			if err := g.r.Store.Save(j); err != nil {
+				t.Fatal(err)
+			}
+			j.Unit = sys.JobUnit(j.ID, "copy")
+			if err := g.r.Store.Save(j); err != nil {
+				t.Fatal(err)
+			}
+			g.unit(j.ID, "unit-exited-0")
+			g.out(j.ID, "")
+			for range 20 {
+				g.tick(t, "")
+				if j, _ = g.r.Get(j.ID); !j.Active() {
+					break
+				}
+			}
+			if j.State != Done || j.Outcome != x.outcome {
+				t.Errorf("%s %s %q", j.State, j.Outcome, j.Result)
+			}
+			for _, w := range x.want {
+				if !strings.Contains(j.Result, w) {
+					t.Errorf("no %q in %q", w, j.Result)
+				}
+			}
+			var res files.CopyResult
+			if json.Unmarshal([]byte(j.Params["result"]), &res); res.Moved != x.moved.Moved || len(res.Stays) != len(x.moved.Stays) {
+				t.Errorf("%+v", res)
+			}
+		})
 	}
 }

@@ -167,7 +167,8 @@ func TestPutAfterCutOffUpload(t *testing.T) {
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, "Finance"), 0o755)
 	old := time.Now().Add(-2 * StaleUpload)
-	// left by a cut-off upload, named the way uploads used to be named
+	// another upload's, about to be put in place: it has the old date its
+	// client sent (#502)
 	stale := filepath.Join(root, "Finance", UploadPrefix+"report.txt")
 	os.WriteFile(stale, []byte("half"), 0o644)
 	os.Chtimes(stale, old, old)
@@ -184,11 +185,26 @@ func TestPutAfterCutOffUpload(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(root, "Finance", "report.txt")); string(got) != "whole" {
 		t.Errorf("report.txt = %q", got)
 	}
-	if _, err := os.Lstat(stale); err == nil {
-		t.Error("a day-old leftover wasn't swept")
+	if _, err := os.Lstat(stale); err != nil {
+		t.Error("an upload with an old date was swept")
 	}
 	if _, err := os.Lstat(running); err != nil {
 		t.Error("a running upload's temporary file was swept")
+	}
+	if _, err := os.Lstat(filepath.Join(root, "Finance", UploadPrefix+"dir")); err != nil {
+		t.Error("a folder was swept")
+	}
+	// two days later, both are leftovers of cut-off uploads
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	sweepUploads(r, "Finance", time.Now().Add(2*StaleUpload))
+	for _, p := range []string{stale, running} {
+		if _, err := os.Lstat(p); err == nil {
+			t.Errorf("a leftover wasn't swept: %s", p)
+		}
 	}
 	if _, err := os.Lstat(filepath.Join(root, "Finance", UploadPrefix+"dir")); err != nil {
 		t.Error("a folder was swept")
@@ -414,5 +430,25 @@ func TestMountsUnder(t *testing.T) {
 	}
 	if got := mountsUnder("/NASPool", mi); len(got) != 4 || got[3] != "/NASPool/backups old" {
 		t.Errorf("with a space: %q", got)
+	}
+}
+
+// Hidden files are left out and counted, or listed; the bin, snapshot
+// folders and unfinished uploads never are.
+func TestListHidden(t *testing.T) {
+	root := t.TempDir()
+	for _, n := range []string{"a", ".env", UploadPrefix + "x"} {
+		os.WriteFile(filepath.Join(root, n), nil, 0o644)
+	}
+	for _, n := range []string{".config", ".recycle", ".snapshots", ".zfs"} {
+		os.Mkdir(filepath.Join(root, n), 0o755)
+	}
+	r, _, _ := run(t, Req{Op: "ls", Root: root, Path: "."}, "")
+	if len(r.Entries) != 1 || r.Hidden != 2 {
+		t.Errorf("%+v", r)
+	}
+	r, _, _ = run(t, Req{Op: "ls", Root: root, Path: ".", Hidden: true}, "")
+	if len(r.Entries) != 3 || r.Entries[0].Name != ".config" || r.Entries[1].Name != ".env" || r.Hidden != 0 {
+		t.Errorf("%+v", r)
 	}
 }

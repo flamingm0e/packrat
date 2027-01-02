@@ -4,6 +4,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -68,6 +69,8 @@ func rcloneFiles(args []string, write bool) bool {
 			return true
 		case len(a) == 2 && a[0] == "cat" && rcloneTarget(a[1]):
 			return true
+		case len(a) == 6 && a[0] == "cat" && rcloneTarget(a[1]) && a[2] == "--offset" && rcloneBytes(a[3]) && a[4] == "--count" && rcloneBytes(a[5]):
+			return true // part of a file: a video that's played
 		}
 		return false
 	}
@@ -80,6 +83,11 @@ func rcloneFiles(args []string, write bool) bool {
 		return true // an upload taking its name only if it's free (#177)
 	}
 	return false
+}
+
+func rcloneBytes(s string) bool {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return err == nil && n >= 0 && strconv.FormatInt(n, 10) == s
 }
 
 // RcloneCopySuffix ends every copy Packrat runs: its config, and a

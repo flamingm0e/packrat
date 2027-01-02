@@ -10,6 +10,7 @@ package files
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -26,6 +27,8 @@ import (
 	"time"
 
 	"packrat/internal/tz"
+
+	"packrat/internal/sys"
 )
 
 // HelperEnv carries the request to the helper.
@@ -35,16 +38,20 @@ const HelperEnv = "PACKRAT_FILES_REQ"
 // relative to it ("." is the root). From is set for restore and copy: the
 // root to read from (a snapshot's folder, or another share).
 type Req struct {
-	Op          string   `json:"op"` // ls, stat, mkdir, rename, trash, get, put, zip, copy; rm, moveto, copyto (WebDAV); binls, binrestore, binrm
-	Root        string   `json:"root"`
-	Path        string   `json:"path,omitempty"`
-	Paths       []string `json:"paths,omitempty"`
-	To          string   `json:"to,omitempty"`   // rename/copy destination (relative to Root)
-	From        string   `json:"from,omitempty"` // copy: the root to read Paths from
-	Recycle     string   `json:"recycle,omitempty"`
-	IfMatch     string   `json:"if_match,omitempty"`
-	IfNoneMatch string   `json:"if_none_match,omitempty"`
-	Replace     bool     `json:"replace,omitempty"` // put/copy: replace a file that exists
+	Op    string   `json:"op"` // ls, stat, mkdir, rename, trash, get, put, zip, copy; rm, moveto, copyto (WebDAV); binls, binrestore, binrm
+	Root  string   `json:"root"`
+	Path  string   `json:"path,omitempty"`
+	Paths []string `json:"paths,omitempty"`
+	To    string   `json:"to,omitempty"`   // rename/copy destination (relative to Root)
+	From  string   `json:"from,omitempty"` // copy: the root to read Paths from
+	// Recycle: trash: the bin. put: the old file goes to it, and the new one
+	// keeps its owner and permissions (the editor, edit.go)
+	Recycle     string `json:"recycle,omitempty"`
+	IfMatch     string `json:"if_match,omitempty"`
+	IfNoneMatch string `json:"if_none_match,omitempty"`
+	Replace     bool   `json:"replace,omitempty"` // put/copy: replace a file that exists
+	// put: the file's own date, which a WebDAV client sent (nil: now)
+	MTime *time.Time `json:"mtime,omitempty"`
 	// get: from Offset, Length bytes (0: to the end): WebDAV's ranges
 	Offset int64 `json:"offset,omitempty"`
 	Length int64 `json:"length,omitempty"`
@@ -54,6 +61,10 @@ type Req struct {
 	Tops []string `json:"tops,omitempty"`
 	User string   `json:"user,omitempty"`
 	IDs  []string `json:"ids,omitempty"`
+	// Hidden: ls: with the names starting with a dot
+	Hidden bool `json:"hidden,omitempty"`
+	// scan: a share user's move, both sides of it (move.go); not in Root
+	Scan *ScanReq `json:"scan,omitempty"`
 }
 
 // Entry is one file or folder.
@@ -63,10 +74,13 @@ type Entry struct {
 	Size  int64     `json:"size"`
 	Items int       `json:"items,omitempty"` // folders: entries inside (-1 unreadable)
 	MTime time.Time `json:"mtime"`
-	Mode  string    `json:"mode"` // -rw-rw-r--
-	UID   int       `json:"uid"`
-	GID   int       `json:"gid"`
-	Link  bool      `json:"link,omitempty"`
+	// CTime: when the file last changed in any way, which nobody can set
+	// (nanoseconds since 1970), for ETag
+	CTime int64  `json:"ctime,omitempty"`
+	Mode  string `json:"mode"` // -rw-rw-r--
+	UID   int    `json:"uid"`
+	GID   int    `json:"gid"`
+	Link  bool   `json:"link,omitempty"`
 	// Mount: a folder that is another filesystem's top (a ZFS dataset, a
 	// disk mounted there), told by its device (ls only)
 	Mount bool `json:"mount,omitempty"`
@@ -76,15 +90,20 @@ type Entry struct {
 type Resp struct {
 	Entries []Entry `json:"entries,omitempty"`
 	Entry   *Entry  `json:"entry,omitempty"`
-	Done    int     `json:"done,omitempty"` // items handled
-	Error   string  `json:"error,omitempty"`
-	Code    string  `json:"code,omitempty"` // not_found, denied, exists, invalid
+	// Hidden: ls: how many hidden ones were left out
+	Hidden int    `json:"hidden,omitempty"`
+	Done   int    `json:"done,omitempty"` // items handled
+	Error  string `json:"error,omitempty"`
+	Code   string `json:"code,omitempty"` // not_found, denied, exists, changed, invalid
 	// Recycle: trash: the recycle bin folder the files went to
 	Recycle string `json:"recycle,omitempty"`
+	// ETag: put: the new file's, to save it again with IfMatch
+	ETag string `json:"etag,omitempty"`
 	// Bin: binls: the deletes; Left: binrestore: what stayed in the bin,
 	// with something in its place now
 	Bin  []BinDelete `json:"bin,omitempty"`
 	Left []string    `json:"left,omitempty"`
+	Scan *ScanRes    `json:"scan,omitempty"`
 }
 
 // clean checks a relative path from a request: no absolute paths, no "..".
@@ -103,7 +122,7 @@ var errInvalid = errors.New("invalid path")
 func entryOf(name string, info fs.FileInfo) Entry {
 	e := Entry{Name: name, Dir: info.IsDir(), Size: info.Size(), MTime: info.ModTime().UTC(), Mode: LsMode(info.Mode()), Link: info.Mode()&fs.ModeSymlink != 0}
 	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		e.UID, e.GID = int(st.Uid), int(st.Gid)
+		e.UID, e.GID, e.CTime = int(st.Uid), int(st.Gid), st.Ctim.Nano()
 	}
 	if e.Dir {
 		e.Size = 0
@@ -154,7 +173,7 @@ func RunHelper(stdin io.Reader, stdout io.Writer) int {
 	defer r.Close()
 	switch q.Op {
 	case "ls":
-		resp, err := ls(r, q.Path)
+		resp, err := ls(r, q.Path, q.Hidden)
 		return answer(stdout, resp, err)
 	case "stat":
 		p, err := clean(q.Path)
@@ -182,7 +201,20 @@ func RunHelper(stdin io.Reader, stdout io.Writer) int {
 		if err != nil {
 			return answer(stdout, nil, err)
 		}
-		return answer(stdout, &Resp{Done: 1}, renameNew(r, a, b))
+		err = renameNew(r, a, b)
+		if errors.Is(err, syscall.EXDEV) {
+			err = errOtherFS{fmt.Sprintf("%s and the folder %s are on different datasets or disks, so it can't just be renamed: give the folder with its place in front (PLACE:FOLDER) to move it as a job", path.Base(a), path.Dir(b))}
+		}
+		return answer(stdout, &Resp{Done: 1}, err)
+	case "scan":
+		if q.Scan == nil {
+			return answer(stdout, nil, errInvalid)
+		}
+		s, stays, err := scanCopy(context.Background(), *q.Scan)
+		if err != nil {
+			return answer(stdout, nil, err)
+		}
+		return answer(stdout, &Resp{Scan: s.result(stays)}, nil)
 	case "trash":
 		resp, err := trash(r, q)
 		return answer(stdout, resp, err)
@@ -274,17 +306,34 @@ func codeOf(err error) string {
 		return "not_found"
 	case errors.Is(err, fs.ErrPermission):
 		return "denied"
+	case errors.Is(err, errChanged):
+		return "changed"
 	case errors.Is(err, fs.ErrExist):
 		return "exists"
-	case errors.Is(err, errInvalid):
+	case errors.Is(err, errInvalid), errors.Is(err, errMounted):
 		return "invalid"
 	case errors.Is(err, syscall.EDQUOT), errors.Is(err, syscall.ENOSPC):
 		return "full" // the user's limit (a quota), or the filesystem
+	case errors.Is(err, syscall.EXDEV):
+		return "other_fs"
 	}
 	return "failed"
 }
 
-func ls(r *os.Root, p string) (*Resp, error) {
+// errOtherFS is EXDEV in words.
+type errOtherFS struct{ msg string }
+
+func (e errOtherFS) Error() string { return e.msg }
+func (e errOtherFS) Unwrap() error { return syscall.EXDEV }
+
+// neverListed are names a listing leaves out even with the hidden ones:
+// snapshots and the recycle bin have their own views, and an upload under
+// way isn't a file yet.
+func neverListed(name string) bool {
+	return slices.Contains(sys.CopySkipped, name) || strings.HasPrefix(name, UploadPrefix)
+}
+
+func ls(r *os.Root, p string, hidden bool) (*Resp, error) {
 	p, err := clean(p)
 	if err != nil {
 		return nil, err
@@ -304,10 +353,14 @@ func ls(r *os.Root, p string) (*Resp, error) {
 			dev = uint64(st.Dev)
 		}
 	}
-	out := []Entry{}
+	out, left := []Entry{}, 0
 	for _, de := range ents {
-		if strings.HasPrefix(de.Name(), ".") {
-			continue // .recycle, .zfs, .snapshots and other hidden files
+		if neverListed(de.Name()) {
+			continue
+		}
+		if strings.HasPrefix(de.Name(), ".") && !hidden {
+			left++
+			continue
 		}
 		info, err := de.Info()
 		if err != nil {
@@ -337,7 +390,7 @@ func ls(r *os.Root, p string) (*Resp, error) {
 		}
 		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
-	return &Resp{Entries: out}, nil
+	return &Resp{Entries: out, Hidden: left}, nil
 }
 
 // trash moves files into the share's recycle bin (q.Recycle, a folder
@@ -386,6 +439,9 @@ func trash(r *os.Root, q Req) (*Resp, error) {
 		p, err := clean(p)
 		if err != nil || p == "." {
 			return &Resp{Done: n, Recycle: used}, fmt.Errorf("%w: %q", errInvalid, p)
+		}
+		if err := notMounted(r, p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return &Resp{Done: n, Recycle: used}, err
 		}
 		// on another dataset than the share's folder: straight to that
 		// dataset's bin, leaving no empty folders in the share's
@@ -547,6 +603,9 @@ func put(r *os.Root, q Req, in io.Reader) (*Resp, error) {
 	tmp := path.Join(path.Dir(p), UploadPrefix+hex.EncodeToString(rnd))
 	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o664)
 	if err != nil {
+		if q.Recycle != "" && errors.Is(err, fs.ErrPermission) {
+			err = fmt.Errorf("%w: you can't save here, because you may not add files to this folder", fs.ErrPermission)
+		}
 		return nil, err
 	}
 	if _, err := io.Copy(f, in); err != nil {
@@ -558,17 +617,34 @@ func put(r *os.Root, q Req, in io.Reader) (*Resp, error) {
 		r.Remove(tmp) //nolint:errcheck
 		return nil, err
 	}
-	if err := publishUpload(r, tmp, p, q); err != nil {
+	if q.MTime != nil {
+		if err := r.Chtimes(tmp, *q.MTime, *q.MTime); err != nil {
+			r.Remove(tmp) //nolint:errcheck
+			return nil, err
+		}
+	}
+	resp := &Resp{Done: 1}
+	if q.Recycle != "" {
+		resp.Recycle, err = publishEdit(r, tmp, p, q)
+	} else {
+		err = publishUpload(r, tmp, p, q)
+	}
+	if err != nil {
 		r.Remove(tmp) //nolint:errcheck
 		return nil, err
 	}
-	return &Resp{Done: 1}, nil
+	if info, err := r.Lstat(p); err == nil {
+		resp.ETag = ETag(entryOf(path.Base(p), info))
+	}
+	return resp, nil
 }
 
 // sweepUploads removes temporary upload files in dir that uploads cut off
 // more than StaleUpload ago left behind. It runs in the helper, as the
 // user uploading, so it can remove only what that user could anyway; a
-// sweep of whole shares would wake every disk. Errors are ignored.
+// sweep of whole shares would wake every disk. Errors are ignored. A file's
+// age is from its change time: an upload about to be put in place may
+// already have the old date its client sent (#502).
 func sweepUploads(r *os.Root, dir string, now time.Time) {
 	d, err := r.Open(dir)
 	if err != nil {
@@ -581,7 +657,7 @@ func sweepUploads(r *os.Root, dir string, now time.Time) {
 			continue
 		}
 		p := path.Join(dir, n)
-		if fi, err := r.Lstat(p); err == nil && fi.Mode().IsRegular() && now.Sub(fi.ModTime()) > StaleUpload {
+		if fi, err := r.Lstat(p); err == nil && fi.Mode().IsRegular() && now.Sub(time.Unix(0, entryOf(n, fi).CTime)) > StaleUpload {
 			r.Remove(p) //nolint:errcheck
 		}
 	}

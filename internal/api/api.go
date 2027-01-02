@@ -200,6 +200,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/v1/files/snapshots", s.filesSnapshots)
 		mux.HandleFunc("GET /api/v1/files/versions", s.filesVersions)
 		mux.HandleFunc("GET /api/v1/files/download", s.filesDownload)
+		mux.HandleFunc("GET /api/v1/files/view", s.filesView)
 		mux.HandleFunc("POST /api/v1/files/mkdir", s.changes(s.filesChange("mkdir")))
 		mux.HandleFunc("POST /api/v1/files/rename", s.changes(s.filesChange("rename")))
 		mux.HandleFunc("POST /api/v1/files/trash", s.changes(s.filesChange("trash")))
@@ -207,6 +208,10 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /api/v1/files/upload", s.changes(s.filesUpload))
 		mux.HandleFunc("POST /api/v1/files/copy", s.changes(s.filesCopy))
 		mux.HandleFunc("POST /api/v1/files/copy/plan", s.filesCopyPlan)
+		if s.Jobs != nil {
+			mux.HandleFunc("GET /api/v1/files/jobs/{id}", s.getFilesJob)
+			mux.HandleFunc("POST /api/v1/files/jobs/{id}/cancel", s.changes(s.cancelFilesJob))
+		}
 		mux.HandleFunc("GET /api/v1/files/bin", s.filesBin)
 		mux.HandleFunc("POST /api/v1/files/bin/restore", s.changes(s.filesBinChange("restore")))
 		mux.HandleFunc("POST /api/v1/files/bin/delete", s.changes(s.filesBinChange("delete")))
@@ -405,6 +410,8 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/v1/shares", s.listShares)
 		mux.HandleFunc("POST /api/v1/shares/plan", s.planShare)
 		mux.HandleFunc("POST /api/v1/shares/apply", s.changes(s.applyShare))
+		mux.HandleFunc("POST /api/v1/shares/inside/plan", s.planInside)
+		mux.HandleFunc("POST /api/v1/shares/inside/apply", s.changes(s.applyInside))
 	}
 	if s.NetConfig != nil {
 		mux.HandleFunc("GET /api/v1/network", s.getNetwork)

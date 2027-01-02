@@ -526,6 +526,23 @@ paths:
         "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/ShareResult" } } } }
         "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "409": { description: "Read-only mode (code read_only), or the plan changed since it was reviewed (code plan_changed). Nothing was run.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/shares/inside/plan:
+    post:
+      summary: "Check everything inside a share against its access: who is refused, and what adding the access would change. With undo, what taking the last time back does. Reads every folder, so it can take minutes. Changes nothing; works in read-only mode."
+      operationId: planShareInside
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ShareInsideRequest" } } } }
+      responses:
+        "200": { description: Plan, content: { application/json: { schema: { $ref: "#/components/schemas/ShareInsidePlan" } } } }
+        "400": { description: "Invalid request", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/shares/inside/apply:
+    post:
+      summary: "Start the job of a reviewed plan: it adds the share's access to everything inside that lacks it, or (undo) puts back the permissions from before the last time. Needs managing mode and the plan's revision, which holds as long as the share and its access stay the same."
+      operationId: applyShareInside
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ShareInsideRequest" } } } }
+      responses:
+        "200": { description: The job, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
+        "400": { description: "Invalid request", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "Read-only mode (code read_only), or the share changed since it was reviewed (code plan_changed). Nothing was run.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/recovery:
     get:
       summary: "Where restoring a settings backup stands (Phase 18 part 2): the backup that is loaded, the run's progress, what is paused, turned off or waiting for a pool, and what is left to do by hand. An admin's, or during first-run setup with the cookie of /recovery/begin, which opens only /recovery and reading a job."
@@ -1598,14 +1615,15 @@ paths:
         "200": { description: Places, content: { application/json: { schema: { type: object, properties: { user: { type: string }, admin: { type: boolean }, read_only: { type: boolean }, shares: { type: array, items: { $ref: "#/components/schemas/FilesPlace" } }, remotes: { type: array, items: { $ref: "#/components/schemas/FilesPlace" } }, pools: { type: array, items: { $ref: "#/components/schemas/FilesPlace" } }, disks: { type: array, items: { $ref: "#/components/schemas/FilesPlace" } } } } } } }
   /api/v1/files/list:
     get:
-      summary: "A folder of a share (for admins also of a pool or disk: place pool/NAME or disk/NAME), read as the signed-in user (a share user's own Linux account; admins as root), confined to the share's folder (the pool's or disk's mount point). Hidden entries are left out. ?snapshot= reads it as it was in a ZFS snapshot."
+      summary: "A folder of a share (for admins also of a pool or disk: place pool/NAME or disk/NAME), read as the signed-in user (a share user's own Linux account; admins as root), confined to the share's folder (the pool's or disk's mount point). Hidden entries (names starting with a dot) are left out and counted, unless hidden=1; the recycle bin, snapshot folders and unfinished uploads always are. A backup's listing has them all. ?snapshot= reads it as it was in a ZFS snapshot."
       operationId: filesList
       parameters:
         - { name: place, in: query, required: true, schema: { type: string } }
         - { name: path, in: query, schema: { type: string }, description: relative to the share }
         - { name: snapshot, in: query, schema: { type: string } }
+        - { name: hidden, in: query, schema: { type: string, enum: ["1"] }, description: "with the names starting with a dot" }
       responses:
-        "200": { description: Entries, content: { application/json: { schema: { type: object, properties: { place: { type: string }, path: { type: string }, snapshot: { type: string }, entries: { type: array, items: { $ref: "#/components/schemas/FilesEntry" } } } } } } }
+        "200": { description: Entries, content: { application/json: { schema: { type: object, properties: { hidden: { type: integer, description: "how many hidden ones were left out (not counted on a remote)" }, place: { type: string }, path: { type: string }, snapshot: { type: string }, entries: { type: array, items: { $ref: "#/components/schemas/FilesEntry" } } } } } } }
         "403": { description: The user may not read it }
         "404": { description: No such share, folder or snapshot }
   /api/v1/files/snapshots:
@@ -1629,18 +1647,30 @@ paths:
       parameters: [{ name: place, in: query, required: true, schema: { type: string } }, { name: path, in: query, required: true, schema: { type: array, items: { type: string } }, explode: true }, { name: zip, in: query, schema: { type: string } }, { name: snapshot, in: query, schema: { type: string } }]
       responses:
         "200": { description: The file (application/octet-stream) or a zip (application/zip) }
+  /api/v1/files/view:
+    get:
+      summary: "One file to show in the browser (Files, pkr files edit): pictures, PDF, audio and video as their own type, anything else as text/plain if it's UTF-8 text of up to 2 MiB. HTML and XML are text, and nothing runs. ?text=1 gives the text of any file (an SVG). ?snapshot= reads a snapshot or a backup. Takes Range, except from backups. The ETag is what a save names in If-Match."
+      operationId: filesView
+      parameters: [{ name: place, in: query, required: true, schema: { type: string } }, { name: path, in: query, required: true, schema: { type: string } }, { name: snapshot, in: query, schema: { type: string } }, { name: text, in: query, schema: { type: string } }]
+      responses:
+        "200": { description: The file }
+        "206": { description: The part asked for with Range }
+        "304": { description: Not changed (If-None-Match) }
+        "413": { description: "too_large: text over 2 MiB" }
+        "415": { description: "not_text: not a picture, PDF, audio, video or UTF-8 text" }
+        "416": { description: The range isn't in the file }
   /api/v1/files/upload:
     post:
-      summary: "Upload: the request body becomes ?path= in ?place= (a new file; replace=1 replaces one). Written through a temporary file. Managing mode."
+      summary: "Upload: the request body becomes ?path= in ?place= (a new file; replace=1 replaces one). Written through a temporary file. keep=1 with If-Match (the ETag from files/view) saves an edited file: only over the version that was opened (else 409 changed), keeping its owner and permissions, with the old content in the recycle bin; the answer has the new etag. Managing mode."
       operationId: filesUpload
-      parameters: [{ name: place, in: query, required: true, schema: { type: string } }, { name: path, in: query, required: true, schema: { type: string } }, { name: replace, in: query, schema: { type: string } }]
+      parameters: [{ name: place, in: query, required: true, schema: { type: string } }, { name: path, in: query, required: true, schema: { type: string } }, { name: replace, in: query, schema: { type: string } }, { name: keep, in: query, schema: { type: string } }, { name: If-Match, in: header, schema: { type: string } }]
       requestBody: { content: { application/octet-stream: { schema: { type: string, format: binary } } } }
       responses:
         "200": { description: Done }
-        "409": { description: already exists, or read-only mode }
+        "409": { description: "already exists, changed since it was opened (keep=1), or read-only mode" }
   /api/v1/files/copy/plan:
     post:
-      summary: "Review a copy between shares, pools and disks (Phase 16): size, room, what keeps its owners, names already taken and the exact command. Changes nothing; admins. problem says why it can't be copied (too little room, a destination mounted read-only); otherwise POST /api/v1/files/copy takes the same request with this revision, for an hour."
+      summary: "Review a copy between shares, pools and disks (Phase 16): size, room, what keeps its owners, names already taken and the exact command. Changes nothing; admins, and share users with move, between shares they can write to. problem says why it can't be copied (too little room, a destination mounted read-only); otherwise POST /api/v1/files/copy takes the same request with this revision, for an hour."
       operationId: filesCopyPlan
       requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/FilesCopyRequest" } } } }
       responses:
@@ -1650,10 +1680,22 @@ paths:
         "404": { description: No such place }
   /api/v1/files/copy:
     post:
-      summary: "Copy as a job, never deleting at the destination. Between shares, pools and disks: rsync, with the revision of its review (files/copy/plan); 1-200 items; a name that's taken is skipped unless replace says otherwise, exactly as reviewed; the old files then go to the recycle bin. The job's params.result has the counts (copied, replaced) and lists those that differ. Between a place on the NAS and an rclone remote: rclone copy per item (1-26), without a review, skipping unchanged files and replacing changed ones. Admins; managing mode. Remotes also work as places in every other /files route (admins): list, download (zip too), upload, mkdir, rename, trash (permanent on a remote)."
+      summary: "Copy as a job, never deleting at the destination. Between shares, pools and disks: rsync, with the revision of its review (files/copy/plan); 1-200 items; a name that's taken is skipped unless replace says otherwise, exactly as reviewed; the old files then go to the recycle bin. With move, the originals go to the recycle bin once they are copied and checked. The job's params.result has the counts (copied, replaced) and lists those that differ. Between a place on the NAS and an rclone remote: rclone copy per item (1-26), without a review, skipping unchanged files and replacing changed ones; not with move. Admins, and share users with move, between shares they can write to (the job then runs as them; they follow it with GET /api/v1/files/jobs/{id}); managing mode. Remotes also work as places in every other /files route (admins): list, download (zip too), upload, mkdir, rename, trash (permanent on a remote)."
       operationId: filesCopy
       requestBody: { content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/FilesCopyRequest" }, { type: object, properties: { revision: { type: string, description: "the review's; not for a remote" } } }] } } } }
       responses: { "200": { description: The queued job }, "400": { description: Invalid }, "403": { description: Admins only }, "409": { description: "Missing, stale or mismatched review, local revision on a remote copy, or read-only mode" }, "503": { description: "The disks and pools can't be read now, so what the copy uses can't be reserved: nothing was queued, and the review still holds" } }
+  /api/v1/files/jobs/{id}:
+    get:
+      summary: "A copy or move started in Files (params.result has its counts when it's done). A share user gets only the moves they started"
+      operationId: filesJob
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses: { "200": { description: The job }, "404": { description: "No such copy or move, or someone else's" } }
+  /api/v1/files/jobs/{id}/cancel:
+    post:
+      summary: "Cancel a copy or move started in Files, as the route above. What was copied stays, every file complete; a canceled move leaves the originals where they are, except those already in the recycle bin, which its result names"
+      operationId: cancelFilesJob
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses: { "200": { description: The canceled job }, "404": { description: "No such copy or move, or someone else's" }, "409": { description: "It has ended, or read-only mode" } }
   /api/v1/files/mkdir:
     post: { summary: "New folder (path). Managing mode.", operationId: filesMkdir, requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/FilesChange" } } } }, responses: { "200": { description: Done } } }
   /api/v1/files/rename:
@@ -2460,6 +2502,7 @@ components:
         to_place: { type: string }
         to: { type: string, description: "the folder in to_place (empty: its top)" }
         replace: { type: string, enum: ["", newer, differ], description: "a different file that has the name: skipped (empty, the default), replaced if it's older than the copy (newer), or replaced (differ). The old one goes to the recycle bin. Not for a remote" }
+        move: { type: boolean, description: "remove the originals once they are copied and checked: they go to the recycle bin. An item moves whole or not at all. Not for a remote; a share user can't replace files with it" }
     FilesCopyPlan:
       allOf:
         - { $ref: "#/components/schemas/FilesCopyRequest" }
@@ -2480,6 +2523,8 @@ components:
             replaces_count: { type: integer }
             replaces_bytes: { type: integer, format: int64, description: "the size of what replaces them; the old ones stay in the recycle bin, so it needs room" }
             bins: { type: array, items: { type: string }, description: "the folders whose recycle bin takes the old ones" }
+            stays: { type: array, items: { type: string }, description: "a move's items that can't go, each with why: they aren't copied either" }
+            origin_bins: { type: array, items: { type: string }, description: "the folders whose recycle bins take a move's originals" }
             can_newer: { type: integer, description: "how many files replace: newer would replace" }
             can_differ: { type: integer, description: "how many files replace: differ would replace" }
             notes: { type: array, items: { type: string } }
@@ -3722,6 +3767,42 @@ components:
         accounts: { type: array, description: "adopt: accounts the shares use, recorded too", items: { type: object, properties: { name: { type: string }, kind: { type: string, enum: [user, group] }, id: { type: integer }, smb: { type: boolean }, members: { type: integer } } } }
         unknown: { type: array, items: { type: string } }
         global: { type: array, items: { type: string } }
+        inside: { type: array, description: "create and set: what is in the folder already that refuses users the share lets in (a check of 2 seconds at most)", items: { type: string } }
+        revision: { type: string }
+    ShareInsideRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, description: "The share" }
+        undo: { type: boolean, description: "Put back the permissions from before the last time" }
+        revision: { type: string, description: "apply: the reviewed plan's" }
+        of: { type: integer, description: "apply: how many files and folders the plan looked at (found.folders + found.files), for the job's progress" }
+    ShareInsidePlan:
+      type: object
+      properties:
+        name: { type: string }
+        path: { type: string }
+        undo: { type: boolean }
+        problem: { type: string, description: "Why it can't be done" }
+        folders: { type: string, description: "The entries each folder gets, as setfacl writes them" }
+        files: { type: string, description: "The entries each file gets" }
+        found:
+          type: object
+          properties:
+            folders: { type: integer, description: "Looked at" }
+            files: { type: integer }
+            change_folders: { type: integer, description: "Will change" }
+            change_files: { type: integer }
+            refused: { type: array, items: { type: object, properties: { name: { type: string, description: "A user, @group or everyone" }, folders: { type: integer }, files: { type: integer }, top: { type: array, description: "The first of those that aren't inside another one", items: { type: string } }, top_count: { type: integer } } } }
+            private: { type: integer, description: "Of those that change: open to their owner only" }
+            linked: { type: integer, description: "Of those that change: files with another name (hard links)" }
+            skipped: { type: object, properties: { links: { type: integer }, mounts: { type: array, items: { type: string } }, shares: { type: array, items: { type: string } }, kept: { type: array, items: { type: string } }, unread: { type: integer } } }
+        summary: { type: array, items: { type: string } }
+        warnings: { type: array, items: { type: string } }
+        notes: { type: array, items: { type: string } }
+        commands: { type: array, items: { type: string } }
+        pkr: { type: string }
+        undo_at: { type: string, format: date-time, description: "When the last run that can be undone was" }
         revision: { type: string }
     ShareResult:
       type: object

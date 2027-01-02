@@ -5,7 +5,7 @@
 	import { available, preferences, touches } from './workspace.js';
 
 	let places = $state(), error = $state(''), key;
-	let prefs = $state({ split: false, pins: [] });
+	let prefs = $state({ split: false, hidden: false, pins: [] });
 	let locations = $state(true), active = $state(0);
 	let next = 0;
 	const tab = (share, dir = '', snap = '') => ({ id: ++next, share, dir, snap });
@@ -70,7 +70,15 @@
 			if (Number(id) !== from && touches(ref?.folder(), paths)) ref.reload();
 		}
 	}
+	// Files dropped beside a list: the browser would leave Files to open them.
+	function stray(ev) {
+		if (ev.defaultPrevented || !ev.dataTransfer?.types.includes('Files')) return;
+		ev.preventDefault();
+		ev.dataTransfer.dropEffect = 'none';
+	}
 </script>
+
+<svelte:window ondragover={stray} ondrop={stray} />
 
 <div class="page">
 	{#if error}<p class="banner err" role="alert">{error}</p>{/if}
@@ -80,6 +88,7 @@
 			<div class="card tools">
 				<button class="btn" aria-expanded={locations} onclick={() => locations = !locations}>Locations</button>
 				{@render focused.actions()}
+				<button class="btn hid" aria-pressed={prefs.hidden} title="Files and folders whose name starts with a dot" onclick={() => { prefs.hidden = !prefs.hidden; save(); }}>Hidden files</button>
 				<button class="btn split" aria-pressed={prefs.split} onclick={toggle}>
 					<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M12 4v16" /></svg>
 					Split view
@@ -111,7 +120,7 @@
 						{#each pane.tabs as t (t.id)}
 							<div hidden={pane.selected !== t.id}>
 								<FileTab bind:this={refs[t.id]} {places} initial={t} {pin} {pins}
-									active={active === side && pane.selected === t.id} split={prefs.split}
+									active={active === side && pane.selected === t.id} split={prefs.split} hidden={prefs.hidden}
 									other={prefs.split ? current(1 - side) : null} {changed} />
 							</div>
 						{/each}
@@ -144,8 +153,8 @@
 	summary { cursor: pointer; padding: 8px 14px; color: var(--t2); }
 	.tools, .tabs, .tabs div, .split { display: flex; align-items: center; gap: 6px; }
 	.tools { padding: 6px; flex-wrap: wrap; }
-	.split { margin-left: auto; }
-	.split[aria-pressed=true], .chosen { background: var(--as); color: var(--at); }
+	.hid { margin-left: auto; }
+	.hid[aria-pressed=true], .split[aria-pressed=true], .chosen { background: var(--as); color: var(--at); }
 	.workspace, .panes { display: flex; align-items: flex-start; gap: 14px; }
 	.locations { flex: 0 0 184px; min-width: 0; }
 	.panes, section { flex: 1; min-width: 0; }

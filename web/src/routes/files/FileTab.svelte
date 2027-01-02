@@ -13,13 +13,14 @@
 	import CopyTo from '#lib/CopyTo.svelte';
 	import RecycleBin from '#lib/RecycleBin.svelte';
 
-	import { destination, matchesCopy, menuActions, pathOf, previewable, rangeTicks, still } from './workspace.js';
+	import Viewer from './Viewer.svelte';
+	import { DRAG, destination, dragging, dropped, matchesCopy, menuActions, pathOf, previewable, rangeTicks, still, takes, viewKind } from './workspace.js';
 
-	let { initial, places, active, split, other, pins, pin, changed } = $props();
+	let { initial, places, active, split, hidden, other, pins, pin, changed } = $props();
 	const id = $props.id();
 	let details = $state(false), sending = $state(0);
 	let share = $state(untrack(() => initial.share)), dir = $state(untrack(() => initial.dir)), snap = $state(untrack(() => initial.snap)), view = $state('list'), search = $state('');
-	let entries = $state([]), listErr = $state(''), loading = $state(false);
+	let entries = $state([]), left = $state(0), listErr = $state(''), loading = $state(false);
 	let snaps = $state([]), sel = $state(''), checked = $state.raw(new Set()), versions = $state([]);
 	// backups (Phase 13): the share's restic snapshots, for admins; a
 	// restore from one is reviewed first (review), then runs as a job
@@ -28,7 +29,7 @@
 	const backup = $derived(backups.find((b) => b.id === snap));
 	let uploads = $state([]), dialog = $state(''), field = $state(''), busy = $state(false), actErr = $state('');
 	let renameFrom = $state('');
-	let moveDir = $state(''), moveList = $state([]);
+	let moveTo = $state(''), moveDir = $state(''), moveList = $state([]);
 	// the share's recycle bin, in place of the folder (owner, 2026-12-19)
 	let binOpen = $state(false);
 	let fileInput = $state(), folderInput = $state();
@@ -72,8 +73,12 @@
 	const tell = (id, ...dirs) => { const p = all.find((x) => x.id === id); if (p) changed(initial.id, dirs.map((d) => pathOf(p, d))); };
 	$effect(() => {
 		if (cp?.step === 'done') {
-			const { to, sub } = cp;
-			untrack(() => { tell(to, sub); if (to === share && sub === dir && !snap) load(); });
+			const { to, sub, move, place: src, paths } = cp, was = paths[0].split('/').slice(0, -1).join('/');
+			untrack(() => {
+				tell(to, sub);
+				if (move) tell(src, was);
+				if (!snap && ((to === share && sub === dir) || (move && src === share && was === dir))) load();
+			});
 		}
 	});
 	const place = $derived(all.find((p) => p.id === share));
@@ -102,17 +107,18 @@
 	let loadSeq = 0;
 	async function load() {
 		if (!share) return;
-		const s = share, d = dir, n = snap, seq = ++loadSeq;
+		const s = share, d = dir, n = snap, h = hidden, seq = ++loadSeq;
 		const current = () => seq === loadSeq && s === share && d === dir && n === snap;
 		loading = true;
-		try { const r = await api.filesList(s, d, n); if (current()) { entries = r.entries; listErr = ''; checked = still(checked, entries); if (baseline) baseline = still(baseline, entries); } }
+		try { const r = await api.filesList(s, d, n, h); if (current()) { entries = r.entries; left = r.hidden ?? 0; listErr = ''; checked = still(checked, entries); if (baseline) baseline = still(baseline, entries); } }
 		catch (e) { if (current()) { entries = []; listErr = e.message; selectAll(false); } }
 		if (seq === loadSeq) loading = false;
 	}
 	// a new place or folder starts empty rather than showing the old rows
 	// ...and nothing picked in one view carries into another (#270): a
 	// selection made on a snapshot isn't the live files
-	$effect(() => { share; dir; snap; entries = []; listErr = ''; sel = ''; selectAll(false); if (untrack(() => cp?.step === 'pick' || cp?.step === 'review')) { cp = null; cpPlan = null; } review = null; load(); });
+	$effect(() => { hidden; if (untrack(() => loadSeq)) untrack(load); });
+	$effect(() => { share; dir; snap; entries = []; left = 0; listErr = ''; sel = ''; selectAll(false); if (untrack(() => ['pick', 'plan', 'review'].includes(cp?.step))) { cp = null; cpPlan = null; } review = null; load(); });
 	// a place starts with no snapshots; inside it they are the open
 	// folder's: a share can span ZFS datasets, each with its own snapshots,
 	// so they're read again for each folder, and the list on screen stays
@@ -143,6 +149,15 @@
 	function open(e) {
 		if (e.dir) go(join(dir, e.name));
 		else { sel = e.name; details = true; }
+	}
+	// A file opened in the page (owner, 2027-01-02): its name, '' for none.
+	// Double-click opens it, or downloads what a browser can't show.
+	let viewing = $state('');
+	const viewables = $derived(shown.filter(viewKind));
+	function launch(e, ev) {
+		if (e.dir || ev.shiftKey) return;
+		if (viewKind(e)) viewing = e.name;
+		else location.href = dl([join(dir, e.name)]);
 	}
 	const crumbs = $derived([{ label: shareName, to: '' }, ...dir.split('/').filter(Boolean).map((n, i, a) => ({ label: n, to: a.slice(0, i + 1).join('/') }))]);
 	const shown = $derived(search ? entries.filter((e) => e.name.toLowerCase().includes(search.toLowerCase())) : entries);
@@ -253,7 +268,32 @@
 		catch (err) { actErr = err.message; }
 		looking = false;
 	}
-	const move = () => act(async () => { const s = share, d = dir, to = moveDir; for (const n of picked) await api.filesRename(s, join(d, n), join(to, n)); }, dir, moveDir);
+	// in the same place a move is a rename, done at once; to another place,
+	// or to another dataset in this one, it's a job with a review
+	async function move() {
+		if (moveTo !== share) return reviewMove();
+		const s = share, d = dir, to = moveDir;
+		let far = false;
+		await act(async () => {
+			for (const n of picked) {
+				try { await api.filesRename(s, join(d, n), join(to, n)); }
+				catch (e) { far = e.code === 'other_fs'; throw e; }
+			}
+		}, d, to);
+		if (far) { // the ones already moved are no longer ticked
+			await load();
+			if (picked.length) await reviewMove();
+		}
+	}
+	async function reviewMove() {
+		cpPlan = null;
+		cp = { step: 'plan', move: true, place: share, paths: picked.map((n) => join(dir, n)), to: moveTo, sub: moveDir, job: null, msg: '', error: '' };
+		const c = cp;
+		await reviewCopy();
+		if (cp !== c) return;
+		if (c.step === 'review') dialog = '';
+		else { actErr = c.error; cp = null; }
+	}
 	const delTargets = $derived(dialog === 'delete-one' ? [sel] : picked);
 	// where a delete in a pool or disk goes: the share's bin inside a
 	// share's folder, else the bin at the top of the pool or disk
@@ -281,10 +321,10 @@
 		const c = cp, step = c.step;
 		busy = true; c.error = c.msg = '';
 		try {
-			const plan = await api.filesCopyPlan(c.place, c.paths, c.to, c.sub, replace);
+			const plan = await api.filesCopyPlan(c.place, c.paths, c.to, c.sub, replace, !!c.move);
 			if (cp !== c || c.step !== step) return;
 			if (!matchesCopy(plan, c)) {
-				c.error = 'The selection or destination changed. Review the copy again.';
+				c.error = `The selection or destination changed. Review the ${c.move ? 'move' : 'copy'} again.`;
 				return;
 			}
 			c.replace = plan.replace ?? '';
@@ -292,7 +332,7 @@
 			c.step = 'review';
 		} catch (e) {
 			c.error = e.message;
-			if (c.step === 'done') c.step = 'pick';
+			if (c.step === 'done' && !c.move) c.step = 'pick';
 		} finally { busy = false; }
 	}
 	async function startCopy() {
@@ -301,7 +341,8 @@
 		try {
 			// Submit only the fields displayed in the review, never a later picker value.
 			const plan = cpPlan;
-			c.job = await api.filesCopy(plan.place, plan.paths, plan.to_place, plan.to, plan.revision, plan.replace);
+			c.job = await api.filesCopy(plan.place, plan.paths, plan.to_place, plan.to, plan.revision, plan.replace, !!plan.move);
+			if (c.move) selectAll(false);
 			c.step = 'copying'; cp = c; cpPlan = null;
 		} catch (e) { if (cp === c) c.error = e.message; else actErr = e.message; }
 		busy = false;
@@ -317,7 +358,7 @@
 	}
 	async function cancelCopy() {
 		busy = true;
-		try { await api.cancelJob(cp.job.id); } catch (e) { cp.error = e.message; }
+		try { await (places.admin ? api.cancelJob : api.filesJobCancel)(cp.job.id); } catch (e) { cp.error = e.message; }
 		busy = false;
 	}
 	function closeCopy() { cp = null; cpPlan = null; load(); }
@@ -352,10 +393,11 @@
 			open: { label: 'Open', run: () => go(paths[0]) },
 			details: { label: 'Details', run: () => { sel = name; details = true; } },
 			download: { label: 'Download', run: () => { location.href = dl(paths); } },
+			view: { label: 'Open', run: () => { sel = name; viewing = name; } },
 			zip: { label: 'Download as .zip', run: () => { location.href = dl(paths, true); } },
 			restore: { label: isBackup ? 'Restore…' : 'Restore', disabled: busy, run: on(restore) },
 			copy: { label: 'Copy to…', disabled: busy || cp?.step === 'copying', run: on(openCopy) },
-			move: { label: 'Move to…', disabled: busy, run: on(openMove) },
+			move: { label: 'Move to…', disabled: busy || cp?.step === 'copying', run: on(() => openMove()) },
 			rename: { label: 'Rename…', disabled: busy, run: () => openRename(name) },
 			delete: { label: names.length > 1 ? `Delete ${names.length} items…` : 'Delete…', bad: true, disabled: busy, run: on(openDelete) },
 			mkdir: { label: 'New folder…', disabled: busy, run: openMkdir },
@@ -366,27 +408,37 @@
 		};
 		const what = entries.filter((e) => names.includes(e.name));
 		const canRestore = !!snap && place?.can_write !== false && !places.read_only;
-		return menuActions(what, { readOnly: readOnly || !place, canCopy, canRestore, isBackup }).map((a) => a && all[a]);
+		return menuActions(what, { readOnly: readOnly || !place, canCopy, canRestore, isBackup, canView: !!viewKind(what[0]) }).map((a) => a && all[a]);
 	});
 
-	async function openMove() { moveDir = dir; dialog = 'move'; actErr = ''; await loadMove(); }
-	async function loadMove() { try { moveList = (await api.filesList(share, moveDir)).entries.filter((e) => e.dir && !picked.includes(e.name)); } catch { moveList = []; } }
+	// where items of this place can go: remotes are for copies only
+	const moveTargets = $derived(isRemote ? [place] : [['Shares', places.shares], ['Pools', places.pools ?? []], ['Mounted disks', places.disks ?? []]].flatMap(([group, l]) => l.filter(canPut).map((p) => ({ ...p, group }))));
+	const moveName = $derived(all.find((p) => p.id === moveTo)?.name ?? moveTo);
+	async function openMove(to = share, sub = dir) { moveTo = to; moveDir = sub; dialog = 'move'; actErr = ''; await loadMove(); }
+	let moveSeq = 0;
+	async function loadMove() {
+		const s = ++moveSeq, here = moveTo === share && moveDir === dir;
+		let l = [];
+		try { l = (await api.filesList(moveTo, moveDir, '', hidden)).entries.filter((e) => e.dir && !(here && picked.includes(e.name))); } catch { /* none */ }
+		if (s === moveSeq) moveList = l;
+	}
 
 	// Files, or a whole folder (owner, 2026-12-07): a folder's files come
 	// with their path inside it (webkitRelativePath), and its folders are
 	// made first, parents before children; one already there is used as it
 	// is. Each file goes into the folder the upload started in, even if the
 	// user browses elsewhere meanwhile (#147).
-	async function upload(files) {
+	// Dropped files (owner, 2027-01-02) go the same way, into the folder
+	// they were dropped on; dirs are their folders, empty ones too.
+	async function upload(files, into = dir, dirs = []) {
 		sending++;
-		try { await sendFiles(files); } finally { sending--; }
+		try { await sendFiles(files.map((f) => (f.file ? f : { file: f, path: f.webkitRelativePath || f.name })), into, dirs); } finally { sending--; }
 	}
-	async function sendFiles(files) {
-		const s = share, d = dir;
-		const rel = (f) => f.webkitRelativePath || f.name;
-		const dirs = new Set();
+	async function sendFiles(files, d, folders) {
+		const s = share;
+		const dirs = new Set(folders);
 		for (const f of files) {
-			const parts = rel(f).split('/').slice(0, -1);
+			const parts = f.path.split('/').slice(0, -1);
 			parts.forEach((_, k) => dirs.add(parts.slice(0, k + 1).join('/')));
 		}
 		const made = {};
@@ -394,17 +446,74 @@
 			try { await api.filesMkdir(s, join(d, sub)); }
 			catch (e) { if (e.code !== 'exists') made[sub] = e.message; }
 		}
-		for (const f of files) {
-			const u = { to: join(places.shares.find((p) => p.id === s)?.name ?? s, d), name: rel(f), size: f.size, sent: 0, err: '' };
+		const to = join(all.find((p) => p.id === s)?.name ?? s, d);
+		// a folder without files in it says so itself
+		for (const [sub, err] of Object.entries(made)) {
+			if (!files.some((f) => f.path.startsWith(sub + '/'))) uploads = [...uploads, { to, name: sub, size: 0, sent: 0, err }];
+		}
+		for (const { file, path } of files) {
+			const u = { to, name: path, size: file.size, sent: 0, err: '' };
 			uploads = [...uploads, u];
 			const i = uploads.length - 1;
-			const bad = Object.keys(made).find((sub) => u.name.startsWith(sub + '/'));
+			const bad = Object.keys(made).find((sub) => path.startsWith(sub + '/'));
 			if (bad) { uploads[i].err = `its folder ${bad} couldn't be made: ${made[bad]}`; continue; }
-			try { await filesUpload(s, join(d, u.name), f, (n) => { uploads[i].sent = n; }); uploads[i].sent = f.size; }
+			try { await filesUpload(s, join(d, path), file, (n) => { uploads[i].sent = n; }); uploads[i].sent = file.size; }
 			catch (e) { uploads[i].err = e.message; }
 		}
 		await load();
 		tell(s, d);
+	}
+	// over: where a drop would go: null (nowhere), '' (the open folder) or
+	// the folder under the pointer.
+	let over = $state(null);
+	const canDrop = $derived(!readOnly && !!place && !listErr && !binOpen);
+	const outside = (ev) => ev.dataTransfer?.types.includes('Files');
+	const folderAt = (ev) => { const n = ev.target.closest('[data-name]')?.dataset.name; return n !== undefined && entries.some((e) => e.name === n && e.dir) ? n : ''; };
+	// Items dragged from one pane to the other (owner, 2027-01-02). The drop
+	// only opens Move to… there: nothing moves before it's confirmed.
+	const canDrag = $derived(split && !readOnly && !isRemote && !!place && !busy && cp?.step !== 'copying');
+	const inside = (ev) => ev.dataTransfer?.types.includes(DRAG);
+	const takesHere = (ev) => canDrop && !isRemote && takes(dragging.now, initial.id, pathOf(place, join(dir, folderAt(ev))));
+	function dragStart(ev) {
+		const name = ev.target.dataset?.name;
+		if (name === undefined || !canDrag) return; // a link or text in it
+		const names = checked.has(name) ? picked : [name];
+		ev.dataTransfer.setData(DRAG, '');
+		ev.dataTransfer.effectAllowed = 'move';
+		const s = share, d = dir;
+		dragging.now = {
+			from: initial.id, folder: pathOf(place, d), paths: names.map((n) => pathOf(place, join(d, n))),
+			move(to, sub) {
+				if (share !== s || dir !== d || snap) return;
+				anchor = ''; baseline = null; checked = new Set(names);
+				openMove(to, sub);
+			}
+		};
+	}
+	const dragEnd = () => { dragging.now = null; };
+	let moving = $state(false); // what's over it is from the other pane
+	function dragOver(ev) {
+		moving = inside(ev);
+		if (moving ? !takesHere(ev) : !outside(ev) || !canDrop) { over = null; return; }
+		ev.preventDefault();
+		ev.dataTransfer.dropEffect = moving ? 'move' : 'copy';
+		over = folderAt(ev);
+	}
+	function dragLeave(ev) { if (!ev.currentTarget.contains(ev.relatedTarget)) over = null; }
+	async function drop(ev) {
+		const into = join(dir, folderAt(ev));
+		over = null;
+		if (inside(ev)) {
+			ev.preventDefault();
+			if (takesHere(ev)) dragging.now.move(share, into);
+			return;
+		}
+		if (!outside(ev) || !canDrop) return;
+		ev.preventDefault();
+		const s = share, got = await dropped(ev.dataTransfer);
+		if (share !== s) { actErr = 'You opened another place while the files were read. Drop them again.'; return; }
+		if (got.failed.length) actErr = `The browser couldn't read ${got.failed.slice(0, 3).join(', ')}${got.failed.length > 3 ? ` and ${got.failed.length - 3} more` : ''}.`;
+		if (got.files.length || got.dirs.length) await upload(got.files, into, got.dirs);
 	}
 	const upTotal = $derived(uploads.reduce((a, u) => a + u.size, 0));
 	const upSent = $derived(uploads.reduce((a, u) => a + u.sent, 0));
@@ -434,7 +543,7 @@
 			<button class="ghost" disabled={!picked.length || busy || cp?.step === 'copying'} onclick={openCopy}>Copy to…</button>
 		{/if}
 		{#if !readOnly}
-			<button class="ghost" disabled={!picked.length || busy} onclick={openMove}>Move to…</button>
+			<button class="ghost" disabled={!picked.length || busy || cp?.step === 'copying'} onclick={() => openMove()}>Move to…</button>
 			<button class="ghost" disabled={picked.length !== 1 || busy} onclick={() => openRename(picked[0])}>Rename</button>
 			<button class="ghost" disabled={!picked.length || busy} onclick={openDelete}>Delete</button>
 		{/if}
@@ -558,7 +667,7 @@
 					</section>
 				{/if}
 				{#if cp?.step === 'review' && cpPlan}
-					<CopyReview plan={cpPlan} toName={copyTargets.find((p) => p.id === cpPlan.to_place)?.name ?? cpPlan.to_place} {busy} error={cp.error} onback={() => { cpPlan = null; cp.error = ''; cp.step = 'pick'; }} onreplace={reviewCopy} onstart={startCopy} />
+					<CopyReview plan={cpPlan} toName={copyTargets.find((p) => p.id === cpPlan.to_place)?.name ?? cpPlan.to_place} {busy} error={cp.error} admin={places.admin} onback={() => { cpPlan = null; if (cp.move) { const { to, sub } = cp; cp = null; openMove(to, sub); return; } cp.error = ''; cp.step = 'pick'; }} onreplace={reviewCopy} onstart={startCopy} />
 				{/if}
 				{#if binOpen && place && !isRemote}
 					<RecycleBin bind:this={bin} {place} admin={places.admin} readOnly={!!places.read_only || place.can_write === false} snapshots={!!place.snapshots} onclose={() => (binOpen = false)} onrestored={() => { load(); tell(share, ''); }} />
@@ -576,17 +685,18 @@
 				{#if actErr && !dialog}<p class="note err">{actErr}</p>{/if}
 
 				<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events (the toolbar has the same actions, and each item its box) -->
-				<div class="row content" oncontextmenu={menu} onclickcapture={clicked} onmousedown={noText}>
-					<section aria-label="Folder contents" class="card listcard">
+				<div class="row content" oncontextmenu={menu} onclickcapture={clicked} onmousedown={noText} ondragstart={dragStart} ondragend={dragEnd} ondragover={dragOver} ondragleave={dragLeave} ondrop={drop}>
+					<section aria-label="Folder contents" class="card listcard" class:dropping={over === ''}>
+						{#if over !== null}<p class="drophint" role="status">{moving ? 'Drop to move into' : 'Drop to upload into'} <strong>{over || crumbs.at(-1).label}</strong></p>{/if}
 						{#if listErr}<p class="note err" style="margin: 12px">{listErr}</p>{/if}
 						{#if view === 'list'}
 							<div class="hscroll"><div class="lrow head"><label class="cb"><span class="sr">{allPicked ? 'Clear the selection' : 'Select all'}</span><input type="checkbox" checked={allPicked} indeterminate={picked.length > 0 && !allPicked} disabled={!shown.length} onchange={(e) => selectAll(e.currentTarget.checked)} /></label><span>Name</span><span class="num">Size</span><span>Modified</span><span>Owner</span><span>Permissions</span></div>
 								{#each shown as e (e.name)}
-									<div class="lrow rowe" data-name={e.name} class:sel={e.name === sel} class:chk={checked.has(e.name) || ctx?.names.includes(e.name)}>
+									<div class="lrow rowe" data-name={e.name} draggable={canDrag} class:dropon={over === e.name} class:sel={e.name === sel} class:chk={checked.has(e.name) || ctx?.names.includes(e.name)}>
 										<label class="cb"><span class="sr">Select {e.name}</span><input type="checkbox" checked={checked.has(e.name)} onchange={(ev) => tick(e.name, ev.currentTarget.checked)} /></label>
 										<span class="namecell">
-											<button class="name" onclick={() => open(e)} ondblclick={(ev) => !e.dir && !ev.shiftKey && (location.href = dl([join(dir, e.name)]))}>
-												{#if preview(e)}<img class="thumb" loading="lazy" decoding="async" alt="" src={dl([join(dir, e.name)])} onerror={() => failed[e.name] = true} />{:else}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" class:dir={e.dir}><path d={icon(e)} /></svg>{/if}
+											<button class="name" onclick={() => open(e)} ondblclick={(ev) => launch(e, ev)}>
+												{#if preview(e)}<img class="thumb" draggable="false" loading="lazy" decoding="async" alt="" src={dl([join(dir, e.name)])} onerror={() => failed[e.name] = true} />{:else}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" class:dir={e.dir}><path d={icon(e)} /></svg>{/if}
 												<span class="ell">{e.name}</span>{#if ext(e.name) && !e.dir}<span class="chip mono">{ext(e.name)}</span>{/if}
 												{#if isMount && e.dir && !snap}{@const sh = shareAtPath(absOf(join(dir, e.name)))}{#if sh}<span class="tag ok" title="The share {sh.name}">share: {sh.name}</span>{:else if e.mount}<span class="tag">{place.engine === 'zfs' ? 'dataset' : 'mount'}</span>{/if}{/if}
 											</button>
@@ -603,22 +713,22 @@
 						{:else}
 							<div class="tiles">
 								{#each shown as e (e.name)}
-									<div class="griditem" data-name={e.name} class:chk={checked.has(e.name) || ctx?.names.includes(e.name)}>
+									<div class="griditem" data-name={e.name} draggable={canDrag} class:dropon={over === e.name} class:chk={checked.has(e.name) || ctx?.names.includes(e.name)}>
 									<input type="checkbox" aria-label="Select {e.name}" checked={checked.has(e.name)} onchange={(ev) => tick(e.name, ev.currentTarget.checked)} />
-									<button class="tile" class:sel={e.name === sel} onclick={() => open(e)}>
-										{#if preview(e)}<img class="thumb" loading="lazy" decoding="async" alt="" src={dl([join(dir, e.name)])} onerror={() => failed[e.name] = true} />{:else}<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" class:dir={e.dir}><path d={icon(e)} /></svg>{/if}
+									<button class="tile" class:sel={e.name === sel} onclick={() => open(e)} ondblclick={(ev) => launch(e, ev)}>
+										{#if preview(e)}<img class="thumb" draggable="false" loading="lazy" decoding="async" alt="" src={dl([join(dir, e.name)])} onerror={() => failed[e.name] = true} />{:else}<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" class:dir={e.dir}><path d={icon(e)} /></svg>{/if}
 										<span class="ell">{e.name}</span><span class="small muted">{e.dir ? `${e.items} ${e.items === 1 ? 'item' : 'items'}` : bytes(e.size)}</span>
 									</button></div>
 								{/each}
 							</div>
 						{/if}
-						{#if !loading && !shown.length && !listErr}<p class="empty muted">{search ? 'Nothing here matches.' : 'This folder is empty.'}</p>{/if}
-						<div class="row foot2 small muted"><span>{entries.length} {entries.length === 1 ? 'item' : 'items'}{snap ? ' · read-only snapshot' : ''}</span><span class="mono wrap" style="margin-left: auto">{place?.free != null ? bytes(place.free) + " free" : split ? join(shareName, dir) : fullPath}</span></div>
+						{#if !loading && !shown.length && !listErr}<p class="empty muted">{search ? 'Nothing here matches.' : left ? 'Only hidden files here. Hidden files, above, shows them.' : 'This folder is empty.'}</p>{/if}
+						<div class="row foot2 small muted"><span>{entries.length} {entries.length === 1 ? 'item' : 'items'}{left ? ` · ${left} hidden` : ''}{snap ? ' · read-only snapshot' : ''}</span><span class="mono wrap" style="margin-left: auto">{place?.free != null ? bytes(place.free) + " free" : split ? join(shareName, dir) : fullPath}</span></div>
 					</section>
 
 					{#if details || cp?.step === 'pick'}
 					<aside aria-label="Details" class="aside">
-						{#if cp?.step === 'pick'}<CopyTo bind:cp {places} {busy} engine={eng} onreview={() => reviewCopy()} onremote={copyRemote} oncancel={cancelCopy} onclose={closeCopy} onopen={openCopied} />{/if}
+						{#if cp?.step === 'pick'}<CopyTo bind:cp {places} {hidden} {busy} engine={eng} onreview={() => reviewCopy()} onremote={copyRemote} oncancel={cancelCopy} onclose={closeCopy} onopen={openCopied} />{/if}
 						{#if details}
 						{#if split}<button class="btn" onclick={() => details = false}>Close details</button>{/if}
 						<section class="card det">
@@ -640,7 +750,8 @@
 								{/if}
 							</dl>
 							{#if selEntry}
-								<div class="row" style="gap: 8px">
+								<div class="row acts" style="gap: 8px">
+									{#if viewKind(selEntry)}<button class="primary grow" onclick={() => (viewing = selEntry.name)}>Open</button>{/if}
 									<a class="btn grow" href={dl([join(dir, selEntry.name)])}>Download</a>
 									<button class="btn grow" disabled={readOnly} onclick={() => openRename(sel)}>Rename</button>
 									<button class="btn grow danger" disabled={readOnly} onclick={() => { actErr = ''; dialog = 'delete-one'; }}>Delete</button>
@@ -673,7 +784,7 @@
 			</div>
 
 {#snippet transfers(reveal)}
-	{#if cp?.step === 'copying' || cp?.step === 'done'}<CopyTo bind:cp {places} {busy} engine={eng} onreview={() => { reveal(); reviewCopy(); }} onremote={copyRemote} oncancel={cancelCopy} onclose={closeCopy} onopen={() => { reveal(); openCopied(); }} />{/if}
+	{#if cp?.step === 'copying' || cp?.step === 'done'}<CopyTo bind:cp {places} {hidden} {busy} engine={eng} onreview={() => { reveal(); reviewCopy(); }} onremote={copyRemote} oncancel={cancelCopy} onclose={closeCopy} onopen={() => { reveal(); openCopied(); }} />{/if}
 	{#if uploads.length}
 		<section class="card det">
 			<div class="row"><strong>{upDone ? 'Uploaded' : 'Uploading'} {uploads.length} {uploads.length === 1 ? 'file' : 'files'}</strong><span class="muted" style="margin-left: auto">{Math.round((upSent / Math.max(upTotal, 1)) * 100)}%</span></div>
@@ -686,6 +797,11 @@
 {/snippet}
 
 {#if ctx}{#key ctx}<ContextMenu x={ctx.x} y={ctx.y} label={ctx.names.length > 1 ? `${ctx.names.length} items` : ctx.names[0] ?? crumbs.at(-1).label} items={ctxItems} onclose={() => (ctx = null)} />{/key}{/if}
+
+{#if viewing}
+	<Viewer bind:name={viewing} files={viewables} {share} {dir} {snap} {shareName} writable={!readOnly && !isRemote && !isBackup} bin={inShare?.name ?? shareName}
+		onchanged={() => { load(); tell(share, dir); }} />
+{/if}
 
 <Modal bind:open={dlgOpen} labelledby="{id}-fd-h">
 	<div class="card dlg">
@@ -702,10 +818,18 @@
 			<div class="row" style="gap: 8px"><button class="btn grow" onclick={() => (dialog = '')}>Keep them</button><button class="primary grow danger-fill" disabled={busy} onclick={trash}>Delete</button></div>
 		{:else if dialog === 'move'}
 			<h2 id="{id}-fd-h">Move {picked.length} {picked.length === 1 ? 'item' : 'items'} to…</h2>
-			<div class="crumbs small"><button class="mono" onclick={() => { moveDir = ''; loadMove(); }}>{shareName}</button>{#each moveDir.split('/').filter(Boolean) as n, i (i)}<span class="muted">/</span><button class="mono" onclick={() => { moveDir = moveDir.split('/').slice(0, i + 1).join('/'); loadMove(); }}>{n}</button>{/each}</div>
+			{#if moveTargets.length > 1}
+				<label class="small muted moveto">Place
+					<select disabled={busy} value={moveTo} onchange={(e) => { moveTo = e.currentTarget.value; moveDir = moveTo === share ? dir : ''; actErr = ''; loadMove(); }}>
+						{#each [...new Set(moveTargets.map((p) => p.group))] as g (g)}<optgroup label={g}>{#each moveTargets.filter((p) => p.group === g) as p (p.id)}<option value={p.id}>{p.name}{p.id === share ? ' · where they are' : p.kind === 'share' && p.pool ? ` · ${p.pool}` : p.free != null ? ` · ${bytes(p.free)} free` : ''}</option>{/each}</optgroup>{/each}
+					</select>
+				</label>
+			{/if}
+			<div class="crumbs small"><button class="mono" onclick={() => { moveDir = ''; loadMove(); }}>{moveName}</button>{#each moveDir.split('/').filter(Boolean) as n, i (i)}<span class="muted">/</span><button class="mono" onclick={() => { moveDir = moveDir.split('/').slice(0, i + 1).join('/'); loadMove(); }}>{n}</button>{/each}</div>
 			<div class="movelist">{#each moveList as f (f.name)}<button class="name" onclick={() => { moveDir = join(moveDir, f.name); loadMove(); }}><span class="muted">▸</span> <span class="mono">{f.name}</span></button>{:else}<p class="small muted" style="margin: 8px">No folders here.</p>{/each}</div>
+			{#if moveTo !== share}<p class="small muted" style="margin: 0">Runs as a job: Packrat copies the items, checks the copy, and only then puts the originals in the recycle bin for 14 days. You see what will happen first.</p>{/if}
 			{#if actErr}<p class="note err">{actErr}</p>{/if}
-			<div class="row" style="gap: 8px"><button class="btn grow" onclick={() => (dialog = '')}>Cancel</button><button class="primary grow" disabled={busy || moveDir === dir} onclick={move}>Move here</button></div>
+			<div class="row" style="gap: 8px"><button class="btn grow" onclick={() => (dialog = '')}>Cancel</button><button class="primary grow" disabled={busy || (moveTo === share && moveDir === dir)} onclick={move}>{moveTo === share ? 'Move here' : busy ? 'Looking at the files…' : 'Review…'}</button></div>
 		{/if}
 	</div>
 </Modal>
@@ -766,6 +890,14 @@
 		.lrow { grid-template-columns: 40px minmax(0, 1fr) 72px 96px; }
 		.lrow > :nth-child(5) { display: none; }
 	}
+	.acts { flex-wrap: wrap; }
+	.listcard.dropping, .dropon { outline: 2px solid var(--ac); outline-offset: -2px; }
+	.dropon { background: var(--as); }
+	.listcard { position: relative; }
+	/* over the list, not in it: the rows must not move under the pointer */
+	.moveto { display: flex; flex-direction: column; gap: 6px; }
+	.moveto select { width: 100%; }
+	.drophint { position: absolute; z-index: 2; left: 50%; bottom: 56px; transform: translateX(-50%); max-width: calc(100% - 24px); box-sizing: border-box; margin: 0; padding: 10px 16px; border-radius: 999px; background: var(--popover); border: 1px solid var(--ac); color: var(--tx); box-shadow: var(--popover-shadow); font-size: 13px; overflow-wrap: anywhere; pointer-events: none; }
 	.rowe.sel { background: var(--as); box-shadow: inset 3px 0 0 var(--ac); }
 	.rowe.chk, .griditem.chk { background: var(--as); }
 	.cb { display: flex; justify-content: center; align-items: center; min-height: 44px; }

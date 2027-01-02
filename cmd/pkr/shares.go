@@ -345,6 +345,9 @@ func cmdShareChange(c *client, out *printer, action string, args []string, f poo
 	for _, n := range pl.Notes {
 		fmt.Println("\nNote: " + n)
 	}
+	if len(pl.Inside) > 0 {
+		fmt.Println("\nAlready inside: " + strings.Join(pl.Inside, "\n  "))
+	}
 	for _, w := range pl.Warnings {
 		fmt.Fprintln(os.Stderr, "\nWarning: "+w)
 	}

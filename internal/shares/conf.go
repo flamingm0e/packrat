@@ -109,6 +109,7 @@ var special = map[string]bool{"global": true, "homes": true, "printers": true, "
 // hand-written one to keep (owner decision 2026-12-04: SMB 2.1 or newer;
 // encryption is set per share, "desired" by default).
 var DefaultGlobal = []string{
+	goneAfter,
 	"workgroup = WORKGROUP",
 	"server string = %h (Packrat)",
 	"security = user",
@@ -226,6 +227,22 @@ func principals(a map[string]string) []string {
 	return out
 }
 
+// goneAfter ends a connection that has been gone for two minutes: Linux
+// otherwise waits two hours, and the files it had open stay locked (#503).
+const goneAfter = "socket options = TCP_NODELAY SO_KEEPALIVE TCP_KEEPIDLE=60 TCP_KEEPINTVL=15 TCP_KEEPCNT=4"
+
+// withGoneAfter puts goneAfter before a kept [global], which distributions'
+// own smb.conf is too, unless it has socket options. First, so that a file
+// the section includes still has the last word.
+func withGoneAfter(global []string) []string {
+	for _, l := range global {
+		if k, _, ok := strings.Cut(l, "="); ok && strings.EqualFold(strings.Join(strings.Fields(k), ""), "socketoptions") {
+			return global
+		}
+	}
+	return append([]string{"\t" + goneAfter}, global...)
+}
+
 const smbHeader = "# Written by Packrat. Change shares in the web UI or with pkr share:\n# Packrat rewrites this file, so edits made here are lost.\n"
 
 // renderSMB writes smb.conf from Packrat's settings.
@@ -247,7 +264,7 @@ func renderSMB(c config.Shares) string {
 			}
 		}
 	}
-	writeSection(&b, "global", global)
+	writeSection(&b, "global", withGoneAfter(global))
 	for _, s := range c.Shares {
 		if s.SMB.On {
 			writeSection(&b, s.Name, smbLines(s))

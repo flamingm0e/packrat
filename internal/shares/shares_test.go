@@ -868,3 +868,24 @@ func TestTimeMachine(t *testing.T) {
 		t.Errorf("firewall wants %v", w)
 	}
 }
+
+// A computer that vanishes is let go in two minutes (#503), also with a
+// kept [global], which has the last word.
+func TestGoneAfter(t *testing.T) {
+	count := func(global ...string) (string, int) {
+		out := renderSMB(config.Shares{SMBGlobal: global})
+		return out, strings.Count(out, "socket options")
+	}
+	if out, n := count(); n != 1 || !strings.Contains(out, goneAfter) {
+		t.Errorf("Packrat's own:\n%s", out)
+	}
+	out, n := count("\tworkgroup = SAMBA", "\tinclude = /etc/samba/usershares.conf")
+	if n != 1 || !strings.Contains(out, "[global]\n\t"+goneAfter+"\n\tworkgroup = SAMBA\n\tinclude = ") {
+		t.Errorf("kept:\n%s", out)
+	}
+	for _, own := range []string{"\tsocket options = TCP_NODELAY", "Socket  Options=IPTOS_LOWDELAY"} {
+		if out, n := count(own); strings.Contains(out, goneAfter) || n > 1 {
+			t.Errorf("kept with its own:\n%s", out)
+		}
+	}
+}

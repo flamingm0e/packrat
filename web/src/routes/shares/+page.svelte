@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import LogLink from '#lib/LogLink.svelte';
+	import InsideAccess from '#lib/InsideAccess.svelte';
 	import { api } from '#lib/api.js';
 	import { bytes } from '#lib/format.js';
 	// found in Samba's registry or an /etc/exports.d file (Cockpit File Sharing)
@@ -274,6 +275,7 @@
 						{#each Object.keys(form.access).filter((k) => !who.some((w) => w.key === k)) as k (k)}
 							<div class="whorow"><span style="flex: 1">{k.replace(/^@/, '')} <span class="small muted">{k.startsWith('@') ? 'group' : 'user'} · not managed by Packrat</span></span><span class="pill">{levelText[form.access[k]]}</span><button class="btn" disabled={readOnly} onclick={() => setLevel(k, 'none')}>Remove</button></div>
 						{/each}
+						{#if cur.fstype !== 'fuse.rclone'}{#key cur.name}<InsideAccess name={cur.name} {readOnly} dirty={!sameAccess(form.access, cur.access)} />{/key}{/if}
 						{/if}
 					</section>
 
@@ -285,6 +287,7 @@
 					{#if plan && !unmanage}
 						{#each plan.warnings ?? [] as w, i (i)}{#if !confirmDelete}<p class="note warn">{w}</p>{/if}{/each}
 						{#each plan.notes ?? [] as w, i (i)}<p class="note info">{w}</p>{/each}
+						{#if plan.inside?.length}<div class="note warn">{#each plan.inside as w, i (i)}<div>{w}</div>{/each}</div>{/if}
 						<div>
 							<div class="small muted" style="margin-bottom: 6px">What Packrat will run</div>
 							<pre class="mono code" class:stale={planning}>{[...plan.commands, ...plan.files.flatMap((f) => [`~ ${f.path}${f.backup ? `   (backup: ${f.backup})` : ''}`, ...f.diff.map((l) => '  ' + l)])].join('\n')}</pre>

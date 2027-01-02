@@ -244,6 +244,7 @@
 		{#if planErr}<p class="note err">{planErr}</p>{/if}
 		{#each plan?.warnings ?? [] as w, i (i)}<p class="note warn">{w}</p>{/each}
 		{#each plan?.notes ?? [] as w, i (i)}<p class="note info">{w}</p>{/each}
+		{#if plan?.inside?.length}<div class="note warn">{#each plan.inside as w, i (i)}<div>{w}</div>{/each}</div>{/if}
 		{#if plan}
 			<pre class="mono code" class:stale={planning}>{[...plan.commands, ...plan.files.flatMap((f) => [`~ ${f.path}${f.backup ? `   (backup: ${f.backup})` : ''}`, ...f.diff.map((l) => '  ' + l)])].join('\n')}</pre>
 			<div class="mono small muted">Same thing from a terminal: <span style="color: var(--tx)">{plan.pkr}</span></div>

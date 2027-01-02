@@ -558,6 +558,8 @@ const SHOTS = [
 	{ name: 'docker-new', extra: true, path: '/docker/new', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 1500))', type('input[placeholder="e.g. jellyfin"]', 'jellyfin'), type('textarea', 'services:\n  jellyfin:\n    image: jellyfin/jellyfin:10.10\n    restart: unless-stopped\n    ports:\n      - "8096:8096"\n    volumes:\n      - ./config:/config\n      - /mnt/media/movies:/media/movies:ro\n      - /mnt/media/cache:/cache\n    devices:\n      - /dev/dri:/dev/dri\n'), 'new Promise((r) => setTimeout(r, 3000))'] },
 	// shares*: managing mode, after the demo users and the shares in docs/shares.md ("Screenshots")
 	{ name: 'shares', extra: true, path: '/shares', size: desk, theme: 'aurora', full: true },
+	// shares-inside: dev/vm/scenarios/docs-share-access.sh, the review open
+	{ name: 'shares-inside', extra: true, path: '/shares?share=family', size: desk, theme: 'aurora', full: true, steps: ['new Promise((r) => setTimeout(r, 1500))', click('Apply to everything inside'), 'new Promise((r) => setTimeout(r, 2000))'] },
 	// one share, tm, with Time Machine and a 1T limit (docs/shares.md, Screenshots)
 	{ name: 'shares-time-machine', extra: true, path: '/shares', size: desk, theme: 'aurora', full: true },
 	{ name: 'shares-nfs', extra: true, path: '/shares?share=media', size: desk, theme: 'aurora', full: true,
@@ -604,6 +606,21 @@ const SHOTS = [
 	// NASPool/photos/inner)
 	{ name: 'files-menu', path: '/files?share=family', size: [1440, 760, false], theme: 'aurora',
 		steps: [clickExact('Finance'), `(() => { const e = [...document.querySelectorAll('.rowe .ell')].find((x) => x.textContent === 'insurance.pdf'), r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.x + 60, clientY: r.y + 14 })); })()`] },
+	// files-view, files-edit, files-drop (owner, 2027-01-02): a picture and a
+	// compose file opened, and files held over a folder
+	...['beach.jpg', 'compose.yaml'].map((f, i) => ({ name: ['files-view', 'files-edit'][i], path: '/files?share=family', size: [1440, 820, false], theme: 'aurora',
+		steps: [clickExact('Trip 2026'), `[...document.querySelectorAll('.rowe')].find((r) => r.dataset.name === '${f}').querySelector('.name').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`, 'new Promise((r) => setTimeout(r, 1500))',
+			...(i ? [`document.querySelector('.cm-content').focus(); document.execCommand('insertText', false, '# The photo album at home\\n')`] : [])] })),
+	{ name: 'files-drop', path: '/files?share=family', size: [1440, 760, false], theme: 'aurora',
+		steps: [clickExact('Finance'), `(() => { const dt = new DataTransfer(); dt.items.add(new File(['x'], 'taxes-2026.pdf'));
+			document.querySelector('.rowe[data-name=Taxes]').dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt })); })()`] },
+	// files-move, files-move-review (owner, 2027-01-02): two items of Finance
+	// on their way to the photos share
+	...['files-move', 'files-move-review'].map((name, i) => ({ name, path: '/files?share=family', size: [1440, 820, false], theme: 'aurora',
+		steps: [clickExact('Finance'), `[...document.querySelectorAll('.rowe')].filter((r) => ['Taxes', 'insurance.pdf'].includes(r.dataset.name)).forEach((r) => r.querySelector('input').click())`, clickExact('Move to…'), 'new Promise((r) => setTimeout(r, 800))',
+			`(() => { const s = document.querySelector('dialog select'); s.value = 'photos'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`, 'new Promise((r) => setTimeout(r, 800))',
+			`[...document.querySelectorAll('dialog .movelist button')].find((b) => b.textContent.includes('2026')).click()`, 'new Promise((r) => setTimeout(r, 800))',
+			...(i ? [clickExact('Review…'), 'new Promise((r) => setTimeout(r, 2000))'] : [])] })),
 	{ name: 'files-bin', path: '/files?share=photos', size: desk, theme: 'aurora', full: true,
 		steps: ['new Promise((r) => setTimeout(r, 1500))', click('Recycle bin'), 'new Promise((r) => setTimeout(r, 1500))'] },
 	{ name: 'files-bin-empty', extra: true, path: '/files?share=photos', size: desk, theme: 'aurora', full: true,

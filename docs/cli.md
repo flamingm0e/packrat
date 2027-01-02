@@ -114,6 +114,7 @@ With `--json`, `add` and `login` answer the login too: the password is in that a
 | [`pkr files …`](#pkr-files) | The file browser: list, download, upload, rename, delete to the recycle bin, earlier versions, restore from snapshots |
 | [`pkr share list\|show`](#pkr-share) | Shares Packrat manages, and the ones found in smb.conf and /etc/exports |
 | [`pkr share create\|set\|enable\|disable\|delete`](#pkr-share) | Change shares (plan first) |
+| [`pkr share check\|apply-access\|undo-access`](#pkr-share) | Find what inside a share refuses its users, and give it the share's access |
 | [`pkr share adopt\|unmanage`](#pkr-share) | Take over hand-written shares; put the hand-written files back |
 | [`pkr user list\|show`](#pkr-user-and-pkr-group) | NAS users: Packrat's, and the ones found on the system |
 | [`pkr user add\|set\|passwd\|adopt\|unmanage\|delete`](#pkr-user-and-pkr-group) | Change users and what they sign in with: SMB, SFTP, rsync (plan first) |
@@ -1035,8 +1036,8 @@ The file browser ([Files](files.md)) from a terminal. `pkr` on the NAS acts as a
 ```
 pkr files                               the places Files can open: the shares (pool, folder, whether it has snapshots),
                                         then the mounted pools (pool/NAME) and disks (disk/NAME, read-only marked)
-pkr files ls SHARE[:PATH] [--snapshot ID]
-                                        a folder: mode, owner, size, modified, name (folders end in /)
+pkr files ls SHARE[:PATH] [--snapshot ID] [--all]
+                                        a folder: mode, owner, size, modified, name (folders end in /); --all: hidden files too
 pkr files snapshots SHARE[:FOLDER]      ZFS or Btrfs snapshots that hold the folder, newest first (on ZFS: of the
                                         dataset the folder is on); then the share's restic backups (restic:REPO:ID, admins)
 pkr files versions SHARE:PATH [--backups]
@@ -1046,6 +1047,10 @@ pkr files get SHARE:PATH [LOCAL|-] [--snapshot ID]
                                         download (to ./NAME, LOCAL or stdout); a folder comes as a .zip
 pkr files put LOCAL SHARE:PATH [--replace]
                                         upload (a PATH ending in / keeps the file's name)
+pkr files edit SHARE:PATH               edit a text file (UTF-8, up to 2 MiB) in $VISUAL or $EDITOR, else vi. It's saved only
+                                        if nobody changed it meanwhile; the old version goes to the recycle bin, and the
+                                        file keeps its owner and permissions. When it can't be saved, your version is kept
+                                        and pkr says where
 pkr files cp FROM:PATH… TO:FOLDER       copy to another share, pool or disk, or another folder, as a job (admins): a review
                                         first (size, room, owners, the rsync command). Every FROM is in one place; TO: is its
                                         top [--dry-run] [--yes] [--wait]. A name that's taken is skipped, unless:
@@ -1054,7 +1059,11 @@ pkr files cp FROM:PATH… TO:FOLDER       copy to another share, pool or disk, o
                                         The old files go to the recycle bin. To or from a remote, with rclone: changed
                                         files there are always replaced, and the old ones aren't kept (no --replace)
 pkr files mkdir SHARE:PATH              new folder
-pkr files mv SHARE:PATH NEW-PATH        rename or move inside the share
+pkr files mv SHARE:PATH NEW-PATH        rename or move inside the share, at once
+pkr files mv FROM:PATH… TO:FOLDER       move to another share, pool or disk, or another dataset, as a job: a review first, like
+                                        files cp. It copies, compares both sides, then puts the originals in the recycle bin.
+                                        An item moves whole or not at all. Not to or from a remote
+                                        [--replace newer|differ] [--dry-run] [--yes] [--wait]
 pkr files rm SHARE:PATH [PATH…]         move to the share's recycle bin (.recycle, emptied after 14 days);
                                         on a remote, deleted for good (remotes have no recycle bin); on a pool or disk,
                                         to the bin of the share it's in, else at the top of the pool or disk (its dataset)
@@ -1106,6 +1115,10 @@ pkr share create <name> (--dataset POOL/NAME [--preset P] | --path DIR) [--smb] 
 pkr share set <name> [access flags] [SMB/NFS flags] [--smb | --no-smb] [--nfs | --no-nfs] [--rsync | --no-rsync]
 pkr share enable|disable <name> smb|nfs|rsync
 pkr share delete <name>                 stop sharing; the folder or dataset and its files stay
+pkr share check <name>                  who is refused by what was in the folder before; changes nothing
+pkr share apply-access <name>           give everything inside the share's access, as a job (only adds; can be undone)
+pkr share undo-access <name>            put back the permissions from before the last apply-access
+                                        both: [--dry-run] [--yes] [--wait]
 pkr share adopt <name>… [--drop-unknown] [--reset-global]
 pkr share unmanage                      put the hand-written smb.conf and /etc/exports back
 ```
@@ -1129,6 +1142,8 @@ pkr share unmanage                      put the hand-written smb.conf and /etc/e
 | `--reset-global` | `adopt`: write Packrat's `[global]` instead of the old one |
 
 Changes show the plan first and ask before applying; `--dry-run` stops after the plan and `--yes` skips the question. See [Shares](shares.md).
+
+`check`, `apply-access` and `undo-access` are explained in [What was in the folder before](shares.md#what-was-in-the-folder-before). They read every folder in the share, so they take a while in a large one. With `--json`, `check` and `--dry-run` print the whole review.
 
 ```console
 $ pkr share list

@@ -108,10 +108,25 @@ func main() {
 	copyPrune := flag.Bool("prune", false, "with -copy-restic: prune the second repository afterward")
 	testRestore := flag.String("test-restore", "", "restore a part of a plan's newest snapshot to a scratch folder and check it (its job's unit runs this)")
 	testStage := flag.String("stage", "", "with -test-restore: the scratch folder")
+	shareAccess := flag.String("share-access", "", "give everything inside this share its access once (its job's unit runs this)")
+	accessUndo := flag.Bool("undo", false, "with -share-access: put back the permissions from before the last time")
+	accessOf := flag.Int("of", 0, "with -share-access: how many files and folders there are, for the progress")
 	flag.Parse()
 	if *receive {
 		// Run by sshd as the sender's account, not root (Phase 20)
 		os.Exit(copies.Serve(os.Stdin, os.Stdout, os.Stderr))
+	}
+	if *shareAccess != "" {
+		// Run by a job's unit, as root. Cancel stops it between two files.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		plat, _ := platform.Detect(platform.DefaultOSRelease)
+		m := &shares.Manager{Host: sys.Host{ReadOnly: func() bool { return false }, Timeout: time.Minute}, Store: &config.Store{Dir: *configDir}, Platform: plat}
+		if err := m.RunInside(ctx, shares.InsideRequest{Name: *shareAccess, Undo: *accessUndo, Revision: *replRev, Of: *accessOf}, func(l string) { fmt.Println(l) }); err != nil {
+			fmt.Println("failed: " + strings.TrimPrefix(err.Error(), shares.ErrInput.Error()+": "))
+			os.Exit(1)
+		}
+		return
 	}
 	if *copyRestic != "" || *testRestore != "" {
 		// Run by a job's unit, as root, through the allowlist. A copy or a

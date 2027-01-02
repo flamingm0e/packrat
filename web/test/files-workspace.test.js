@@ -1,21 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { available, destination, matchesCopy, menuActions, pathOf, preferences, previewable, rangeTicks, still, touches } from '../src/routes/files/workspace.js';
+import { available, destination, matchesCopy, menuActions, pathOf, preferences, previewable, rangeTicks, still, takes, touches, closeText, copyName, dropped, openText, viewKind } from '../src/routes/files/workspace.js';
 
 const targets = [{ id: 'Photos' }, { id: 'pool/Backup' }];
 const folder = { share: 'Photos', dir: '2026' };
 
 test('Files remembers the layout and favorites, and ignores what is not one', () => {
-	const saved = JSON.stringify({ split: true, pins: [folder, null, { share: 'Photos' }, { dir: 'x' }] });
-	assert.deepEqual(preferences(saved), { split: true, pins: [folder] });
+	const saved = JSON.stringify({ split: true, hidden: false, pins: [folder, null, { share: 'Photos' }, { dir: 'x' }] });
+	assert.deepEqual(preferences(saved), { split: true, hidden: false, pins: [folder] });
 	for (const raw of [null, 'broken', '{"pins":1,"split":"false"}']) {
-		assert.deepEqual(preferences(raw), { split: false, pins: [] });
+		assert.deepEqual(preferences(raw), { split: false, hidden: false, pins: [] });
 	}
 });
 
 test('a favorite on a disk that is away is hidden, and saving keeps it', () => {
 	const away = { share: 'disk/travel', dir: 'maps' };
-	const prefs = preferences(JSON.stringify({ split: false, pins: [away, folder] }));
+	const prefs = preferences(JSON.stringify({ split: false, hidden: false, pins: [away, folder] }));
 	assert.deepEqual(available(prefs.pins, targets), [folder]);
 	prefs.split = true; // as Split view does, then saves
 	const again = preferences(JSON.stringify(prefs));
@@ -68,6 +68,9 @@ test('the right-click menu offers only what can be done there', () => {
 	assert.deepEqual(menuActions([dir], { ...admin, canCopy: false }), ['open', 'zip', null, 'move', 'rename', null, 'delete']);
 	assert.deepEqual(menuActions([file, dir], admin), ['zip', null, 'copy', 'move', null, 'delete']);
 	assert.deepEqual(menuActions([], admin), ['mkdir', 'upload', 'uploadFolder', null, 'selectAll', 'refresh']);
+	// what a browser can show opens (owner, 2027-01-02)
+	assert.deepEqual(menuActions([file], { readOnly: true, canView: true }), ['view', 'details', 'download']);
+	assert.deepEqual(menuActions([dir], { readOnly: true, canView: false }), ['open', 'zip']);
 	// read-only: look and download; a disk mounted read-only can still be copied off
 	const ro = { ...admin, readOnly: true };
 	assert.deepEqual(menuActions([file], { ...ro, canCopy: false }), ['details', 'download']);
@@ -108,4 +111,60 @@ test('a delayed review must match the current source, paths and destination', ()
 	for (const change of [{ place: 'Other' }, { paths: ['a'] }, { paths: ['a', 'c'] }, { to: 'remote:cloud' }, { sub: '' }]) {
 		assert.equal(matchesCopy(plan, { ...picker, ...change }), false);
 	}
+});
+
+test('what opens in the page, and what only downloads', () => {
+	const kind = (name, size = 10) => viewKind({ name, size });
+	assert.deepEqual(['a.JPG', 'x.svg', 'p.pdf', 's.flac', 'm.mkv', 'compose.yaml', 'page.html', 'Dockerfile', '.env', 'README'].map((n) => kind(n)),
+		['image', 'image', 'pdf', 'audio', 'video', 'text', 'text', 'text', 'text', 'text']);
+	assert.deepEqual(['a.zip', 'b.docx', 'c.iso', 'd.sqlite', 'two.dots.bin'].map((n) => kind(n)), ['', '', '', '', '']);
+	assert.equal(kind('big.log', 3 << 20), '');
+	assert.equal(kind('film.mp4', 9e9), 'video');
+	assert.equal(viewKind({ name: 'photos.jpg', dir: true }), '');
+});
+
+test('a text file keeps its line endings and byte order mark', () => {
+	for (const raw of ['a\nb\n', 'a\r\nb\r\n', 'a\rb', '\uFEFFa\r\nb', '', 'one line']) {
+		const f = openText(raw);
+		assert.equal(f.mixed, false);
+		assert.ok(!f.text.includes('\r') && !f.text.includes('\uFEFF'));
+		assert.equal(closeText(f.text, f), raw);
+	}
+	const f = openText('a\r\nb\r\nc\nd');
+	assert.equal(f.mixed, true);
+	assert.equal(closeText(f.text, f), 'a\r\nb\r\nc\r\nd');
+});
+
+test('a copy is named beside the file', () => {
+	assert.deepEqual([copyName('app.yaml'), copyName('app.yaml', 2), copyName('.env'), copyName('README')], ['app (copy).yaml', 'app (copy 2).yaml', '.env (copy)', 'README (copy)']);
+});
+
+test('a dropped folder comes with everything in it', async () => {
+	const file = (name) => ({ isFile: true, name, file: (ok) => ok({ name, size: 1 }) });
+	const dir = (name, ...groups) => ({ name, createReader: () => ({ readEntries: (ok) => ok(groups.shift() ?? []) }) });
+	const bad = { isFile: true, name: 'locked', file: (_, no) => no(new Error('no')) };
+	const items = [dir('Trip', [file('a'), dir('empty')], [file('b'), bad]), file('c')].map((e) => ({ kind: 'file', webkitGetAsEntry: () => e }));
+	const got = await dropped({ items: [...items, { kind: 'string' }], files: [] });
+	assert.deepEqual(got.files.map((f) => f.path), ['Trip/a', 'Trip/b', 'c']);
+	assert.deepEqual(got.dirs, ['Trip', 'Trip/empty']);
+	assert.deepEqual(got.failed, ['Trip/locked']);
+	assert.deepEqual((await dropped({ items: [], files: [{ name: 'x' }] })).files[0].path, 'x');
+});
+
+test('items dragged to the other pane', () => {
+	const drag = { from: 1, folder: '/tank/photos', paths: ['/tank/photos/a', '/tank/photos/b.jpg'] };
+	assert.ok(takes(drag, 2, '/tank/team'));
+	assert.ok(takes(drag, 2, '/tank/photos/ab')); // only begins like an item
+	assert.ok(!takes(drag, 1, '/tank/team')); // the pane they're from
+	assert.ok(!takes(drag, 2, '/tank/photos')); // they're there
+	assert.ok(!takes(drag, 2, '/tank/photos/a'));
+	assert.ok(!takes(drag, 2, '/tank/photos/a/in'));
+	assert.ok(!takes(null, 2, '/tank/team'));
+});
+
+test('a copy\'s review is never taken for a move', () => {
+	const picker = { place: 'a', to: 'b', sub: '', paths: ['x'] }, plan = { place: 'a', to_place: 'b', to: '', paths: ['x'] };
+	assert.ok(matchesCopy(plan, picker));
+	assert.ok(!matchesCopy(plan, { ...picker, move: true }));
+	assert.ok(matchesCopy({ ...plan, move: true }, { ...picker, move: true }));
 });

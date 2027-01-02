@@ -8,9 +8,9 @@ import (
 
 func TestCopyUnit(t *testing.T) {
 	src := []string{"/tank/a b", "/tank/pick $HOME ${USER} %n $$", `/tank/it's "q"`}
-	ok := CopyUnitArgs(JobUnit(7, "copy"), "Packrat job 7: copy", "/mnt/archive", CopyArgs(CopyKeep, src, "/mnt/archive/imports"))
+	ok := CopyUnitArgs(JobUnit(7, "copy"), "Packrat job 7: copy", "/mnt/archive", "", CopyArgs(CopyKeep, src, "/mnt/archive/imports"))
 	for _, m := range []string{CopyKeep, CopyNoACL, CopyNoXattr, CopyShare, CopyFAT} {
-		a := CopyUnitArgs(JobUnit(7, "copy"), "Packrat job 7: copy", "/mnt/archive", CopyArgs(m, src, "/mnt/archive"))
+		a := CopyUnitArgs(JobUnit(7, "copy"), "Packrat job 7: copy", "/mnt/archive", "", CopyArgs(m, src, "/mnt/archive"))
 		if err := AllowedWrite("systemd-run", a); err != nil {
 			t.Errorf("%s refused: %v", m, err)
 		}
@@ -54,7 +54,9 @@ func TestCopyUnit(t *testing.T) {
 
 func TestReplaceUnit(t *testing.T) {
 	unit, bin := JobUnit(7, "replace"), "/mnt/archive/.recycle/admin-alex/20261225-010203/imports"
-	mk := func(root string, a []string) []string { return CopyUnitArgs(unit, "Packrat job 7: replace", root, a) }
+	mk := func(root string, a []string) []string {
+		return CopyUnitArgs(unit, "Packrat job 7: replace", root, "", a)
+	}
 	for _, m := range []string{CopyKeep, CopyNoACL, CopyNoXattr, CopyShare, CopyFAT} {
 		for _, newer := range []bool{false, true} {
 			if err := AllowedWrite("systemd-run", mk("/mnt/archive", ReplaceArgs(m, newer, CopyList(7, 0), bin, "/mnt/archive/im $x"))); err != nil {
@@ -92,5 +94,29 @@ func TestReplaceUnit(t *testing.T) {
 		if err := AllowedWrite("systemd-run", mk("/mnt/archive", a)); err == nil {
 			t.Errorf("%s allowed: %s", name, strings.Join(a, " "))
 		}
+	}
+}
+
+// A share user's move runs as that user, and replaces nothing.
+func TestCopyUnitUser(t *testing.T) {
+	mk := func(user string, a []string) error {
+		return AllowedWrite("systemd-run", CopyUnitArgs(JobUnit(7, "copy"), "Packrat job 7: copy", "/mnt/archive", user, a))
+	}
+	args := CopyArgs(CopyUser, []string{"/tank/a b"}, "/mnt/archive/in")
+	if err := mk("alex", args); err != nil {
+		t.Error(err)
+	}
+	for _, u := range []string{"root", "0", "alex root", "-p", "a=b", "a\nUser=root"} {
+		if mk(u, args) == nil {
+			t.Errorf("%q allowed", u)
+		}
+	}
+	if CopyUnitArgs(JobUnit(7, "copy"), "d", "/mnt/archive", "alex", args)[8] != "-p" {
+		t.Error("the user isn't a setting of the unit")
+	}
+	bin := "/mnt/archive/.recycle/admin-alex/20261225-010203"
+	a := CopyUnitArgs(JobUnit(7, "replace"), "Packrat job 7: replace", "/mnt/archive", "alex", ReplaceArgs(CopyShare, false, CopyList(7, 0), bin, "/mnt/archive"))
+	if AllowedWrite("systemd-run", a) == nil {
+		t.Error("a user's move replaces files")
 	}
 }

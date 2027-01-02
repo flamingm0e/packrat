@@ -71,7 +71,45 @@ Access applies to the folder itself, so SMB and NFS agree:
 - Each user and group with access gets an ACL entry, plus a default entry so new files and folders inherit it.
 - In `smb.conf`, `valid users` lists who may connect, `write list` who may write, and the create and directory masks keep the ACLs working for files made over SMB.
 
-For an existing folder Packrat sets the permissions of the folder itself; files already in it keep theirs. On a ZFS dataset that doesn't keep POSIX ACLs yet, the plan turns them on (`zfs set acltype=posixacl xattr=sa`).
+For an existing folder Packrat sets the permissions of the folder itself; what is already in it keeps its own ([What was in the folder before](#what-was-in-the-folder-before)). On a ZFS dataset that doesn't keep POSIX ACLs yet, the plan turns them on (`zfs set acltype=posixacl xattr=sa`).
+
+### What was in the folder before
+
+Files and folders that were there before the share, or before you gave somebody access, keep their own permissions. So a user can open the share and still be refused further down: "access denied" or "permission denied" when they open a folder, or make a file in it.
+
+When you share a folder that exists or change who can access a share, the plan names the places inside that don't give those users the share's access. It looks for two seconds at most, so in a large share it may not see them all.
+
+To fix them, pick the share and click **Apply to everything inside…** under **Who can access**. Packrat reads every folder in the share, which changes nothing, and shows who is refused where, and how many files and folders will change. **Apply to everything inside** then starts a job.
+
+![The review for family: Documents, Music and Photos don't give robin the share's access; 5 folders and 24 files will change](images/shares-inside.png)
+
+- **It only adds** the access the share gives. Owners stay, and everybody keeps the access they have. Removing somebody from a share doesn't take away what they were given inside it, but they can't connect to the share anymore.
+- New files in those folders get the share's access too.
+- **Left alone:** other datasets, subvolumes and disks inside the folder, shares inside it (they have their own access), snapshots, recycle bins, and whatever a link points to.
+- **Look at the warnings.** Files only their owner can open may be private on purpose, and SSH keys and some databases (PostgreSQL) stop working when others can open their files. A file with a second name outside the share (a hard link) is one file, so it changes there too.
+- **Undo:** the permissions from before are saved first, for the last 3 times. Click **Apply to everything inside…**, then **Undo the last one…**. What was changed again since stays as it is. Canceling the job keeps what is done so far, and that can be undone too.
+- The next backup may read the changed files again, because their change time is new. Their contents and dates stay the same.
+
+It can't be done where the folder's permissions don't decide: a mergerfs folder mounted without `posix_acl=true`, an rclone mount, a share with `force user` in its settings, or one adopted with Samba settings Packrat can't show as users and groups. The review says so.
+
+From a terminal:
+
+```console
+$ sudo pkr share check family
+family (/NASPool/family)
+
+  1 place inside doesn't give kids the share's access: Documents.
+  3 places inside don't give robin the share's access: Documents, Music, Photos.
+  5 folders and 24 files will change, of 6 folders and 24 files.
+
+Access each gets:
+  folders  u:kids:r-x,u:robin:rwx (and new files in them)
+  files    u:kids:r,u:robin:rw
+
+To give them the share's access: pkr share apply-access family
+```
+
+`pkr share apply-access family` does it, and `pkr share undo-access family` takes it back.
 
 ### Who uses the space
 
@@ -102,6 +140,7 @@ The plan shows each of these when it's needed:
 - **Encryption**: **Desired** by default (encrypted whenever the device supports it), **Required**, or **Off**.
 - **macOS extras**: `vfs_fruit` and `streams_xattr` for Finder metadata. On by default.
 - **Protocol**: SMB 2.1 or newer for new installs (`server min protocol = SMB2_10`). An adopted `[global]` keeps its own.
+- **A computer that drops off the network** in the middle of something (Wi-Fi lost, put to sleep) is let go after about two minutes, and the files it had open can be changed again. Linux alone waits two hours. Packrat does this with one line, `socket options`, at the top of `[global]`, also in an adopted one unless that has its own. On a NAS set up by an earlier version it's added the next time a share changes.
 
 Connect with `\\nas\share` on Windows, or `smb://nas.local/share` on macOS and Linux. Users sign in with their SMB password ([Users and groups](users.md)).
 
@@ -160,6 +199,7 @@ From `pkr`: `pkr share set drop --guest rw` (or `r`, or `none`). On its own, `--
 - A WebDAV client can ask to write or delete only if a file is unchanged (`If-Match`) or only if it is new. A conflict returns HTTP 412 and keeps the current file: refresh it before retrying. A MOVE or COPY with `Overwrite: F` onto a file that exists returns 412 too.
 - MOVE and COPY stay inside one share: give a path in the same share, or an absolute URL with the same host and port. A destination in another share or on another server returns HTTP 502. A copy is staged before replacing its destination, so it may need extra free space.
 - WebDAV refuses a copy that would replace its own source or a folder containing it, even through a symbolic link.
+- **Dates:** a file keeps the date a sync tool sends with it (`X-OC-Mtime`, as rclone, ownCloud and Nextcloud clients do); without one it gets the time of the upload. In **rclone**, and apps built on it, set the WebDAV vendor to `rclone`, not `other`: with `other` it sends no dates, and a two-way sync can miss an edit that keeps a file the same size. WebDAV's dates are whole seconds.
 - **Deleting** over WebDAV deletes for good: unlike Files, there's no recycle bin.
 - **Certificate:** Packrat's own, which devices don't trust until told to. Windows Explorer won't open WebDAV with a certificate it doesn't trust: give the NAS a name on the reverse proxy, or install Packrat's certificate on the PC. Finder and phone apps ask once.
 - Five wrong passwords from one address slow it down, as at the web login. Locks (which Finder, Windows and Office ask for) are granted but not enforced, and SMB doesn't see them.
@@ -324,6 +364,8 @@ The screenshots come from the dev VM in managing mode.
 - `shares-adopt`: on a fresh VM, after adding `[photos]` (`valid users = alex @family`) and a guest `[scratch]` to `smb.conf`, and `/NASPool/photos` to `/etc/exports`.
 
 Then run `make docs-screenshots SHOTS="shares shares-nfs shares-new shares-adopt"`.
+
+- `shares-inside`: after `dev/vm/scenarios/docs-share-access.sh` in the VM, `make docs-screenshots SHOTS="shares-inside"`.
 
 - `shares-webdav` and `users-webdav`: users robin and sam (`pkr user add robin`, `pkr user add sam`), `pkr share create family --path /srv/family --webdav --rw robin`, and robin's WebDAV passwords `robin-phone`, `robin-tablet`, `robin-laptop` (`pkr user webdav add robin …`). Then `make docs-screenshots SHOTS="shares-webdav users-webdav"`.
 - `shares-time-machine`: on a fresh VM, `pkr share create tm --path /srv/tm --smb --everyone rw --time-machine --tm-limit 1T` (after `mkdir /srv/tm`), then `make docs-screenshots SHOTS="shares-time-machine"`.

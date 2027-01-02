@@ -353,40 +353,6 @@ func (m *Manager) serveRoot(w http.ResponseWriter, r *http.Request, user string)
 	multistatus(w, b.String())
 }
 
-// byteRange reads a single "bytes=a-b" range of a file of size n.
-func byteRange(h string, n int64) (start, length int64, ok bool) {
-	spec, found := strings.CutPrefix(h, "bytes=")
-	if !found || strings.Contains(spec, ",") {
-		return 0, 0, false
-	}
-	a, b, found := strings.Cut(spec, "-")
-	if !found {
-		return 0, 0, false
-	}
-	switch {
-	case a == "": // the last b bytes
-		k, err := strconv.ParseInt(b, 10, 64)
-		if err != nil || k <= 0 {
-			return 0, 0, false
-		}
-		k = min(k, n)
-		return n - k, k, true
-	default:
-		s, err := strconv.ParseInt(a, 10, 64)
-		if err != nil || s < 0 || s >= n {
-			return 0, 0, false
-		}
-		e := n - 1
-		if b != "" {
-			if e, err = strconv.ParseInt(b, 10, 64); err != nil || e < s {
-				return 0, 0, false
-			}
-			e = min(e, n-1)
-		}
-		return s, e - s + 1, true
-	}
-}
-
 func (m *Manager) get(w http.ResponseWriter, r *http.Request, who files.Who, t target) {
 	e, err := m.stat(r.Context(), who, t, t.rel)
 	if err != nil {
@@ -425,7 +391,7 @@ func (m *Manager) get(w http.ResponseWriter, r *http.Request, who files.Who, t t
 	}
 	start, length, status := int64(0), e.Size, http.StatusOK
 	if rg := r.Header.Get("Range"); rg != "" && (r.Header.Get("If-Range") == "" || r.Header.Get("If-Range") == tag) {
-		s, n, ok := byteRange(rg, e.Size)
+		s, n, ok := files.ByteRange(rg, e.Size)
 		if !ok {
 			h.Set("Content-Range", fmt.Sprintf("bytes */%d", e.Size))
 			http.Error(w, "range not satisfiable", http.StatusRequestedRangeNotSatisfiable)
@@ -453,7 +419,8 @@ func (m *Manager) put(w http.ResponseWriter, r *http.Request, who files.Who, t t
 	}
 	_, err := m.stat(r.Context(), who, t, t.rel)
 	existed := err == nil
-	if _, err := m.Files.Run(r.Context(), who, files.Req{Op: "put", Root: t.share.Path, Path: t.rel, Replace: true, IfMatch: r.Header.Get("If-Match"), IfNoneMatch: r.Header.Get("If-None-Match")}, r.Body); err != nil {
+	mtime := sentMTime(r)
+	if _, err := m.Files.Run(r.Context(), who, files.Req{Op: "put", Root: t.share.Path, Path: t.rel, Replace: true, MTime: mtime, IfMatch: r.Header.Get("If-Match"), IfNoneMatch: r.Header.Get("If-None-Match")}, r.Body); err != nil {
 		var he *files.HelperError
 		if errors.As(err, &he) && he.Code == "not_found" {
 			http.Error(w, "the folder it goes in doesn't exist", http.StatusConflict)
@@ -462,11 +429,27 @@ func (m *Manager) put(w http.ResponseWriter, r *http.Request, who files.Who, t t
 		fail(w, err)
 		return
 	}
+	if mtime != nil {
+		w.Header().Set("X-OC-Mtime", "accepted")
+	}
 	if existed {
 		w.WriteHeader(http.StatusNoContent)
 	} else {
 		w.WriteHeader(http.StatusCreated)
 	}
+}
+
+// sentMTime is the date a client sent with an upload, in the header
+// ownCloud, Nextcloud and rclone use (seconds since 1970); nil without
+// one, or when it makes no sense: the file then gets the upload's time.
+func sentMTime(r *http.Request) *time.Time {
+	s, _, _ := strings.Cut(strings.TrimSpace(r.Header.Get("X-OC-Mtime")), ".")
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n <= 0 || n > 1<<34 {
+		return nil
+	}
+	t := time.Unix(n, 0)
+	return &t
 }
 
 func (m *Manager) moveCopy(w http.ResponseWriter, r *http.Request, who files.Who, t target) {

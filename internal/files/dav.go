@@ -13,8 +13,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ETag is the validator advertised by GET and PROPFIND.
-func ETag(e Entry) string { return fmt.Sprintf(`"%x-%x"`, e.MTime.UnixNano(), e.Size) }
+// ETag is the validator advertised by GET and PROPFIND. A client can set a
+// file's date (#502), so two versions can have the same date and size: the
+// change time tells them apart.
+func ETag(e Entry) string {
+	return fmt.Sprintf(`"%x-%x-%x"`, e.MTime.UnixNano(), e.CTime, e.Size)
+}
 
 func checkConditions(r *os.Root, p string, q Req) error {
 	if q.IfMatch == "" && q.IfNoneMatch == "" {

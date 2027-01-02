@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,9 +63,11 @@ func (m *Manager) has(name string) error {
 	return nil
 }
 
-// Ls lists a folder of a remote, folders first.
-func (m *Manager) Ls(ctx context.Context, remote, p string) ([]Entry, error) {
-	return m.ls(ctx, remote, p, false)
+// Ls lists a folder of a remote, folders first; hidden: with the names
+// starting with a dot, except Packrat's unfinished uploads.
+func (m *Manager) Ls(ctx context.Context, remote, p string, hidden bool) ([]Entry, error) {
+	es, err := m.ls(ctx, remote, p, hidden)
+	return slices.DeleteFunc(es, func(e Entry) bool { return strings.HasPrefix(e.Name, UploadPrefix) }), err
 }
 
 // IsDir reports whether p on a remote is a folder, hidden names included;
@@ -135,6 +138,18 @@ func (m *Manager) Get(ctx context.Context, st Streamer, remote, p string, w io.W
 	return st.Stream(ctx, nil, w, "rclone", "cat", t, "--config", sys.RcloneConfig)
 }
 
+// GetPart streams length bytes of a file on a remote, from offset.
+func (m *Manager) GetPart(ctx context.Context, st Streamer, remote, p string, offset, length int64, w io.Writer) error {
+	if err := m.has(remote); err != nil {
+		return err
+	}
+	t, err := Target(remote, p)
+	if err != nil {
+		return err
+	}
+	return st.Stream(ctx, nil, w, "rclone", "cat", t, "--offset", strconv.FormatInt(offset, 10), "--count", strconv.FormatInt(length, 10), "--config", sys.RcloneConfig)
+}
+
 // Zip streams files and folders of a remote as a zip archive.
 func (m *Manager) Zip(ctx context.Context, st Streamer, remote, dir string, names []string, w io.Writer) error {
 	if err := m.has(remote); err != nil {
@@ -199,7 +214,7 @@ func (m *Manager) Zip(ctx context.Context, st Streamer, remote, dir string, name
 }
 
 // UploadPrefix starts the name of an upload's temporary file on a
-// remote, beside the file it becomes (as in a share, files.UploadPrefix).
+// remote, beside the file it becomes (as in a share, ".packrat-upload-").
 const UploadPrefix = ".packrat-upload-"
 
 // Put streams r into a new file on a remote, or with replace into a file
@@ -320,7 +335,7 @@ func (m *Manager) Delete(ctx context.Context, remote, dir string, names []string
 	if err := m.has(remote); err != nil {
 		return 0, err
 	}
-	es, err := m.Ls(ctx, remote, dir)
+	es, err := m.ls(ctx, remote, dir, true)
 	if err != nil {
 		return 0, err
 	}

@@ -71,11 +71,12 @@ async function get(path, signal) {
 }
 
 // Every state-changing request carries X-Packrat (CSRF protection).
-async function post(path, data) {
+async function post(path, data, signal) {
 	return handle(await fetch(apiPath(path), {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Packrat': '1' },
-		body: JSON.stringify(data ?? {})
+		body: JSON.stringify(data ?? {}),
+		signal
 	}));
 }
 
@@ -83,6 +84,20 @@ const qs = (o) => Object.entries(o).flatMap(([k, v]) => (Array.isArray(v) ? v.ma
 
 // Files (#114): a download is a plain link (GET, the session cookie).
 export const filesDownloadURL = (o) => apiPath('/api/v1/files/download?' + qs(o));
+// A file to show in the page (owner, 2027-01-02).
+export const filesViewURL = (o) => apiPath('/api/v1/files/view?' + qs(o));
+// The same for the editor: its text, and the tag a save names.
+export async function filesText(o, signal) {
+	const r = await fetch(filesViewURL({ ...o, text: '1' }), { signal });
+	if (!r.ok) await handle(r);
+	return { raw: new TextDecoder('utf-8', { ignoreBOM: true }).decode(await r.arrayBuffer()), etag: r.headers.get('ETag') ?? '' };
+}
+// Saves an edited file over the version that was opened, and only that one
+// (409 changed); the old content goes to the recycle bin.
+export async function filesSave(place, path, text, etag) {
+	const headers = { 'Content-Type': 'application/octet-stream', Accept: 'application/json', 'X-Packrat': '1', 'If-Match': etag };
+	return handle(await fetch(apiPath('/api/v1/files/upload?' + qs({ place, path, replace: '1', keep: '1' })), { method: 'POST', headers, body: new Blob([text]) }));
+}
 // a file from a restic snapshot, or a folder as a .zip (Phase 13)
 export const logsDownloadURL = (o) => apiPath('/api/v1/logs/download?' + qs(o));
 export const containerLinesDownloadURL = (o) => apiPath('/api/v1/docker/lines/download?' + qs(o));
@@ -131,7 +146,7 @@ export const api = {
 	applyMount: (q) => post('/api/v1/remotes/mount/apply', q),
 	unmountRemote: (name) => post('/api/v1/remotes/unmount', { name }),
 	filesPlaces: (signal) => get('/api/v1/files/places', signal),
-	filesList: (place, path, snapshot) => get('/api/v1/files/list?' + qs({ place, path, snapshot })),
+	filesList: (place, path, snapshot, hidden = false) => get('/api/v1/files/list?' + qs({ place, path, snapshot, hidden: hidden ? '1' : '' })),
 	filesSnapshots: (place, path = '') => get('/api/v1/files/snapshots?' + qs({ place, path })),
 	filesVersions: (place, path, backups = false) => get('/api/v1/files/versions?' + qs({ place, path, backups: backups ? '1' : '' })),
 	filesMkdir: (place, path) => post('/api/v1/files/mkdir', { place, path }),
@@ -139,8 +154,11 @@ export const api = {
 	filesTrash: (place, paths) => post('/api/v1/files/trash', { place, paths }),
 	// between shares, pools and disks: the review, then its revision; to or
 	// from a remote: no review (Phase 16)
-	filesCopyPlan: (place, paths, to_place, to, replace = '') => post('/api/v1/files/copy/plan', { place, paths, to_place, to, replace }),
-	filesCopy: (place, paths, to_place, to, revision, replace = '') => post('/api/v1/files/copy', { place, paths, to_place, to, revision, replace }),
+	filesCopyPlan: (place, paths, to_place, to, replace = '', move = false) => post('/api/v1/files/copy/plan', { place, paths, to_place, to, replace, move }),
+	// a copy or move started in Files: a share user sees only their own moves
+	filesJob: (id, signal) => get(`/api/v1/files/jobs/${id}`, signal),
+	filesJobCancel: (id) => post(`/api/v1/files/jobs/${id}/cancel`),
+	filesCopy: (place, paths, to_place, to, revision, replace = '', move = false) => post('/api/v1/files/copy', { place, paths, to_place, to, revision, replace, move }),
 	// the recycle bin (owner, 2026-12-19)
 	filesBin: (place, user = '') => get('/api/v1/files/bin?' + qs({ place, user })),
 	filesBinRestore: (place, ids) => post('/api/v1/files/bin/restore', { place, ids }),
@@ -291,6 +309,8 @@ export const api = {
 	shares: (signal) => get('/api/v1/shares', signal),
 	planShare: (q) => post('/api/v1/shares/plan', q),
 	applyShare: (q) => post('/api/v1/shares/apply', q),
+	planInside: (q, signal) => post('/api/v1/shares/inside/plan', q, signal),
+	applyInside: (q) => post('/api/v1/shares/inside/apply', q),
 	accounts: () => get('/api/v1/accounts'),
 	planAccount: (q) => post('/api/v1/accounts/plan', q),
 	applyAccount: (q) => post('/api/v1/accounts/apply', q),

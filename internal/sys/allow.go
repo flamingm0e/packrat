@@ -106,7 +106,7 @@ func AllowedWrite(name string, args []string) error {
 		return nil // system updates: see updates.go
 	}
 	if name == "systemd-run" {
-		if inner, ok := jobUnit(args); ok && (diskJobCommand(inner) || toolCommand(inner) || RcloneCopyCommand(inner) || tailscaleJobCommand(inner) || zeroTierJobCommand(inner) || netBirdJobCommand(inner) || newtJobCommand(inner) || beszelJobCommand(inner) || wireguardJobCommand(inner) || caddyJobCommand(inner) || signinJobCommand(inner) || stackJobCommand(inner)) {
+		if inner, ok := jobUnit(args); ok && (diskJobCommand(inner) || toolCommand(inner) || RcloneCopyCommand(inner) || tailscaleJobCommand(inner) || zeroTierJobCommand(inner) || netBirdJobCommand(inner) || newtJobCommand(inner) || beszelJobCommand(inner) || wireguardJobCommand(inner) || caddyJobCommand(inner) || signinJobCommand(inner) || stackJobCommand(inner) || insideCommand(inner)) {
 			return nil
 		}
 	}

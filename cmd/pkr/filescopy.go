@@ -50,11 +50,39 @@ func copyRequest(args []string) (files.CopyRequest, error) {
 	return q, err
 }
 
+const mvUsage = "usage: pkr files mv SHARE:PATH NEW-PATH (in the same place), or pkr files mv FROM:PATH… TO:FOLDER [--replace newer|differ] [--dry-run] [--yes] [--wait]"
+
+// moveRequest tells the two kinds of pkr files mv apart: with TO:FOLDER it's
+// a move to another place, a job with a review; false is a new path in the
+// same place. A new path with a colon in it needs its place's name in front.
+func moveRequest(args []string) (files.CopyRequest, bool, error) {
+	if len(args) < 2 {
+		return files.CopyRequest{}, false, errors.New(mvUsage)
+	}
+	if len(args) == 2 && !strings.Contains(args[1], ":") {
+		return files.CopyRequest{}, false, nil
+	}
+	q, err := copyRequest(args)
+	if err != nil {
+		return q, false, err
+	}
+	if strings.HasPrefix(q.Place, "remote:") || strings.HasPrefix(q.ToPlace, "remote:") {
+		return q, false, errors.New("files can't be moved to or from a remote: use pkr files cp, look at the copy, then pkr files rm")
+	}
+	q.Move = true
+	return q, true, nil
+}
+
 func cmdFilesCopy(c *client, out *printer, args []string, replace string, po poolFlags, mf maintFlags) error {
 	q, err := copyRequest(args)
 	if err != nil {
 		return err
 	}
+	return runCopy(c, out, q, replace, po, mf)
+}
+
+// runCopy reviews and starts a copy, or a move (q.Move).
+func runCopy(c *client, out *printer, q files.CopyRequest, replace string, po poolFlags, mf maintFlags) error {
 	if q.Replace = replace; !slices.Contains([]string{"", files.ReplaceNewer, files.ReplaceDiffer}, replace) {
 		return errors.New("give --replace newer (files older than the copy) or --replace differ (every file that differs)")
 	}
@@ -123,7 +151,11 @@ func cmdFilesCopy(c *client, out *printer, args []string, replace string, po poo
 }
 
 func printCopyPlan(pl *files.CopyPlan) {
-	fmt.Printf("Copy %s from %s to %s\n", count(len(pl.Paths), "item"), pl.Place, pl.ToPlace)
+	verb := "Copy"
+	if pl.Move {
+		verb = "Move"
+	}
+	fmt.Printf("%s %s from %s to %s\n", verb, count(len(pl.Paths), "item"), pl.Place, pl.ToPlace)
 	for _, p := range pl.Paths {
 		fmt.Println("  " + p)
 	}
@@ -151,6 +183,10 @@ func printCopyPlan(pl *files.CopyPlan) {
 			fmt.Printf("  … and %d more\n", more)
 		}
 	}
+	if len(pl.OriginBins) > 0 {
+		fmt.Println("Then:    the originals go to the recycle bin of " + strings.Join(pl.OriginBins, ", "))
+	}
+	list("Not moved, nor copied", pl.Stays, int64(len(pl.Stays)))
 	list("Replaced", pl.Replaces, pl.ReplacesCount)
 	list("Not copied, a different file has the name", pl.Differ, pl.DifferCount)
 	if pl.Replace == "" && pl.CanDiffer > 0 {
