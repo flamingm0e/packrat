@@ -250,12 +250,15 @@ func (mv Move) Apply(b config.Backups, y config.Syncs) (config.Backups, config.S
 		if n, ok := mv.path(j.Local); ok {
 			yl = append(yl, "sync job "+j.Name+": "+j.Local+" → "+n)
 			j.Local = n
+			if j.Direction == "pull" {
+				j.SourceFS = "" // mounted elsewhere now: the next run records where
+			}
 		}
 		y.Rsync[i] = j
 	}
 	y.Rclone = slices.Clone(y.Rclone)
 	for i, j := range y.Rclone {
-		if _, ok := mv.path(j.MirrorSource()); ok {
+		if _, ok := mv.path(j.Guarded()); ok {
 			j.SourceFS = "" // it's mounted elsewhere now: the next run records where
 		}
 		for _, e := range []*string{&j.From, &j.To} {

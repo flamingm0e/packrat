@@ -182,6 +182,8 @@ func (m *Manager) queueJob(ctx context.Context, pl *Plan, op Op, user string) (i
 		if s := m.making.Load(); s != nil {
 			d.Setup = s.Disks
 		}
+	} else if len(op.undo) > 0 {
+		d.Undo, d.UndoFrom, d.UndoDone = op.undo, op.undoFrom, op.undoDone
 	}
 	return m.Queue(ctx, d, user)
 }

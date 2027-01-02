@@ -163,13 +163,13 @@ func passwordFile(name string) string { return sys.SecretsDir + "/rsync-" + name
 // args builds rsync's arguments: copy the contents of the source folder
 // into the destination folder. dst and linkDest replace the local folder
 // for a version.
-func args(j config.RsyncJob, local, linkDest string) []string {
+func args(j config.RsyncJob, local string, linkDest ...string) []string {
 	a := []string{"-a", "--info=progress2", "--mkpath"} // --mkpath: the destination folder may not exist yet
 	if j.Delete {
 		a = append(a, "--delete-after")
 	}
-	if linkDest != "" {
-		a = append(a, "--link-dest="+linkDest)
+	for _, l := range linkDest {
+		a = append(a, "--link-dest="+l)
 	}
 	for _, e := range j.Excludes {
 		a = append(a, "--exclude="+e)
@@ -238,6 +238,36 @@ func (m *Manager) versions(j config.RsyncJob) []string {
 		return ta.Before(tb)
 	})
 	return out
+}
+
+// leftovers are the folders of runs that failed, newest first, without
+// the one of this run (#498).
+func (m *Manager) leftovers(j config.RsyncJob, current string) []string {
+	const stamp = "/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]"
+	found, _ := m.Host.Glob(j.Local + stamp + ".incomplete/.")
+	again, _ := m.Host.Glob(j.Local + stamp + "b.incomplete/.")
+	var out []string
+	for _, f := range append(found, again...) {
+		if f = strings.TrimSuffix(f, "/."); sys.VersionDir(f) && f != current {
+			out = append(out, f)
+		}
+	}
+	slices.SortFunc(out, func(a, b string) int { return strings.Compare(b, a) })
+	return out
+}
+
+// links are the folders a run into dst hard-links unchanged files from:
+// the newest version, then what failed runs had copied already, so a
+// transfer that was cut goes on instead of starting over (#498). Linking
+// into a new folder, not copying into the old one: rsync would change the
+// attributes of files an older version shares. rsync takes 20 at most.
+func (m *Manager) links(j config.RsyncJob, dst, version string) []string {
+	var out []string
+	if version != "" {
+		out = append(out, version)
+	}
+	out = append(out, m.leftovers(j, dst)...)
+	return out[:min(len(out), 20)]
 }
 
 // VersionFolders are the folders on the NAS where rsync jobs keep their
@@ -513,11 +543,14 @@ func (m *Manager) sourceFS(ctx context.Context, local string) (string, error) {
 }
 
 // rsyncShape is what a run is bound to: where it copies, from where, how,
-// and what it keeps. Not the schedule.
+// and what it keeps. Not the schedule, nor the filesystem a pull writes
+// to: that is checked, and recorded, as the run starts.
 func rsyncShape(j config.RsyncJob) string {
 	j.Every, j.Time, j.Enabled, j.Created = "", "", false, ""
 	b, _ := json.Marshal(j)
-	b = append(b, j.SourceFS...)
+	if j.Direction != "pull" {
+		b = append(b, j.SourceFS...)
+	}
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:8])
 }
@@ -704,7 +737,19 @@ func (m *Manager) Plan(ctx context.Context, q Request) (*Plan, error) {
 		if err := m.valid(ctx, &j); err != nil {
 			return nil, err
 		}
-		if j.SourceFS != "" && i >= 0 && cfg.Rsync[i].SourceFS != "" && cfg.Rsync[i].SourceFS != j.SourceFS {
+		if j.Direction == "pull" {
+			was := ""
+			if i >= 0 && cfg.Rsync[i].Local == j.Local {
+				was = cfg.Rsync[i].SourceFS
+			}
+			id, warn, err := m.reviewDest(ctx, j.Local, was)
+			if err != nil {
+				return nil, err
+			}
+			if j.SourceFS = id; warn != "" {
+				pl.Warnings = append(pl.Warnings, warn)
+			}
+		} else if j.SourceFS != "" && i >= 0 && cfg.Rsync[i].SourceFS != "" && cfg.Rsync[i].SourceFS != j.SourceFS {
 			pl.Warnings = append(pl.Warnings, "The backing filesystem changed. Verify the source before accepting this new mirror source.")
 		}
 		// a versioned pull keeps its folder to itself: another job writing
@@ -1217,6 +1262,7 @@ func (m *Manager) Prepare(name string, at time.Time) (string, []string, map[stri
 	// it waits or runs mustn't send it, or its pruning, somewhere else
 	params := map[string]string{"sync": name, "at": at.UTC().Format(time.RFC3339), "shape": rsyncShape(j)}
 	dst, link := j.Local, ""
+	var from []string
 	if j.Versions != nil {
 		dst = j.Local + "/" + versionName(at) + ".incomplete"
 		vs := m.versions(j)
@@ -1227,12 +1273,13 @@ func (m *Manager) Prepare(name string, at time.Time) (string, []string, map[stri
 			}
 		}
 		params["version"], params["link"] = dst, link
+		from = m.links(j, dst, link)
 	}
 	title := "Sync · " + name
-	cmds := []string{"rsync " + strings.Join(args(j, dst, link), " ")}
+	cmds := []string{"rsync " + strings.Join(args(j, dst, from...), " ")}
 	if j.Versions != nil {
 		cmds = append(cmds, "mv -T -- "+dst+" "+strings.TrimSuffix(dst, ".incomplete"),
-			"rm -rf --one-file-system -- <the versions no longer kept: "+snapshots.KeepText(*j.Versions)+">")
+			"rm -rf --one-file-system -- <the versions no longer kept: "+snapshots.KeepText(*j.Versions)+"; what failed runs left>")
 	}
 	return title, cmds, params, nil
 }
@@ -1273,11 +1320,40 @@ func (m *Manager) Command(params map[string]string) ([]string, error) {
 			return nil, inputErr("the filesystem under %s changed or is missing: nothing was synced", j.Local)
 		}
 	}
-	dst := j.Local
-	if params["version"] != "" {
-		dst = params["version"]
+	if j.Direction == "pull" {
+		if err := m.checkDest(j); err != nil {
+			return nil, err
+		}
 	}
-	return append([]string{"rsync"}, args(j, dst, params["link"])...), nil
+	if dst := params["version"]; dst != "" {
+		return append([]string{"rsync"}, args(j, dst, m.links(j, dst, params["link"])...)...), nil
+	}
+	return append([]string{"rsync"}, args(j, j.Local)...), nil
+}
+
+// checkDest checks, right before a pull, that its folder is still on the
+// filesystem recorded for it: with a pool that isn't mounted, rsync would
+// fill the system disk and report success (#490). A job with none recorded
+// (saved before this check, or whose folder was renamed) gets it recorded.
+func (m *Manager) checkDest(j config.RsyncJob) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	id, err := mounts.Check(ctx, m.Host, m.nearest(j.Local), j.SourceFS)
+	if err != nil {
+		return inputErr("%v. Nothing was synced", err)
+	}
+	if j.SourceFS != "" {
+		return nil
+	}
+	return m.Store.UpdateSyncs(func(cfg *config.Syncs) (bool, error) {
+		for i, x := range cfg.Rsync {
+			if x.Name == j.Name && x.SourceFS == "" && x.Direction == "pull" && x.Local == j.Local {
+				cfg.Rsync[i].SourceFS = id
+				return true, nil
+			}
+		}
+		return false, nil
+	})
 }
 
 // Finished runs after rsync succeeded: a new version is renamed into place
@@ -1331,10 +1407,18 @@ func (m *Manager) Finished(ctx context.Context, params map[string]string, comple
 		}
 	}
 	res := "Copied " + from + " to a new version, " + path.Base(done)
-	if len(gone) == 0 {
+	if n := len(gone); n > 0 {
+		res += fmt.Sprintf("; removed %d old %s", n, map[bool]string{true: "version", false: "versions"}[n == 1])
+	}
+	// the new version has all that failed runs had copied
+	left := m.leftovers(j, params["version"])
+	if n := len(left); n > 0 {
+		res += fmt.Sprintf("; removed what %d failed %s left", n, map[bool]string{true: "run", false: "runs"}[n == 1])
+	}
+	if gone = append(gone, left...); len(gone) == 0 {
 		return nil, res, nil
 	}
-	return append([]string{"rm", "-rf", "--one-file-system", "--"}, gone...), res + fmt.Sprintf("; removed %d old %s", len(gone), map[bool]string{true: "version", false: "versions"}[len(gone) == 1]), nil
+	return append([]string{"rm", "-rf", "--one-file-system", "--"}, gone...), res, nil
 }
 
 // ---- SSH access for others (replication) ------------------------------------

@@ -3,6 +3,7 @@ package jobs
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -2170,5 +2171,126 @@ func TestCheckRenamedArray(t *testing.T) {
 		if j.Params["md"] != "md127" || j.PoolName != "fast" || j.Commands[0] != "echo check > /sys/block/md127/md/sync_action" {
 			t.Errorf("%s: %+v", name, j)
 		}
+	}
+}
+
+// wrote makes p a file of the rig holding v.
+func (g *rig) wrote(t *testing.T, p, v string) {
+	t.Helper()
+	if g.f.Dir == "testdata" {
+		g.f.Dir = t.TempDir()
+	}
+	name := strings.ReplaceAll(p, "/", "_")
+	if err := os.WriteFile(filepath.Join(g.f.Dir, name), []byte(v+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.f.Files[p] = name
+}
+
+// An mdadm check that a restart, a lost disk or a rebuild cut short didn't
+// pass (#491).
+func TestCheckCutShort(t *testing.T) {
+	const md, boot = "/sys/block/md127/md/", "/proc/sys/kernel/random/boot_id"
+	for _, c := range []struct {
+		name, action, boot, degraded string
+		state                        string
+	}{
+		{"ended", "idle", "b1", "0", Done},
+		{"restarted", "idle", "b2", "0", Failed},
+		{"a disk dropped out", "idle", "b1", "1", Failed},
+		{"rebuilding", "recover", "b1", "0", Failed},
+		{"still checking", "check", "b1", "0", Running},
+	} {
+		g := setup(t)
+		g.wrote(t, boot, "b1")
+		g.wrote(t, md+"degraded", "0")
+		g.wrote(t, md+"sync_action", "idle")
+		g.wrote(t, md+"mismatch_cnt", "0")
+		j := &Job{Kind: "check", State: Running, Params: map[string]string{"md": "md127"}}
+		if err := g.r.start(context.Background(), j); err != nil {
+			t.Fatal(err)
+		}
+		clear(g.f.Written) // the kernel's answer, not what was written
+		g.wrote(t, boot, c.boot)
+		g.wrote(t, md+"degraded", c.degraded)
+		g.wrote(t, md+"sync_action", c.action)
+		if err := g.r.pollMD(j); err != nil || j.State != c.state {
+			t.Errorf("%s: %s %q %v", c.name, j.State, j.Result, err)
+		}
+	}
+}
+
+// A replaced mdadm disk is done only when the new one works in the array;
+// else the step that takes the old one out never runs (#488).
+func TestMDReplaceNeedsTheNewDisk(t *testing.T) {
+	const md, id, old = "/sys/block/md127/md/", "/dev/disk/by-id/wwn-0xnew", "/dev/disk/by-id/wwn-0xold-part1"
+	for _, c := range []struct {
+		name, state, want string
+		ok                bool
+	}{
+		{"copied", "in_sync", "", true},
+		{"the new disk failed", "faulty", "state is faulty", false},
+		{"never used", "spare", "state is spare", false},
+		{"gone from the array", "", "isn't in the array", false},
+	} {
+		g := setup(t)
+		g.wrote(t, md+"sync_action", "idle")
+		g.wrote(t, "kname", "sdx")
+		g.f.Commands["lsblk -dno KNAME "+id] = "kname"
+		g.f.Commands["mdadm /dev/md/fast --remove failed"] = ""
+		g.wrote(t, "kold", "sdi1")
+		g.f.Commands["lsblk -dno KNAME "+old] = "kold"
+		g.wrote(t, md+"dev-sdi1/state", "in_sync,want_replacement")
+		if c.state != "" {
+			g.wrote(t, md+"dev-sdx/state", c.state)
+		}
+		steps, _ := json.Marshal([]Step{{Kind: "md-wait", MD: "md127", Label: "Copying", Member: id, Old: old},
+			{Kind: "run", Label: "Take the old disk out", Cmd: []string{"mdadm", "/dev/md/fast", "--remove", "failed"}}})
+		j := &Job{Kind: "disk", State: Running, Params: map[string]string{"at": "0", "md-seen": "1", "steps": string(steps)}}
+		for range 2 {
+			if j.State != Running {
+				break
+			}
+			if err := g.r.diskPoll(context.Background(), j); err != nil {
+				t.Fatal(err)
+			}
+		}
+		removed := slices.ContainsFunc(g.f.Calls, func(s string) bool { return strings.HasPrefix(s, "mdadm ") })
+		// after a failure the kernel must not start another copy by itself
+		if kept := slices.Contains(g.f.Calls, "sys "+md+"dev-sdi1/state=-want_replacement"); kept == c.ok {
+			t.Errorf("%s: the old disk's mark taken back: %v", c.name, kept)
+		}
+		if removed != c.ok || (j.State == Done) != c.ok || !strings.Contains(j.Result, c.want) {
+			t.Errorf("%s: %s %q, old disk taken out: %v", c.name, j.State, j.Result, removed)
+		}
+	}
+}
+
+// A Btrfs scrub that ran already is followed, not reported as not started (#491).
+func TestBtrfsScrubFollowed(t *testing.T) {
+	g := setup(t)
+	const start = "btrfs scrub start /mnt/fast"
+	g.f.Commands[start], g.f.Exit, g.f.Stderr = "", map[string]int{start: 1}, map[string]string{start: "ERROR: scrub is already running."}
+	g.f.Commands["btrfs scrub status /mnt/fast"] = "btrfs-scrub-running.txt"
+	at := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) // long after the fixture's
+	j := &Job{Kind: "scrub", Engine: "btrfs", State: Running, Started: &at, Polls: 9, Params: map[string]string{"mount": "/mnt/fast"}}
+	if err := g.r.start(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.r.pollBtrfsScrub(context.Background(), j); err != nil || j.State != Running || j.ProgressText == "" {
+		t.Errorf("%s %q %q %v", j.State, j.Result, j.ProgressText, err)
+	}
+}
+
+// The desktop's widget gets no history (#497).
+func TestListNoHistory(t *testing.T) {
+	g := setup(t)
+	at := g.now
+	if err := g.r.Store.Save(&Job{Kind: "scrub", Title: "old", State: Done, Finished: &at}); err != nil {
+		t.Fatal(err)
+	}
+	all, brief := must(g.r.List(context.Background(), "", "", 0)), must(g.r.List(context.Background(), "", "", NoHistory))
+	if len(all.History) != 1 || brief.History == nil || len(brief.History) != 0 || len(brief.Next) != len(all.Next) {
+		t.Errorf("history = %d, brief %v", len(all.History), brief.History)
 	}
 }

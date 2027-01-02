@@ -5,7 +5,7 @@
 	// or with a setup key), connected with its peers, disconnect, remove.
 	import LogLink from '#lib/LogLink.svelte';
 	import { api, applyReviewed, changedNote } from './api.js';
-	import { poll } from './poll.js';
+	import { hidden, poll, SLOW_LIMIT } from './poll.js';
 
 	let { readOnly = false, onchange = () => {} } = $props();
 	let nb = $state(null), plan = $state(null), busy = $state(false), err = $state(''), copied = $state(false);
@@ -21,10 +21,10 @@
 	};
 	const path = (p) => (p.connection === 'direct' ? `Direct · ${p.endpoint}` : p.connection === 'relayed' ? `Relayed${p.relay ? ' · ' + p.relay : ''}` : '—');
 
-	async function load() {
+	async function load(signal) {
 		try {
 			const was = nb;
-			nb = await api.netbird();
+			nb = await api.netbird(signal);
 			// setup's job ended: connect, with the settings reviewed
 			if (afterSetup && was?.job && !nb.job && nb.installed && nb.running && nb.state !== 'Connected' && !readOnly) {
 				afterSetup = false;
@@ -33,7 +33,7 @@
 			if (was && was.state !== nb.state) onchange();
 		} catch (e) { err = e.message; }
 	}
-	$effect(() => poll(load, () => (nb?.job || nb?.state === 'NeedsLogin' || nb?.state === 'Connecting' ? 3000 : 30000)));
+	$effect(() => poll(load, () => (nb?.job || nb?.state === 'NeedsLogin' || nb?.state === 'Connecting' ? 3000 : 30000), () => hidden() && !afterSetup, SLOW_LIMIT));
 
 	const q = (action) => action === 'up' ? { action, management_url: server.trim() || undefined, setup_key: key.trim() || undefined, dns, use_routes: routes } : { action };
 	async function review(action) {

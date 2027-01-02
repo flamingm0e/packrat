@@ -286,6 +286,10 @@ func TestMaintenanceShapes(t *testing.T) {
 		AllowedSys("/sys/block/sda/queue/scheduler", "none") == nil {
 		t.Error("sysfs: only check/idle on an md sync_action")
 	}
+	if AllowedSys("/sys/block/md127/md/dev-sdi1/state", "-want_replacement") != nil || AllowedSys("/sys/block/md127/md/dev-sdi1/state", "faulty") == nil ||
+		AllowedSys("/sys/block/md127/md/dev-../state", "-want_replacement") == nil {
+		t.Error("sysfs: a member's state only to keep it")
+	}
 }
 
 func TestKernelGuardShapes(t *testing.T) {

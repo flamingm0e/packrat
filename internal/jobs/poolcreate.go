@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,6 +36,8 @@ func createText(s Step) string {
 		return strings.Join(s.Cmd, " ")
 	case "unmount":
 		return "umount " + s.Dir
+	case "pool-branch":
+		return strings.Join(s.Cmd, " ")
 	case "lines", "unlines":
 		t := "~ " + s.Dir
 		for _, l := range s.Lines.Add {
@@ -60,7 +63,10 @@ func (r *Runner) createStep(ctx context.Context, j *Job, s Step) error {
 		if err != nil {
 			return fmt.Errorf("couldn't read the mount table: %w", err)
 		}
-		_, mounted := mounts[path.Clean(s.Dir)]
+		at, mounted := mounts[path.Clean(s.Dir)]
+		if s.Kind == "unmount" && s.New != "" && at.UUID != s.New {
+			return nil // another filesystem is there: the old disk
+		}
 		if mounted == (s.Kind == "mount") {
 			return nil // done already
 		}
@@ -71,6 +77,30 @@ func (r *Runner) createStep(ctx context.Context, j *Job, s Step) error {
 		j.logf(r.now(), "$ "+strings.Join(cmd, " "))
 		_, err = r.Host.Run(ctx, cmd[0], cmd[1:]...)
 		return err
+	case "pool-branch":
+		// never a folder whose disk isn't mounted: the pool would write to
+		// the system disk
+		mounts, err := storage.Mounts(ctx, r.Host)
+		if err != nil {
+			return fmt.Errorf("couldn't read the mount table: %w", err)
+		}
+		if _, ok := mounts[path.Clean(s.Dir)]; !ok {
+			return fmt.Errorf("%s isn't mounted", s.Dir)
+		}
+		// out first: mergerfs takes a folder it has already a second time
+		out := slices.Clone(s.Cmd)
+		for i, a := range out {
+			if a == "+>"+s.Dir {
+				out[i] = "-" + s.Dir
+			}
+		}
+		for _, c := range [][]string{out, s.Cmd} {
+			j.logf(r.now(), "$ "+strings.Join(c, " "))
+			if _, err := r.Host.Run(ctx, c[0], c[1:]...); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "lines", "unlines":
 		return r.editLines(j, s)
 	case "pool-record":

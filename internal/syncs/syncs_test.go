@@ -18,9 +18,9 @@ func init() { time.Local = time.UTC }
 
 func setup(t *testing.T) (*Manager, *sys.Fake) {
 	f := &sys.Fake{Dir: "testdata", Exit: map[string]int{},
-		Commands: map[string]string{"findmnt -J -T /NASPool/photos -o TARGET,FSTYPE,UUID,SOURCE,FSROOT": "photos-mount.json", "ssh-keyscan -p 22 -t ed25519,ecdsa,rsa backup-02": "keyscan.txt"},
+		Commands: map[string]string{"findmnt -J -T /NASPool/photos -o TARGET,FSTYPE,UUID,SOURCE,FSROOT": "photos-mount.json", "findmnt -J -T /NASPool -o TARGET,FSTYPE,UUID,SOURCE,FSROOT": "pool-mount.json", "ssh-keyscan -p 22 -t ed25519,ecdsa,rsa backup-02": "keyscan.txt"},
 		Files:    map[string]string{}, Globs: map[string][]string{},
-		ModTimes: map[string]time.Time{"/NASPool/photos": {}},
+		ModTimes: map[string]time.Time{"/NASPool/photos": {}, "/NASPool": {}},
 		OK:       []string{"mkdir -p -m 700 ", "ssh-keygen ", "mv -T "}}
 	m := &Manager{Host: f, Store: &config.Store{Dir: t.TempDir()}, Now: func() time.Time { return time.Date(2026, 12, 5, 2, 0, 0, 0, time.UTC) }}
 	return m, f
@@ -155,6 +155,25 @@ func TestPullWithVersions(t *testing.T) {
 	if err != nil || keptAll != nil || !strings.HasSuffix(res, "20261205-0200; old versions were kept") || len(f.Calls) != 1 || !strings.HasPrefix(f.Calls[0], "mv -T -- ") {
 		t.Errorf("incomplete run = %q %q %v %q", keptAll, res, err, f.Calls)
 	}
+	// #498: what failed runs left is linked to, newest first, never this
+	// run's own folder, and goes once a run copied everything
+	dir := "/NASPool/backups/laptop/"
+	f.Globs[strings.TrimSuffix(pattern, "/.")+".incomplete/."] = []string{dir + "20261204-1400.incomplete", dir + "20261204-1800.incomplete", dir + "20261205-0200.incomplete"}
+	cmd, _ = m.Command(params)
+	if got := cmd[5:8]; !slices.Equal(got, []string{"--link-dest=" + dir + "20261204-0200", "--link-dest=" + dir + "20261204-1800.incomplete", "--link-dest=" + dir + "20261204-1400.incomplete"}) {
+		t.Errorf("links = %q", got)
+	}
+	if err := sys.AllowedWrite("systemd-run", sys.JobUnitArgs(sys.JobUnit(2, "rsync"), "x", append([]string{"env"}, cmd...))); err != nil {
+		t.Errorf("allowlist: %v", err)
+	}
+	if kept, _, _ := m.Finished(context.Background(), params, false, func(string) {}); kept != nil {
+		t.Errorf("removed after an incomplete run: %q", kept)
+	}
+	prune, res, err = m.Finished(context.Background(), params, true, func(string) {})
+	if err != nil || !slices.Equal(prune[4:], []string{dir + "20261203-0200", dir + "20261204-1800.incomplete", dir + "20261204-1400.incomplete"}) || !strings.HasSuffix(res, "removed what 2 failed runs left") {
+		t.Errorf("finished = %q %q %v", prune, res, err)
+	}
+	f.Calls = append(f.Calls[:0], f.Calls[0])
 	// the allowlist removes it: it's inside this job's folder (#165)
 	if got := m.VersionFolders(); !slices.Equal(got, []string{"/NASPool/backups/laptop"}) {
 		t.Errorf("version folders = %v", got)
@@ -595,5 +614,50 @@ func TestNextOnTheLocalHour(t *testing.T) {
 		if n, _ := Next(config.RsyncJob{Every: every}, at); n.Format("15:04") != want {
 			t.Errorf("%s: %v", every, n)
 		}
+	}
+}
+
+// A pull whose pool isn't mounted never starts: rsync would make the folder
+// on the system disk and fill it (#490).
+func TestPullNeedsItsMount(t *testing.T) {
+	m, f := setup(t)
+	f.Dir = t.TempDir()
+	mountAt(t, f, "/NASPool", `{"target":"/NASPool","fstype":"zfs","uuid":null,"source":"NASPool","fsroot":"/"}`)
+	mountAt(t, f, "/", rootFS)
+	j := config.RsyncJob{Name: "laptop", Direction: "pull", Local: "/NASPool/backups/laptop", Every: "manual", Versions: &config.Keep{Daily: 7},
+		Remote: config.Remote{Kind: "daemon", Host: "backup-02", Module: "home"}}
+	apply(t, m, Request{Action: "create", RsyncJob: j})
+	run := func() error {
+		_, _, p, err := m.Prepare("laptop", m.now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = m.Command(p); err != nil {
+			return err
+		}
+		if s, _ := m.job("laptop"); !rsyncSame(s, p) {
+			t.Error("recording the filesystem changed what the run is bound to")
+		}
+		return nil
+	}
+	saved := func() string { s, _ := m.job("laptop"); return s.SourceFS }
+	const want = "/NASPool|zfs|NASPool|/"
+	if err := run(); err != nil || saved() != want {
+		t.Fatalf("mounted: %v, recorded %q", err, saved())
+	}
+	delete(f.ModTimes, "/NASPool") // the pool isn't imported
+	if err := run(); err == nil || !strings.Contains(err.Error(), "Nothing was synced") {
+		t.Errorf("not mounted: %v", err)
+	}
+	// a job saved before this check, the same, and recorded once mounted
+	if err := m.Store.UpdateSyncs(func(c *config.Syncs) (bool, error) { c.Rsync[0].SourceFS = ""; return true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); err == nil || saved() != "" {
+		t.Errorf("nothing recorded, not mounted: %v %q", err, saved())
+	}
+	f.ModTimes["/NASPool"] = time.Time{}
+	if err := run(); err != nil || saved() != want {
+		t.Errorf("nothing recorded, mounted: %v %q", err, saved())
 	}
 }

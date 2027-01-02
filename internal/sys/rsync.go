@@ -93,7 +93,7 @@ func remoteSide(a string) (ssh, ok bool) {
 
 // RsyncArgs checks the rsync arguments a sync job runs:
 //
-//	-a --info=progress2 --mkpath [--delete-after] [--link-dest=<version folder>] [--exclude=…]…
+//	-a --info=progress2 --mkpath [--delete-after] [--link-dest=<version folder>]… [--exclude=…]…
 //	(-e <SSHCommand> | [--password-file=<secret>]) SRC… DST
 //
 // with exactly one side on the NAS and the other remote; a pull may have
@@ -114,11 +114,11 @@ func RsyncArgs(args []string, listOnly bool) bool {
 		if args[i] == "--delete-after" {
 			i++
 		}
-		if v, ok := strings.CutPrefix(args[i], "--link-dest="); ok {
-			if !VersionDir(v) || strings.HasSuffix(v, ".incomplete") {
+		// the newest version, and what failed runs left (.incomplete)
+		for links := 0; i < len(args) && strings.HasPrefix(args[i], "--link-dest="); i++ {
+			if links++; links > 20 || !VersionDir(strings.TrimPrefix(args[i], "--link-dest=")) {
 				return false
 			}
-			i++
 		}
 		for i < len(args) && excludeFlag.MatchString(args[i]) {
 			i++

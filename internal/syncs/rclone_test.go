@@ -474,7 +474,8 @@ func TestRcloneMirrorNeedsItsMount(t *testing.T) {
 		{"bisync", "/NASPool/photos", "gdrive:photos", true},
 		{"bisync", "gdrive:photos", "/NASPool/photos", true},
 		{"copy", "/NASPool/photos", "gdrive:photos", false}, // deletes nothing
-		{"sync", "gdrive:photos", "/NASPool/photos", false}, // the remote is the source
+		{"sync", "gdrive:photos", "/NASPool/photos", true},  // it would fill the system disk (#490)
+		{"copy", "gdrive:photos", "/NASPool/photos", true},
 	} {
 		for _, first := range []bool{true, false} {
 			m, f := setup(t)

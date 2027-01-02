@@ -961,3 +961,48 @@ func TestAlertsFromTheLog(t *testing.T) {
 		}
 	}
 }
+
+// A message that couldn't be sent goes out once the channel works again,
+// not for an alert that is over, and not for ever (#493).
+func TestFailedDeliveryRetried(t *testing.T) {
+	g := setup(t)
+	after := func(d time.Duration) { g.now = g.now.Add(d); g.check(t) }
+	last := func() Delivery { h, _ := g.n.History(1); return h[0].Deliveries[len(h[0].Deliveries)-1] }
+	g.fail = true
+	g.inv.Pools[0].Health = "degraded"
+	g.check(t)
+	if d := last(); d.Status != "failed" || d.Tries != 1 {
+		t.Fatalf("first = %+v", d)
+	}
+	after(20 * time.Second)
+	if d := last(); d.Tries != 1 {
+		t.Errorf("tried again too soon: %+v", d)
+	}
+	after(time.Minute)
+	if d := last(); d.Tries != 2 {
+		t.Errorf("not tried again: %+v", d)
+	}
+	g.fail = false
+	n := len(g.sent)
+	after(6 * time.Minute)
+	if d := last(); d.Status != "sent" || d.Error != "" || d.Tries != 0 || len(g.sent) != n+1 {
+		t.Errorf("channel back: %+v %v", d, g.sent)
+	}
+	after(2 * time.Hour)
+	if len(g.sent) != n+1 {
+		t.Errorf("sent twice: %v", g.sent)
+	}
+	// it ends after a day
+	g.fail = true
+	g.inv.Pools[0].UsedBytes = 95
+	g.check(t)
+	if d := last(); d.Status != "failed" {
+		t.Fatalf("second alert = %+v", d)
+	}
+	for range 60 { // no tries in quiet hours
+		after(time.Hour)
+	}
+	if d := last(); d.Status != "failed" || d.Tries != 0 {
+		t.Errorf("after 60 hours = %+v", d)
+	}
+}

@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import LogLink from '#lib/LogLink.svelte';
 	import { api } from '#lib/api.js';
+	import { superseded, visiblePoll } from '#lib/poll.js';
 	import { bytes, smartState, years } from '#lib/format.js';
 	import SingleDisk from '#lib/SingleDisk.svelte';
 	import DiskSpindown from '#lib/DiskSpindown.svelte';
@@ -9,23 +10,25 @@
 
 	let d = $state(null), error = $state(''), view = $state('key'), spin = $state(null), mode = $state('read-only');
 
-	async function load(name) {
+	// superseded: the answer is for the disk shown before
+	async function load(name, signal) {
 		try {
-			d = await api.disk(name);
+			const v = await api.disk(name, signal);
+			if (superseded(signal)) return;
+			d = v;
 			error = '';
 		} catch (e) {
-			error = e.message;
+			if (!superseded(signal)) error = e.message;
 		}
 	}
-	async function loadSpin() {
-		[spin, mode] = await Promise.all([api.spindown().catch(() => null), api.authState().then((a) => a.mode).catch(() => 'read-only')]);
+	async function loadSpin(signal) {
+		const got = await Promise.all([api.spindown(signal).catch(() => null), api.authState(signal).then((a) => a.mode).catch(() => 'read-only')]);
+		if (!superseded(signal)) [spin, mode] = got;
 	}
 	$effect(() => {
 		const name = page.params.disk;
 		spinMsg = spinErr = '';
-		load(name); loadSpin();
-		const t = setInterval(() => { load(name); loadSpin(); }, 30000);
-		return () => clearInterval(t);
+		return visiblePoll((signal) => Promise.all([load(name, signal), loadSpin(signal)]), 30000);
 	});
 	$effect(() => {
 		const on = (e) => { mode = e.detail; };

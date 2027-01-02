@@ -1,6 +1,7 @@
 <script>
 	// Replace a disk (design: DiskReplace.dc.html, PhoneDiskReplace.dc.html).
 	import { page } from '$app/state';
+	import { watchJob } from '#lib/watchJob.js';
 	import { api } from '#lib/api.js';
 	import { bytes, smartState } from '#lib/format.js';
 
@@ -79,17 +80,15 @@
 			result = await api.applyPoolDisks({ ...planned, revision: plan.revision });
 			if (result.ok) {
 				step = 4;
-				if (result.plan.job_id) follow(result.plan.job_id);
+				if (result.plan.job_id) jobId = result.plan.job_id;
 			}
 		} catch (e) {
 			result = { ok: false, log: [], error: e.message };
 		}
 		applying = false;
 	}
-	async function follow(id) {
-		job = await api.job(id).catch(() => job);
-		if (job && (job.state === 'running' || job.state === 'waiting')) setTimeout(() => follow(id), 3000);
-	}
+	let jobId = $state(0);
+	$effect(() => { if (jobId) return watchJob(jobId, api.job, (j) => (job = j)); });
 	async function locate() {
 		try {
 			led = (await api.locateDisk(info.old.disk, !ledOn)).message;

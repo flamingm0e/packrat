@@ -870,11 +870,11 @@ func main() {
 		}
 		if *insecureHTTP {
 			slog.Warn("serving plain HTTP: development only", "addr", *listen)
-			serve(&http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}, ln)
+			serve(&http.Server{Handler: api.Compress(mux), ReadHeaderTimeout: 10 * time.Second}, ln)
 		} else {
 			tlsLn, plainLn := tlscert.Split(ln)
 			slog.Info("listening", "url", url)
-			serve(&http.Server{Handler: forgetHSTS(mux), ReadHeaderTimeout: 10 * time.Second}, tls.NewListener(tlsLn, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}))
+			serve(&http.Server{Handler: forgetHSTS(api.Compress(mux)), ReadHeaderTimeout: 10 * time.Second}, tls.NewListener(tlsLn, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}))
 			serve(&http.Server{Handler: tlscert.RedirectHandler(), ReadHeaderTimeout: 10 * time.Second}, plainLn)
 		}
 	}

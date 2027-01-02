@@ -50,6 +50,7 @@ func (r *Runner) start(ctx context.Context, j *Job) error {
 			err := r.cmd(ctx, j, false, "btrfs", "scrub", "start", j.Params["mount"])
 			if err != nil && strings.Contains(err.Error(), "already running") {
 				j.logf(now, "A scrub is already running: following it")
+				j.Params["following"] = "1"
 				return nil
 			}
 			return err
@@ -84,6 +85,8 @@ func (r *Runner) start(ctx context.Context, j *Job) error {
 			}
 			return fmt.Errorf("the array is busy (%s)", a)
 		}
+		// what pollMD tells a check that was cut short by (#491)
+		j.Params["boot"], j.Params["degraded"] = r.bootID(), r.mdDegraded(j.Params["md"])
 		j.logf(now, "$ echo check > "+act)
 		return r.Host.WriteSys(act, "check")
 	case "sync":
@@ -245,7 +248,7 @@ func (r *Runner) pollBtrfsScrub(ctx context.Context, j *Job) error {
 	now := r.now()
 	// a short scrub can end between start and the first poll; the status
 	// then shows it ended. One that started before this job is not ours.
-	if st.Started != nil && j.Started != nil && st.Started.Before(j.Started.Add(-time.Minute)) {
+	if j.Params["following"] == "" && st.Started != nil && j.Started != nil && st.Started.Before(j.Started.Add(-time.Minute)) {
 		if j.Polls > 3 {
 			j.finish(now, Failed, "error", "The scrub didn't start (btrfs scrub status still shows the previous one)")
 		}
@@ -397,13 +400,41 @@ func (r *Runner) pollTrim(ctx context.Context, j *Job) error {
 
 // ---- mdadm --------------------------------------------------------------------
 
+// bootID tells one start of the NAS from the next ("" when it can't be read).
+func (r *Runner) bootID() string {
+	b, _ := r.Host.ReadFile("/proc/sys/kernel/random/boot_id")
+	return strings.TrimSpace(string(b))
+}
+
+// mdDegraded is how many disks the array is short of ("" when it can't be
+// read, as on a RAID 0).
+func (r *Runner) mdDegraded(md string) string {
+	b, _ := r.Host.ReadFile("/sys/block/" + md + "/md/degraded")
+	return strings.TrimSpace(string(b))
+}
+
 func (r *Runner) pollMD(j *Job) error {
 	base := "/sys/block/" + j.Params["md"] + "/md/"
 	act, err := r.Host.ReadFile(base + "sync_action")
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(string(act)) == "check" {
+	action := strings.TrimSpace(string(act))
+	if was, now := j.Params["boot"], r.bootID(); was != "" && now != "" && was != now {
+		j.finish(r.now(), Failed, "error", "The check was cut short by a restart, so the array wasn't checked. Run it again")
+		return nil
+	}
+	if was, _ := strconv.Atoi(j.Params["degraded"]); j.Params["degraded"] != "" {
+		if n, err := strconv.Atoi(r.mdDegraded(j.Params["md"])); err == nil && n > was {
+			j.finish(r.now(), Failed, "error", "A disk dropped out of the array during the check, which ended it")
+			return nil
+		}
+	}
+	if action == "recover" || action == "resync" || action == "reshape" {
+		j.finish(r.now(), Failed, "error", "The check ended early: the array began a "+action+", so it wasn't checked")
+		return nil
+	}
+	if action == "check" {
 		if c, err := r.Host.ReadFile(base + "sync_completed"); err == nil {
 			var a, b float64
 			if n, _ := fmt.Sscanf(strings.TrimSpace(string(c)), "%f / %f", &a, &b); n == 2 && b > 0 {

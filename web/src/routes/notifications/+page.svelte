@@ -13,6 +13,7 @@
 	import { LEAD, logRows, endsAtOnce } from '#lib/alertlog.js';
 
 	let ov = $state(null), error = $state(''), note = $state(''), tz = $state('UTC');
+	let zoned = false; // the NAS's zone is read once
 	const ORDER = ['email', 'ntfy', 'telegram', 'gotify'];
 	let tests = $state({}), edit = $state(null), editErr = $state(''), saving = $state(false);
 	let quietEdit = $state(null), showAll = $state(false), allAlerts = $state(null);
@@ -23,7 +24,7 @@
 	async function load(signal) {
 		try {
 			ov = sorted(await api.notifications(signal)); error = '';
-			tz = (await api.maintenance(signal).catch(() => null))?.time_zone || tz;
+			if (!zoned) { const z = (await api.maintenance(signal).catch(() => null))?.time_zone; if (z) { tz = z; zoned = true; } }
 		} catch (e) { error = e.message; }
 	}
 	$effect(() => { return visiblePoll(load, 30000); });

@@ -32,7 +32,7 @@
 			if (fw.rolled_back && !fw.running) done = '';
 			return;
 		}
-		const timer = setInterval(() => { if (!busy) onchange(); }, 4000);
+		const timer = setInterval(() => { if (!busy && !document.hidden) onchange(); }, 4000);
 		return () => clearInterval(timer);
 	});
 	$effect(() => {

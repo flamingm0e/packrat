@@ -320,6 +320,8 @@ func (r *Runner) undone(j *Job) {
 	msg := j.Params["undoing"] + ". "
 	if left := j.Params["undo-left"]; left != "" && j.Task == CreatePool {
 		msg += "Packrat went back, but not everything did" + left + ". Check those by hand before creating the pool again"
+	} else if left != "" && j.Task == "replace-disk" {
+		msg += "Packrat went back, but not everything did" + left + ". Check which disk is mounted, and the pool on the Storage page, before trying again"
 	} else if left != "" {
 		msg += "Packrat went back to the old folder, but not everything did" + left + ". The files there are as they were: start it from the Docker page"
 	} else {

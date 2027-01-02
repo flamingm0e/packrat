@@ -6,6 +6,14 @@ import { untrack } from 'svelte';
 // load get a signal that cancels at this limit: pass it to every read.
 export const ANSWER_LIMIT = 15000;
 
+// For reads that wait on other programs (docker, tailscale, the package
+// manager) or search a log, which can take longer than that.
+export const SLOW_LIMIT = 60000;
+
+// What a page's poll passes as paused: nobody looks at a hidden tab, and it
+// carries on within a second of being shown (#497).
+export const hidden = () => !!globalThis.document?.hidden;
+
 // poll runs fn now, then again delay() ms after each run finishes. Call it
 // from an $effect and return what it returns: it stops when the effect
 // ends. delay is read untracked, as is everything fn reads: otherwise the

@@ -896,6 +896,11 @@ func (s *Server) filesCopy(w http.ResponseWriter, r *http.Request) {
 		s.copyLocal(w, r, c)
 		return
 	}
+	// A local review must never turn into an unreviewed remote copy (#485).
+	if c.Revision != "" {
+		writeError(w, http.StatusConflict, "review", "this review is for a local copy. Choose the remote and confirm the copy again")
+		return
+	}
 	if c.Replace != "" {
 		writeError(w, http.StatusBadRequest, "invalid", "replace is for copies between shares, pools and disks: to or from a remote, files that changed are always replaced")
 		return
@@ -933,7 +938,12 @@ func (s *Server) filesCopy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		to := dst
-		if s.isDirPlace(r, c.Place, p) { // a folder keeps its name at the destination
+		dir, err := s.isDirPlace(r, c.Place, p)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid", "nothing was copied: Packrat can't look at "+p+" in "+c.Place+": "+err.Error())
+			return
+		}
+		if dir { // a folder keeps its name at the destination
 			to = joinEnd(dst, path.Base(p))
 		}
 		steps = append(steps, jobs.Step{Kind: "unit", Label: "Copy " + path.Base(p), Cmd: append([]string{"rclone", "copy", src, to}, sys.RcloneCopySuffix...)})
@@ -979,27 +989,25 @@ func joinEnd(end, name string) string {
 	return end + "/" + name
 }
 
-// isDirPlace reports whether p in a share or remote is a folder.
-func (s *Server) isDirPlace(r *http.Request, place, p string) bool {
-	dir, name := path.Split(strings.Trim(p, "/"))
+// isDirPlace reports whether p in a share or remote is a folder. An error
+// when it can't be told: rclone would copy a folder taken for a file
+// straight into the destination, over files of the same name (#492).
+func (s *Server) isDirPlace(r *http.Request, place, p string) (bool, error) {
 	if rname, ok := s.remote(r, place); ok {
-		es, err := s.Remotes.Ls(r.Context(), rname, dir)
-		if err != nil {
-			return false
-		}
-		for _, e := range es {
-			if e.Name == name {
-				return e.Dir
-			}
-		}
-		return false
+		return s.Remotes.IsDir(r.Context(), rname, p)
 	}
 	pl, err := s.Files.Place(r.Context(), s.who(r), place)
 	if err != nil {
-		return false
+		return false, err
 	}
 	res, err := s.Files.Run(r.Context(), s.who(r), files.Req{Op: "stat", Root: pl.Root, Path: p}, nil)
-	return err == nil && res.Entry != nil && res.Entry.Dir
+	if err != nil {
+		return false, err
+	}
+	if res.Entry == nil {
+		return false, errors.New(p + " isn't there")
+	}
+	return res.Entry.Dir, nil
 }
 
 // restoreFromBackup restores files of a share from a restic snapshot into

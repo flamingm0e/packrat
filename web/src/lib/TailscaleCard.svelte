@@ -6,7 +6,7 @@
 	// share networks with the tailnet or be an exit node (owner, 2026-12-26).
 	import LogLink from '#lib/LogLink.svelte';
 	import { api, applyReviewed, changedNote } from './api.js';
-	import { poll } from './poll.js';
+	import { hidden, poll, SLOW_LIMIT } from './poll.js';
 
 	let { readOnly = false, onchange = () => {} } = $props();
 	let ts = $state(null), plan = $state(null), busy = $state(false), err = $state(''), copied = $state(false);
@@ -36,10 +36,10 @@
 	const wanted = $derived([...(lanOn && ts?.lan ? [ts.lan] : []), ...others.split(/[\s,]+/).filter(Boolean)]);
 	const path = (p) => (p.connection === 'direct' ? `Direct · ${p.endpoint}` : p.connection === 'relay' ? `Relay · ${p.relay}` : 'Idle');
 
-	async function load() {
+	async function load(signal) {
 		try {
 			const was = ts;
-			ts = await api.tailscale();
+			ts = await api.tailscale(signal);
 			// setup's job ended: sign in, as reviewed (tailscale up was in its plan)
 			if (afterSetup && was?.job && !ts.job && ts.installed && ts.running && ts.state !== 'Running' && !readOnly) {
 				afterSetup = false;
@@ -48,7 +48,7 @@
 			if (was && was.state !== ts.state) onchange();
 		} catch (e) { err = e.message; }
 	}
-	$effect(() => poll(load, () => (ts?.job || ts?.state === 'NeedsLogin' ? 3000 : waiting ? 10000 : 30000)));
+	$effect(() => poll(load, () => (ts?.job || ts?.state === 'NeedsLogin' ? 3000 : waiting ? 10000 : 30000), () => hidden() && !afterSetup, SLOW_LIMIT));
 
 	const q = (action) => action === 'share' ? { action, routes: wanted, exit_node: exitNode } : ({ action, login_server: action === 'up' ? server.trim() : undefined });
 	async function review(action) {

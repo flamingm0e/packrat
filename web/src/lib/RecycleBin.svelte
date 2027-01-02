@@ -1,4 +1,5 @@
 <script>
+	const id = $props.id();
 	// The recycle bin in Files (owner, 2026-12-19): what each delete put in a
 	// share's recycle bins (its own, and each inner dataset's), to restore or
 	// delete for good before Packrat empties it after 14 days. A share user
@@ -8,18 +9,19 @@
 
 	let { place, admin = false, readOnly = false, snapshots = false, onclose, onrestored } = $props();
 
-	let bin = $state(null), err = $state(''), busy = $state(''), msg = $state(null), who = $state('');
+	let bin = $state(null), err = $state(''), actErr = $state(''), busy = $state(''), msg = $state(null), who = $state('');
 	let confirm = $state(null), cOpen = $state(false);
 	$effect(() => { cOpen = !!confirm; });
 	$effect(() => { if (!cOpen) confirm = null; });
 
+	export const reload = () => load();
 	let seq = 0;
 	async function load() {
 		const p = place.id, n = ++seq;
 		try { const r = await api.filesBin(p); if (n === seq) { bin = r; err = ''; } }
 		catch (e) { if (n === seq) { bin = { deletes: [], days: 14 }; err = e.message; } }
 	}
-	$effect(() => { place.id; bin = null; msg = null; who = ''; load(); });
+	$effect(() => { place.id; bin = null; msg = null; who = ''; actErr = ''; load(); });
 
 	const users = $derived([...new Set((bin?.deletes ?? []).map((d) => d.user))].sort());
 	const shown = $derived((bin?.deletes ?? []).filter((d) => !who || d.user === who));
@@ -35,8 +37,8 @@
 	const what = (d) => (count(d) === 1 ? d.items[0] : `${count(d)} items`);
 
 	async function run(label, fn) {
-		busy = label; err = ''; msg = null;
-		try { await fn(); } catch (e) { err = e.message; }
+		busy = label; actErr = ''; msg = null;
+		try { await fn(); } catch (e) { actErr = e.message; } // the load after it clears err (#496)
 		busy = '';
 		confirm = null;
 		await load();
@@ -58,10 +60,10 @@
 	const pkr = $derived(`pkr files bin ${shq(place.id)}${who ? ' --user ' + shq(who) : ''}`);
 </script>
 
-<section class="card bin" aria-labelledby="bin-h">
+<section class="card bin" aria-labelledby="{id}-bin-h">
 	<div class="row top">
 		<div class="col">
-			<h2 id="bin-h">Recycle bin</h2>
+			<h2 id="{id}-bin-h">Recycle bin</h2>
 			<span class="small muted">{place.name} · deleted items stay {bin?.days ?? 14} days, then Packrat deletes them for good{admin ? ' · as an admin you see everyone’s' : ' · you see what you deleted'}</span>
 		</div>
 		<span style="margin-left: auto"></span>
@@ -73,7 +75,7 @@
 		<button class="btn danger" disabled={readOnly || !shown.length || !!busy} onclick={() => (confirm = { kind: 'empty' })}>Empty recycle bin</button>
 		<button class="btn" onclick={onclose}>Back to files</button>
 	</div>
-	{#if err}<p class="note err" role="alert">{err}</p>{/if}
+	{#if actErr || err}<p class="note err" role="alert">{actErr || err}</p>{/if}
 	{#if msg}
 		<div class="note {msg.kind}" role="status">
 			{msg.text}
@@ -105,13 +107,13 @@
 	<div class="mono pkr">$ {pkr}</div>
 </section>
 
-<Modal bind:open={cOpen} labelledby="bin-c">
+<Modal bind:open={cOpen} labelledby="{id}-bin-c">
 	<div class="card dlg">
 		{#if confirm?.kind === 'one'}
-			<h2 id="bin-c">Delete {what(confirm.d)} for good?</h2>
+			<h2 id="{id}-bin-c">Delete {what(confirm.d)} for good?</h2>
 			<ul class="small">{#each confirm.d.items.slice(0, 8) as n (n)}<li class="mono">{n}</li>{/each}{#if count(confirm.d) > 8}<li>… and {count(confirm.d) - 8} more</li>{/if}</ul>
 		{:else if confirm?.kind === 'empty'}
-			<h2 id="bin-c">Empty {who ? `${userLabel(who)}’s part of ` : ''}{place.name}’s recycle bin?</h2>
+			<h2 id="{id}-bin-c">Empty {who ? `${userLabel(who)}’s part of ` : ''}{place.name}’s recycle bin?</h2>
 			<p class="small" style="margin: 0">{shown.length} {shown.length === 1 ? 'delete' : 'deletes'}, {shown.reduce((a, d) => a + count(d), 0)} items{admin && !who && users.length > 1 ? `, by ${users.length} people` : ''}.</p>
 		{/if}
 		<p class="small muted" style="margin: 0">This can’t be undone.{snapshots ? ' Snapshots taken before the delete still hold them until those snapshots are removed, so the space comes back only then.' : ''}</p>

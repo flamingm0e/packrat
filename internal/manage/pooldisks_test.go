@@ -197,7 +197,7 @@ func TestReplace(t *testing.T) {
 	for _, s := range steps {
 		kinds = append(kinds, s.Kind)
 	}
-	if strings.Join(kinds, ",") != "unit,run,unit,run,run,run,run,fstab,record,run" || steps[0].Cmd[len(steps[0].Cmd)-1] != "/mnt/data/.new-disk2/" ||
+	if strings.Join(kinds, ",") != "unit,run,unit,run,run,run,run,fstab,record,pool-branch" || steps[0].Cmd[len(steps[0].Cmd)-1] != "/mnt/data/.new-disk2/" ||
 		steps[7].Old != "/dev/disk/by-id/wwn-0x5000dec0de000002-part1 /mnt/data/disk2 xfs defaults,nofail 0 0" || steps[8].Old != "u2" {
 		t.Errorf("snapraid copy steps: %+v", steps)
 	}

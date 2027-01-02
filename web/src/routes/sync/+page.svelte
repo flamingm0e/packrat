@@ -144,8 +144,10 @@
 		catch (e) { runMsg = e.message; }
 	}
 	async function runTest() {
+		const name = cur.name; // another job may be picked before the answer (#496)
 		test = { busy: true };
-		try { test = await api.testSync(cur.name); } catch (e) { test = { ok: false, error: e.message }; }
+		const got = await api.testSync(name).catch((e) => ({ ok: false, error: e.message }));
+		if (cur?.name === name && test?.busy) test = got;
 	}
 	async function copy(text) { try { await navigator.clipboard.writeText(text); copied = true; } catch { copied = false; } }
 </script>

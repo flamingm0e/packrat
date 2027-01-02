@@ -4,15 +4,15 @@
 	// volume only one at a time, unused, with its name typed.
 	import { api, applyReviewed, changedNote } from './api.js';
 	import { bytes } from './format.js';
-	import { poll } from './poll.js';
+	import { hidden, poll, SLOW_LIMIT } from './poll.js';
 
 	let { tab, readOnly = false } = $props();
 	let loadErr = $state(''), r = $state(null), err = $state(''), plan = $state(null), pending = $state(null), busy = $state(false), typed = $state(''), done = $state('');
 
-	async function load() {
-		try { r = await api.dockerResources(); loadErr = ''; } catch (e) { loadErr = e.message; }
+	async function load(signal) {
+		try { r = await api.dockerResources(signal); loadErr = ''; } catch (e) { loadErr = e.message; }
 	}
-	$effect(() => poll(load, () => 30000));
+	$effect(() => poll(load, () => 30000, hidden, SLOW_LIMIT));
 	$effect(() => { tab; plan = null; done = ''; err = ''; });
 
 	async function review(q) {

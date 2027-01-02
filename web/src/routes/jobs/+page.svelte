@@ -6,35 +6,38 @@
 	import { page } from '$app/state';
 	import { tick } from 'svelte';
 	import { api } from '#lib/api.js';
+	import { hidden, poll } from '#lib/poll.js';
 	import { byDay } from '#lib/jobdays.js';
 
 	let shown = $state(50), v = $state(null), error = $state(''), mode = $state('read-only'), note = $state('');
 	let group = $state(page.url.searchParams.get('group') ?? ''), q = $state(''), openLog = $state(0), log = $state(null), confirmForce = $state(false), detailEl = $state(null);
 
-	async function load() {
+	// only the newest request shows: an answer for the group or search picked
+	// before never replaces it (#496)
+	let seq = 0;
+	async function load(signal) {
+		const n = ++seq;
 		try {
-			const [r, a] = await Promise.all([api.jobs(group, q.trim()), api.authState()]);
+			const [r, a] = await Promise.all([api.jobs(group, q.trim(), signal), api.authState(signal)]);
+			if (n !== seq) return;
 			v = { ...r, now: r.now ?? [], next: r.next ?? [], history: r.history ?? [], groups: r.groups ?? [], counts: r.counts ?? {} }; mode = a.mode; error = '';
-			if (openLog) log = await api.job(openLog).catch(() => log);
-		} catch (e) { error = e.message; }
+			const id = openLog, j = id && await api.job(id, signal).catch(() => null);
+			if (j && id === openLog) log = j;
+		} catch (e) { if (n === seq) error = e.message; }
 	}
 	// ?job=N opens that job's log (links from other pages)
 	$effect(() => {
 		const id = +(page.url.searchParams.get('job') ?? 0);
 		if (id) { openLog = id; api.job(id).then((j) => (log = j)).catch(() => {}); }
 	});
-	let qTimer;
+	let first = true; // the refresh below reads the first list
 	$effect(() => {
 		group; q;
-		clearTimeout(qTimer);
-		qTimer = setTimeout(load, q ? 250 : 0);
-	});
-	$effect(() => {
-		let t;
-		const loop = () => { t = setTimeout(async () => { await load(); loop(); }, v?.now.length ? 4000 : 30000); };
-		loop();
+		if (first) { first = false; return; }
+		const t = setTimeout(() => load(), q ? 250 : 0);
 		return () => clearTimeout(t);
 	});
+	$effect(() => poll(load, () => (v?.now.length ? 4000 : 30000), hidden));
 	$effect(() => {
 		const on = (e) => { mode = e.detail; load(); };
 		window.addEventListener('packrat:mode', on);

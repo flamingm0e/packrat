@@ -66,10 +66,16 @@ type SysWriter interface {
 
 var mdSyncAction = regexp.MustCompile(`^/sys/block/md[0-9]{1,4}/md/sync_action$`)
 
+var mdMemberState = regexp.MustCompile(`^/sys/block/md[0-9]{1,4}/md/dev-[a-z0-9]{1,32}/state$`)
+
 // AllowedSys: only an md array's sync_action, and only "check" (read and
-// compare, no repair) or "idle" (stop a check).
+// compare, no repair) or "idle" (stop a check); and a member's state, only
+// to take back the mark that it's to be replaced.
 func AllowedSys(p, v string) error {
 	if mdSyncAction.MatchString(p) && (v == "check" || v == "idle") {
+		return nil
+	}
+	if mdMemberState.MatchString(p) && v == "-want_replacement" {
 		return nil
 	}
 	return &ErrNotAllowed{Cmd: "write " + v + " to " + p}

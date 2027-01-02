@@ -3,7 +3,7 @@
 	// 2026-12-12; design NetworkWireGuard.dc.html). A device's config is
 	// shown once: it holds that device's private key.
 	import { api, applyReviewed, changedNote } from './api.js';
-	import { poll } from './poll.js';
+	import { hidden, poll, SLOW_LIMIT } from './poll.js';
 
 	// peer / onpeer: a new device's one-time config lives with the page, so
 	// leaving this panel before Apply returns doesn't lose it (#237); Done
@@ -14,13 +14,13 @@
 	const shown = $derived(peer); // { name, conf }
 	let copied = $state(false);
 
-	async function load() {
+	async function load(signal) {
 		try {
-			wg = await api.wireguard();
+			wg = await api.wireguard(signal);
 			if (!endpoint && wg.suggest) endpoint = wg.suggest;
 		} catch (e) { err = e.message; }
 	}
-	$effect(() => poll(load, () => (wg?.job ? 3000 : 30000)));
+	$effect(() => poll(load, () => (wg?.job ? 3000 : 30000), hidden, SLOW_LIMIT));
 
 	const lan = $derived(lanNets.filter((n) => /^\d+\.\d+\.\d+\.\d+\/\d+$/.test(n) && !n.startsWith('100.64.')));
 	function request(action, peer) {

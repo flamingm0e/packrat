@@ -6,7 +6,7 @@
 	import { page } from '$app/state';
 	import { tick, untrack } from 'svelte';
 	import { api, containerLinesDownloadURL } from '#lib/api.js';
-	import { poll } from '#lib/poll.js';
+	import { poll, SLOW_LIMIT } from '#lib/poll.js';
 	import { LEVELS, TIMES, around, fromURL, gaps, liveQuery, logName, logsHref, mark, merge, oldest, picked, rowOf, shorten, toCommand, toQuery, trim, when } from '#lib/dockerlogs.js';
 	import Modal from '#lib/Modal.svelte';
 
@@ -56,23 +56,23 @@
 	$effect(() => () => { mine++; asked?.abort(); clearTimeout(typing); });
 
 	// The list of stacks and containers.
-	$effect(() => poll(async () => {
+	$effect(() => poll(async (signal) => {
 		try {
-			const ov = await api.dockerBrief();
+			const ov = await api.dockerBrief(signal);
 			stacks = ov.stacks.filter((s) => s.containers.length);
 			listErr = !ov.installed ? 'Docker isn’t installed on this system.' : ov.running ? '' : 'The Docker engine isn’t running.';
 		} catch (e) { listErr = e.message; }
-	}, () => 15000, () => document.hidden));
+	}, () => 15000, () => document.hidden, SLOW_LIMIT));
 
 	// New lines every 2 seconds, from a little before the newest one.
 	const ends = $derived(f.time === 'range' && !!f.until);
 	$effect(() => {
 		if (!f.of.length || ends) return;
-		return poll(async () => {
+		return poll(async (signal) => {
 			const n = mine, q = f, newest = (waiting.at(-1) ?? lines.at(-1))?.time;
 			try {
 				const cutoff = newest ? Date.parse(newest) - BACK : -Infinity;
-				const r = await api.containerLines(newest ? liveQuery(q, Date.now(), cutoff) : toQuery(q, Date.now()));
+				const r = await api.containerLines(newest ? liveQuery(q, Date.now(), cutoff) : toQuery(q, Date.now()), signal);
 				if (n !== mine) return;
 				sources(r, src);
 				error = '';
@@ -93,7 +93,7 @@
 				else append(add);
 				await toEnd();
 			} catch (e) { if (n === mine) error = tooOld(e); }
-		}, () => 2000, () => loading || document.hidden);
+		}, () => 2000, () => loading || document.hidden, SLOW_LIMIT);
 	});
 	let missed = false; // while paused, more came than is kept
 

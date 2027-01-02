@@ -3,6 +3,7 @@
 	// 2026-12-06): check, review with the typed disk name, then the data
 	// moves off as a job.
 	import { page } from '$app/state';
+	import { watchJob } from '#lib/watchJob.js';
 	import { api } from '#lib/api.js';
 	import { bytes, smartState } from '#lib/format.js';
 
@@ -42,14 +43,12 @@
 		applying = true; result = null;
 		try {
 			result = await api.applyPoolDisks({ action: 'remove-disk', pool: info.pool, old: name, revision: plan.revision });
-			if (result.ok) { step = 3; if (result.plan.job_id) follow(result.plan.job_id); }
+			if (result.ok) { step = 3; if (result.plan.job_id) jobId = result.plan.job_id; }
 		} catch (e) { result = { ok: false, log: [], error: e.message }; }
 		applying = false;
 	}
-	async function follow(id) {
-		job = await api.job(id).catch(() => job);
-		if (job && (job.state === 'running' || job.state === 'waiting')) setTimeout(() => follow(id), 3000);
-	}
+	let jobId = $state(0);
+	$effect(() => { if (jobId) return watchJob(jobId, api.job, (j) => (job = j)); });
 	async function locate() {
 		try { led = (await api.locateDisk(info.old.disk, !ledOn)).message; ledOn = !ledOn; }
 		catch (e) { led = e.message; }

@@ -198,6 +198,8 @@ Pick an open alert to see when it opened, what was sent where, and its detail, w
 
 Every alert is kept for a year, with what was sent on each channel: ✓ sent, failed (with the error), waiting for the end of quiet hours, or muted. Pick **Alert history** for the latest; **Show older** goes further back, 200 at a time, as far as the history goes.
 
+**A message that couldn't be sent** is tried again after 1, 5 and 15 minutes, then every hour for about a day. Retries of Info and Warning alerts wait for the end of quiet hours or a pause. Once an alert is over, only the message that it's resolved is still tried.
+
 ```console
 $ pkr alerts
 4 Dec 16:06  warning           Sync + scrub 8% · mediaPool was skipped  [ntfy sent, gotify sent, email sent]

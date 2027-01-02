@@ -225,10 +225,14 @@ func (r *Runner) Counts() (map[string]int, error) {
 	return c, nil
 }
 
+// NoHistory is List's limit for what runs and comes up only.
+const NoHistory = -1
+
 // List builds the Jobs page: group "" is every group; q finds jobs by
-// title or pool; history holds at most limit jobs.
+// title or pool; history holds at most limit jobs (NoHistory: none, and
+// what's finished isn't read).
 func (r *Runner) List(ctx context.Context, group, q string, limit int) (*JobsView, error) {
-	if limit <= 0 || limit > 1000 {
+	if limit != NoHistory && (limit <= 0 || limit > 1000) {
 		limit = 200
 	}
 	v := &JobsView{Groups: Groups, TimeZone: TimeZone(), Managing: r.Managing != nil && r.Managing(), Counts: map[string]int{}, Now: []Listed{}, Next: []Coming{}, History: []Listed{}}
@@ -253,9 +257,11 @@ func (r *Runner) List(ctx context.Context, group, q string, limit int) (*JobsVie
 		}
 	}
 	// the whole history is searched, not only the newest rows (#123)
-	hist, err := r.Store.Search(q, group, func(j *Job) bool { return group == "" || Group(j) == group }, limit)
-	if err != nil {
-		return nil, err
+	var hist []*Job
+	if limit != NoHistory {
+		if hist, err = r.Store.Search(q, group, func(j *Job) bool { return group == "" || Group(j) == group }, limit); err != nil {
+			return nil, err
+		}
 	}
 	memo := lastOKs{}
 	for _, j := range hist {
@@ -282,7 +288,8 @@ func (r *Runner) List(ctx context.Context, group, q string, limit int) (*JobsVie
 
 // coming lists every schedule's runs in the next span: pool maintenance
 // and SMART tests (as the Maintenance page counts them), snapshot plans,
-// restic plans, sync jobs and the update window.
+// restic plans with their second copies and test restores, sync jobs and
+// the update window.
 func (r *Runner) coming(ctx context.Context, span time.Duration) []Coming {
 	now := r.now()
 	end := now.Add(span)
@@ -294,7 +301,9 @@ func (r *Runner) coming(ctx context.Context, span time.Duration) []Coming {
 			}
 		}
 	}
-	// slot-based schedules: one window per 15 minutes finds every slot
+	// slot-based schedules: Due names each plan's latest run in a window, so
+	// ask again for the time before the latest one until none is left. That
+	// reads the settings once per run, not once per 15 minutes (#500).
 	type src struct {
 		due   func(from, to time.Time) ([]SnapshotSlot, error)
 		title func(plan string, at time.Time) string
@@ -320,6 +329,14 @@ func (r *Runner) coming(ctx context.Context, span time.Duration) []Coming {
 			return t
 		}, "backups", [2]string{"Backups", "/backups"}})
 		srcs = append(srcs, src{r.Restic.DueChecks, func(p string, _ time.Time) string { return "Check repository · " + p }, "backups", [2]string{"Backups", "/backups"}})
+		srcs = append(srcs, src{r.Restic.DueCopies, func(p string, _ time.Time) string {
+			t, _, err := r.Restic.PrepareCopy(p)
+			if err != nil {
+				return "Copy · " + p
+			}
+			return t
+		}, "backups", [2]string{"Backups", "/backups"}})
+		srcs = append(srcs, src{r.Restic.DueTests, func(p string, _ time.Time) string { return "Test restore · " + p }, "backups", [2]string{"Backups", "/backups"}})
 	}
 	if r.Replication != nil {
 		srcs = append(srcs, src{r.Replication.Due, func(p string, _ time.Time) string {
@@ -336,19 +353,31 @@ func (r *Runner) coming(ctx context.Context, span time.Duration) []Coming {
 		srcs = append(srcs, src{r.Syncs.Due, func(p string, _ time.Time) string { return r.Syncs.Title(p) }, "sync", [2]string{"Sync jobs", "/sync"}})
 	}
 	for _, s := range srcs {
-		seen := map[string]bool{}
-		for t := now; t.Before(end); t = t.Add(15 * time.Minute) {
-			slots, err := s.due(t, t.Add(15*time.Minute))
-			if err != nil {
+		seen, titles := map[string]bool{}, map[string]string{}
+		for to := end; ; {
+			slots, err := s.due(now, to)
+			if err != nil || len(slots) == 0 {
 				break
 			}
+			last := now
 			for _, sl := range slots {
-				k := sl.Plan + sl.At.String()
-				if !seen[k] {
-					seen[k] = true
-					out = append(out, Coming{At: sl.At, Title: s.title(sl.Plan, sl.At), Group: s.group, FromText: s.from[0], FromHref: s.from[1]})
+				if sl.At.After(last) {
+					last = sl.At
 				}
+				k := sl.Plan + sl.At.String()
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				if _, ok := titles[sl.Plan]; !ok {
+					titles[sl.Plan] = s.title(sl.Plan, sl.At)
+				}
+				out = append(out, Coming{At: sl.At, Title: titles[sl.Plan], Group: s.group, FromText: s.from[0], FromHref: s.from[1]})
 			}
+			if !last.After(now) {
+				break
+			}
+			to = last.Add(-time.Nanosecond)
 		}
 	}
 	if r.Updates != nil {

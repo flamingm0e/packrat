@@ -229,7 +229,7 @@ func (m *Manager) replaceMD(pl *Plan, p inventory.Pool, old PoolMember, nd disks
 			Op{Kind: "run", Cmd: []string{"mdadm", dev, "--add", nd.ByID}, Why: "Add the new disk as a spare"},
 			Op{Kind: "run", Cmd: []string{"mdadm", dev, "--replace", oldDev, "--with", nd.ByID}, Why: "Copy the old disk onto it; the array is never degraded"},
 			Op{Kind: "job", Why: "Follow the copy, then take the old disk out", Steps: []jobs.Step{
-				{Kind: "md-wait", Label: "Copying " + orStr(old.Disk, "the old disk") + " to " + nd.Name, MD: md},
+				{Kind: "md-wait", Label: "Copying " + orStr(old.Disk, "the old disk") + " to " + nd.Name, MD: md, Member: nd.ByID, Old: oldDev},
 				{Kind: "run", Label: "Take the old disk out of the array", Cmd: []string{"mdadm", dev, "--remove", "failed"}}}})
 		pl.Notes = append(pl.Notes, p.Name+" is never degraded: the old disk keeps working until the new one holds a full copy.")
 	} else {
@@ -245,7 +245,7 @@ func (m *Manager) replaceMD(pl *Plan, p inventory.Pool, old PoolMember, nd disks
 		}
 		pl.Ops = append(pl.Ops,
 			Op{Kind: "run", Cmd: []string{"mdadm", dev, "--add", nd.ByID}, Why: "Add the new disk; the array rebuilds onto it"},
-			Op{Kind: "job", Why: "Follow the rebuild", Steps: []jobs.Step{{Kind: "md-wait", Label: "Rebuilding onto " + nd.Name, MD: md}}})
+			Op{Kind: "job", Why: "Follow the rebuild", Steps: []jobs.Step{{Kind: "md-wait", Label: "Rebuilding onto " + nd.Name, MD: md, Member: nd.ByID}}})
 		pl.Warnings = append(pl.Warnings, p.Name+" runs degraded until the rebuild ends: another disk failure then can lose the array.")
 	}
 	pl.Change = []Change{{"Disk", orStr(old.Disk, "missing"), nd.Name}, {"Usable", human(p.SizeBytes), human(p.SizeBytes)}}
@@ -325,6 +325,7 @@ func (m *Manager) replaceSnapRAID(pl *Plan, p inventory.Pool, mp *config.Managed
 	conf := l.conf.ConfigPath
 	if mode == "copy" {
 		tmp := path.Dir(dir) + "/.new-" + path.Base(dir)
+		join := jobs.Step{Kind: "pool-branch", Label: "Put " + name + " back in the mergerfs pool", Dir: dir, Cmd: []string{"setfattr", "-n", "user.mergerfs.branches", "-v", "+>" + dir, mount + "/.mergerfs"}}
 		pl.Ops = append(pl.Ops,
 			Op{Kind: "run", Cmd: []string{"mkdir", "-p", tmp}, Why: "A temporary mount point for the new disk"},
 			Op{Kind: "run", Cmd: []string{"mount", "-t", "ext4", part, tmp}, Why: "Mount the new disk there"},
@@ -333,12 +334,23 @@ func (m *Manager) replaceSnapRAID(pl *Plan, p inventory.Pool, mp *config.Managed
 				{Kind: "run", Label: "Take " + name + " out of the mergerfs pool for the last pass", Cmd: []string{"setfattr", "-n", "user.mergerfs.branches", "-v", "-" + dir, mount + "/.mergerfs"}},
 				{Kind: "unit", Label: "Copying " + name + " (last pass)", Cmd: []string{"env", "rsync", "-aHAX", "--delete", "--info=progress2", dir + "/", tmp + "/"}},
 				{Kind: "run", Label: "Unmount the new disk from its temporary place", Cmd: []string{"umount", tmp}},
+				{Kind: "run", Label: "Remove the temporary mount point", Cmd: []string{"rmdir", tmp}},
 				{Kind: "run", Label: "Unmount the old disk", Cmd: []string{"umount", dir}},
 				{Kind: "run", Label: "Mount the new disk as " + name, Cmd: []string{"mount", "-t", "ext4", part, dir}},
-				{Kind: "run", Label: "Put " + name + " back in the mergerfs pool", Cmd: []string{"setfattr", "-n", "user.mergerfs.branches", "-v", "+>" + dir, mount + "/.mergerfs"}},
 				{Kind: "fstab", Label: "Mount the new disk at boot", Old: oldLine, New: newLine},
 				{Kind: "record", Label: "Record the new filesystem", Pool: mp.ID, Dir: dir, Old: oldUUID, New: uuid},
-				{Kind: "run", Label: "Remove the temporary mount point", Cmd: []string{"rmdir", tmp}}}})
+				join},
+				// Nothing is written to the new disk through the pool before the
+				// last step, so up to there the old disk can take its place again
+				// with nothing lost (#499).
+				undoFrom: 1, undo: []jobs.Step{
+					{Kind: "unmount", Label: "Unmount the new disk from its temporary place", Dir: tmp},
+					{Kind: "unmount", Label: "Unmount the new disk", Dir: dir, New: uuid},
+					{Kind: "fstab", Label: "Mount the old disk at boot", Old: newLine, New: oldLine},
+					{Kind: "record", Label: "Record the old filesystem", Pool: mp.ID, Dir: dir, Old: uuid, New: oldUUID},
+					{Kind: "mount", Label: "Mount the old disk as " + name, Dir: dir, Cmd: []string{"mount", dir}},
+					join},
+				undoDone: "Packrat went back: the old disk is " + name + " as before, in the pool with all its files. If something was using " + dir + ", close it, then replace the disk again"})
 		pl.Notes = append(pl.Notes, "Fully protected the whole time: parity still covers "+name+"'s files while they're copied. "+name+" leaves the mergerfs pool only for the last pass, so nothing new lands on it then.")
 	} else {
 		mounted := old.State == "mounted"

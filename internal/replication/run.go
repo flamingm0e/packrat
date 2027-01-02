@@ -136,23 +136,8 @@ func (r *run) cmd(c []string) error {
 // changed since the newest snapshot both sides have, then prunes.
 func (r *run) dataset(ds, tgt string) error {
 	p := r.p
-	if tok := r.token(tgt); tok != "" {
-		r.out("A transfer to " + tgt + " was interrupted: resuming it")
-		if err := r.pipe([]string{"zfs", "send", "-P", "-v", "-t", tok}, Zfs(p.Target, receiveArgs(tgt)...)); err != nil {
-			if r.waits {
-				return err // it can still go on from here: keep what arrived
-			}
-			// what it resumes may be gone here: drop the partial copy's state
-			r.out("Resuming failed (" + err.Error() + "): dropping the interrupted transfer")
-			if r.linked != nil {
-				err = r.linked.CopyDrop(r.ctx, p.Target.System, tgt)
-			} else {
-				err = r.cmd(Zfs(p.Target, "receive", "-A", tgt))
-			}
-			if err != nil {
-				return err
-			}
-		}
+	if err := r.resume(tgt); err != nil {
+		return err
 	}
 	src, _, err := listSnaps(r.ctx, r.h, p, ds, false)
 	if err != nil {
@@ -181,6 +166,11 @@ func (r *run) dataset(ds, tgt string) error {
 			return fmt.Errorf("%s on %s has none of the snapshots this plan kept here, so nothing can be sent on top of it. To start the copy again, destroy it on %s", tgt, p.Target.System, p.Target.System)
 		}
 		return fmt.Errorf("%s has none of the snapshots this plan kept here, so nothing can be sent on top of it. To start the copy again, remove it (zfs destroy -r %s)", tgt, tgt)
+	}
+	if p.Recursive && base != "" {
+		if err := r.catchUp(ds, tgt, base); err != nil {
+			return err
+		}
 	}
 	send := []string{"zfs", "send", "-w", "-P", "-v"}
 	if p.Recursive {
@@ -239,6 +229,93 @@ func (r *run) dataset(ds, tgt string) error {
 		}
 	}
 	return nil
+}
+
+// resume goes on with a transfer to tgt that was left half-done, if one was.
+func (r *run) resume(tgt string) error {
+	tok := r.token(tgt)
+	if tok == "" {
+		return nil
+	}
+	t := r.p.Target
+	r.out("A transfer to " + tgt + " was interrupted: resuming it")
+	err := r.pipe([]string{"zfs", "send", "-P", "-v", "-t", tok}, Zfs(t, receiveArgs(tgt)...))
+	if err == nil || r.waits {
+		return err // when it can still go on from here, what arrived is kept
+	}
+	// what it resumes may be gone here: drop the partial copy's state
+	r.out("Resuming failed (" + err.Error() + "): dropping the interrupted transfer")
+	if r.linked != nil {
+		return r.linked.CopyDrop(r.ctx, t.System, tgt)
+	}
+	return r.cmd(Zfs(t, "receive", "-A", tgt))
+}
+
+// catchUp brings the datasets inside ds to base, the snapshot its copy has,
+// where an interrupted recursive transfer left them behind: zfs takes the
+// next one (-R -i @base) only when every copy has base (#489). Each is sent
+// on its own; its other properties come with the recursive send after it.
+func (r *run) catchUp(ds, tgt, base string) error {
+	o, err := r.h.Run(r.ctx, "zfs", "list", "-H", "-o", "name", "-t", "snapshot", "-r", ds)
+	if err != nil {
+		return explain(config.ReplTarget{}, err)
+	}
+	for _, l := range strings.Split(string(o), "\n") {
+		l, _, _ = strings.Cut(l, "\t")
+		d, s, _ := strings.Cut(l, "@")
+		if d == ds || s != base {
+			continue // one made since base comes whole with the recursive send
+		}
+		t := tgt + strings.TrimPrefix(d, ds)
+		has, err := r.names(t)
+		if err != nil {
+			return err
+		}
+		if slices.Contains(has, base) {
+			continue
+		}
+		if err := r.resume(t); err != nil {
+			return err
+		}
+		if has, err = r.names(t); err != nil {
+			return err
+		}
+		if slices.Contains(has, base) {
+			continue
+		}
+		r.out(t + " was left behind by an interrupted run: sending it up to @" + base)
+		src, _, err := listSnaps(r.ctx, r.h, r.p, d, false)
+		if err != nil {
+			return err
+		}
+		send := []string{"zfs", "send", "-w", "-P", "-v"}
+		for i := len(src) - 1; i >= 0; i-- {
+			if slices.Contains(has, src[i].name) {
+				send = append(send, "-i", "@"+src[i].name)
+				break
+			}
+		}
+		err = r.pipe(append(send, d+"@"+base), Zfs(r.p.Target, receiveArgs(t)...))
+		if errors.Is(err, errProps) {
+			if has, err = r.names(t); err == nil && !slices.Contains(has, base) {
+				err = fmt.Errorf("%s didn't arrive as %s", d, t)
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// names are this plan's snapshots of a copy, none when it doesn't exist.
+func (r *run) names(tgt string) ([]string, error) {
+	l, _, err := listSnaps(r.ctx, r.h, r.p, tgt, true)
+	out := make([]string, len(l))
+	for i, s := range l {
+		out[i] = s.name
+	}
+	return out, err
 }
 
 // errProps: a linked system's zfs stored a copy, but failed because its

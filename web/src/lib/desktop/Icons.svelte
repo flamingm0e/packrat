@@ -6,26 +6,27 @@
 	// placed freely, anywhere. A share user (limited) sees Files, an icon
 	// for each share they can open, and shortcuts of their own.
 	import { api } from '../api.js';
+	import { visiblePoll } from '../poll.js';
 	import { appUrl } from '#lib/appurl.js';
 	import { apps as APPS, USER_APPS } from './apps.js';
 
 	let { prefs, limited = false, compact = false, width = $bindable(0), occupied = $bindable(0), onopen = () => {}, onweb = () => {}, onsettings = () => {}, onnew = () => {}, onedit = () => {} } = $props();
 
 	let list = $state([]), shares = $state([]);
-	async function load() {
+	async function load(signal) {
 		if (limited) {
 			// share users can't read Overview › Apps: their shares instead
-			try { shares = (await api.filesPlaces()).shares ?? []; } catch { /* keep the last list */ }
+			try { shares = (await api.filesPlaces(signal)).shares ?? []; } catch { /* keep the last list */ }
 			return;
 		}
-		try { list = (await api.apps()).apps ?? []; } catch { /* keep the last list */ }
+		try { list = (await api.apps(signal)).apps ?? []; } catch { /* keep the last list */ }
 	}
 	$effect(() => {
-		load();
-		const t = setInterval(load, 60000);
+		limited;
+		const stop = visiblePoll(load, 60000), now = () => load();
 		// a shortcut added here or in another window
-		window.addEventListener('packrat:apps', load);
-		return () => { clearInterval(t); window.removeEventListener('packrat:apps', load); };
+		window.addEventListener('packrat:apps', now);
+		return () => { stop(); window.removeEventListener('packrat:apps', now); };
 	});
 
 	const initials = (n) => (n ?? '').split(/[\s\-_.]+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '?';

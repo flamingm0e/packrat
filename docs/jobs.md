@@ -19,7 +19,7 @@ The buttons at the top show one kind at a time, with how many of that kind run n
 
 ![The Jobs page with nothing picked: today's jobs, one that failed, and what's coming up](images/jobs.png)
 
-With no job picked, the right side shows how many jobs run and wait, **Needs attention** (below), and **Coming up**: the next 24 hours of every schedule (pool maintenance and SMART tests, snapshot, replication and restic plans, sync jobs, and the maintenance window for updates). Each upcoming row links to where its schedule is set; change it there.
+With no job picked, the right side shows how many jobs run and wait, **Needs attention** (below), and **Coming up**: the next 24 hours of every schedule (pool maintenance and SMART tests, snapshot, replication and backup plans, second copies, test restores, repository checks, sync jobs, and the maintenance window for updates). Each upcoming row links to where its schedule is set; change it there.
 
 ## Needs attention
 

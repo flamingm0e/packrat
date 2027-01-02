@@ -4,6 +4,7 @@
 	// laid out once by hand (GET/POST /api/v1/enclosure, a file of Packrat's
 	// own, so it can be changed in read-only mode too).
 	import { api } from '#lib/api.js';
+	import { visiblePoll } from '#lib/poll.js';
 	import { bytes, smartState, years } from '#lib/format.js';
 	import { caseOf, casesFor, drawingOf, rackCase, rackDraft, rackGroups, rackOnly, seenFrom } from '#lib/enclosure.js';
 	import EnclosureDrawing from '#lib/EnclosureDrawing.svelte';
@@ -11,9 +12,9 @@
 	import RackBuilder from '#lib/RackBuilder.svelte';
 
 	let disks = $state([]), pools = $state([]), enc = $state(null), encDrawing = $state(null), loaded = $state(false), error = $state('');
-	async function load() {
+	async function load(signal) {
 		try {
-			const [d, p, e] = await Promise.all([api.disks(), api.pools(), api.enclosure().catch(() => null)]);
+			const [d, p, e] = await Promise.all([api.disks(signal), api.pools(signal), api.enclosure(signal).catch(() => null)]);
 			disks = d.disks ?? []; pools = p.pools ?? [];
 			if (!draft) { enc = e?.enclosure ?? null; encDrawing = e?.drawing ?? null; }
 			error = '';
@@ -21,9 +22,7 @@
 		loaded = true;
 	}
 	$effect(() => {
-		load();
-		const t = setInterval(load, 30000);
-		return () => clearInterval(t);
+		return visiblePoll(load, 30000);
 	});
 
 	const byId = $derived(Object.fromEntries(disks.map((d) => [d.by_id, d])));
@@ -160,7 +159,7 @@
 			<h1>Disks</h1>
 			<p class="muted" style="margin: 6px 0 0">{disks.length} {disks.length === 1 ? 'disk' : 'disks'}: where each one sits, its health and what it is used for.</p>
 		</div>
-		<div class="row spacer" style="gap: 8px"><button class="btn" onclick={load}>Refresh</button></div>
+		<div class="row spacer" style="gap: 8px"><button class="btn" onclick={() => load()}>Refresh</button></div>
 	</header>
 	<nav class="seg tabs" aria-label="Storage"><a class="segl" href="/storage">Pools</a><a class="segl" aria-current="page" href="/storage/disks">Disks</a><a class="segl" href="/storage/remotes">Remotes</a></nav>
 

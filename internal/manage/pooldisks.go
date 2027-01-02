@@ -539,7 +539,7 @@ func (m *Manager) addMD(ctx context.Context, pl *Plan, p inventory.Pool, ms []Po
 	n := mdWidth(p, len(act)) + 1 // the configured width: a missing member still holds a slot
 	pl.Ops = append(pl.Ops, Op{Kind: "run", Cmd: []string{"mdadm", "--grow", dev, "--raid-devices=" + strconv.Itoa(n)}, Why: fmt.Sprintf("Spread the array over %d disks (a reshape: hours)", n)})
 	md := path.Base(dev)
-	steps := []jobs.Step{{Kind: "md-wait", Label: "Reshaping " + p.Name + " onto " + strconv.Itoa(n) + " disks", MD: md}}
+	steps := []jobs.Step{{Kind: "md-wait", Label: "Reshaping " + p.Name + " onto " + strconv.Itoa(n) + " disks", MD: md, Member: d.ByID}}
 	lvl := ""
 	if mm := mdLevel.FindStringSubmatch(p.Layout); mm != nil {
 		lvl = mm[1]

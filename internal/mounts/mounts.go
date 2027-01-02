@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"strings"
 
 	"packrat/internal/sys"
@@ -36,13 +37,13 @@ func (m Mount) System() bool { return m.Target == "/" }
 func Of(ctx context.Context, r sys.Runner, p string) (Mount, error) {
 	out, err := r.Run(ctx, "findmnt", "-J", "-T", p, "-o", "TARGET,FSTYPE,UUID,SOURCE,FSROOT")
 	if err != nil {
-		return Mount{}, fmt.Errorf("cannot check the source mount for %s: %v", p, err)
+		return Mount{}, fmt.Errorf("cannot check which filesystem holds %s: %v", p, err)
 	}
 	var l struct {
 		Filesystems []struct{ Target, FSType, UUID, Source, FSRoot string }
 	}
 	if json.Unmarshal(out, &l) != nil || len(l.Filesystems) != 1 || l.Filesystems[0].Target == "" || l.Filesystems[0].FSType == "" {
-		return Mount{}, fmt.Errorf("cannot identify the source mount for %s", p)
+		return Mount{}, fmt.Errorf("cannot identify the filesystem that holds %s", p)
 	}
 	fs := l.Filesystems[0]
 	id := fs.UUID
@@ -50,6 +51,15 @@ func Of(ctx context.Context, r sys.Runner, p string) (Mount, error) {
 		id = fs.Source
 	}
 	return Mount{Target: fs.Target, FSType: fs.FSType, ID: id, Root: fs.FSRoot}, nil
+}
+
+// Nearest is p, or the nearest folder above it that exists: where a
+// folder that's made on the first run will be.
+func Nearest(exists func(string) bool, p string) string {
+	for p != "/" && p != "." && !exists(p) {
+		p = path.Dir(p)
+	}
+	return p
 }
 
 // Check finds the filesystem that holds p before a run, and refuses one

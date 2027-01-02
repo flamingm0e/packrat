@@ -14,7 +14,6 @@
 	import DockerResources from '#lib/DockerResources.svelte';
 	import ComposeEditor from '#lib/ComposeEditor.svelte';
 	import EnvEditor from '#lib/EnvEditor.svelte';
-	import TerminalCard from '#lib/TerminalCard.svelte';
 	import Modal from '#lib/Modal.svelte';
 	import StackUpdates from '#lib/StackUpdates.svelte';
 
@@ -409,7 +408,16 @@
 				{/if}
 			</section>
 
-			{#if term && cur.containers.some((x) => x.name === term.name)}<TerminalCard container={term} onclose={() => (term = null)} />{/if}
+			{#if term && cur.containers.some((x) => x.name === term.name)}
+				<!-- the terminal is large: loaded when a shell is opened (#497) -->
+				{#await import('#lib/TerminalCard.svelte')}
+					<section class="card"><p class="muted small" style="margin: 0" role="status">Opening the shell…</p></section>
+				{:then { default: TerminalCard }}
+					<TerminalCard container={term} onclose={() => (term = null)} />
+				{:catch}
+					<section class="card"><p style="margin: 0" role="alert">The terminal couldn't be loaded. Reload the page, then open the shell again.</p></section>
+				{/await}
+			{/if}
 			<div class="two">
 				<ComposeEditor stack={cur} {readOnly} {ago} onsaved={() => load()} onredeploy={() => ask('up', true)} />
 				{#if cur.managed}<EnvEditor stack={cur} {readOnly} onsaved={() => load()} onredeploy={() => ask('up', true)} />{/if}

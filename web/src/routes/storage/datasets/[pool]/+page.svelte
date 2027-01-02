@@ -134,6 +134,7 @@
 
 	function open(p, top = false) {
 		panel = p; plan = null; result = null; planErr = '';
+		recheck++; // Destroy… again makes its plan again (#496)
 		form = { ...form, leaf: '', parentTop: top, newName: p === 'rename' ? sel : '', confirm: '', pass: '', pass2: '' };
 	}
 	const passOk = $derived(form.encrypt !== 'passphrase' || (form.pass.length >= 8 && form.pass === form.pass2));

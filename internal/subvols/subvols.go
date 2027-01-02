@@ -1021,12 +1021,15 @@ func follow(b config.Backups, y config.Syncs, pool, from, to, absFrom, absTo str
 		if n, ok := move(j.Local); ok {
 			yl = append(yl, "sync job "+j.Name+": "+j.Local+" → "+n)
 			j.Local = n
+			if j.Direction == "pull" {
+				j.SourceFS = "" // the next run records it again
+			}
 		}
 		y.Rsync[i] = j
 	}
 	y.Rclone = slices.Clone(y.Rclone)
 	for i, j := range y.Rclone {
-		if src := j.MirrorSource(); src != "" {
+		if src := j.Guarded(); src != "" {
 			if _, ok := move(src); ok {
 				j.SourceFS = "" // the next run records it again
 			}

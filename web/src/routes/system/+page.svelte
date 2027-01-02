@@ -7,7 +7,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api, linked } from '#lib/api.js';
-	import { poll } from '#lib/poll.js';
+	import { hidden, poll, SLOW_LIMIT } from '#lib/poll.js';
 	import Appearance from '#lib/Appearance.svelte';
 	import BeszelCard from '#lib/BeszelCard.svelte';
 	import Systems from '#lib/Systems.svelte';
@@ -33,11 +33,11 @@
 	// what a restore of a settings backup left to do (Phase 18 part 2)
 	let rec = $state(null);
 	$effect(() => { api.recovery().then((r) => (rec = r)).catch(() => {}); });
-	async function loadTools() { try { tl = await api.tools(); } catch { /* the card stays hidden */ } }
-	$effect(() => poll(loadTools, () => (tl?.job ? 5000 : 60000)));
+	async function loadTools(signal) { try { tl = await api.tools(signal); } catch { /* the card stays hidden */ } }
+	$effect(() => poll(loadTools, () => (tl?.job ? 5000 : 60000), hidden, SLOW_LIMIT));
 	// Monitoring: the Beszel agent (Phase 19)
 	let bz = $state(null);
-	$effect(() => poll(async (signal) => { try { bz = await api.beszel(signal); } catch { /* its row stays hidden */ } }, () => 30000));
+	$effect(() => poll(async (signal) => { try { bz = await api.beszel(signal); } catch { /* its row stays hidden */ } }, () => 30000, hidden));
 	const picked = $derived(Object.keys(pick).filter((k) => pick[k]));
 	async function reviewTools() {
 		toolBusy = true; toolErr = '';
@@ -86,9 +86,9 @@
 		toolBusy = false;
 	}
 
-	async function load() {
+	async function load(signal) {
 		try {
-			const nv = await api.updates();
+			const nv = await api.updates(signal);
 			if (awaiting && nv.about.packrat !== awaiting.from) {
 				location.reload(); // the new packratd and its pages
 				return;
@@ -109,7 +109,7 @@
 	// a new Packrat release shows as the page opens (owner, 2026-12-06):
 	// the feed only, once per visit; the 30 s refresh reads the result
 	$effect(() => { api.checkReleases().then((nv) => { if (v) v = { ...v, release: nv.release }; }).catch(() => {}); });
-	$effect(() => poll(load, () => (v?.job || v?.release?.installing || awaiting ? 2000 : 30000)));
+	$effect(() => poll(load, () => (v?.job || v?.release?.installing || awaiting ? 2000 : 30000), () => hidden() && !awaiting, SLOW_LIMIT));
 	$effect(() => {
 		const on = () => load();
 		window.addEventListener('packrat:mode', on);

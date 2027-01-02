@@ -588,11 +588,22 @@ const SHOTS = [
 	// files: the file browser (#114) on the family share's Finance folder;
 	// files-snapshot: the same folder as of a snapshot (dev VM: a snapshot of
 	// NASPool/family taken before a file was changed and one deleted)
-	{ name: 'files', path: '/files?share=family', size: desk, theme: 'aurora', full: true,
+	{ name: 'files', path: '/files?share=family', size: desk, theme: 'aurora',
 		steps: ['new Promise((r) => setTimeout(r, 1500))', click('Finance'), 'new Promise((r) => setTimeout(r, 1200))', click('mortgage-nov.pdf'), 'new Promise((r) => setTimeout(r, 1500))'] },
+	// files…: dev/vm/scenarios/docs-files.sh, and docs-copy.sh for files-copy….
+	// files-split: family's Finance and the photos share side by side. It puts
+	// the normal layout back for the other Files screenshots.
+	{ name: 'files-split', extra: true, path: '/files?share=family', size: [1500, 1050, false], theme: 'aurora',
+		steps: [clickExact('Finance'), clickExact('Split view'),
+			`document.querySelector('.panes > section:nth-child(2) .tabs button')?.click()`,
+			`[...document.querySelectorAll('.places button')].find(b => b.querySelector('.mono')?.textContent === 'photos')?.click()`,
+			clickExact('2026'), clickExact('12'), `document.querySelector('.panes .tabs button')?.click()`,
+			`Object.keys(localStorage).filter(k => k.startsWith('["packrat-files",')).forEach(k => localStorage.removeItem(k))`] },
 	// files-bin: the photos share's recycle bin (owner, 2026-12-19; dev VM:
 	// a few files deleted with pkr files rm, one from the inner dataset
 	// NASPool/photos/inner)
+	{ name: 'files-menu', path: '/files?share=family', size: [1440, 760, false], theme: 'aurora',
+		steps: [clickExact('Finance'), `(() => { const e = [...document.querySelectorAll('.rowe .ell')].find((x) => x.textContent === 'insurance.pdf'), r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.x + 60, clientY: r.y + 14 })); })()`] },
 	{ name: 'files-bin', path: '/files?share=photos', size: desk, theme: 'aurora', full: true,
 		steps: ['new Promise((r) => setTimeout(r, 1500))', click('Recycle bin'), 'new Promise((r) => setTimeout(r, 1500))'] },
 	{ name: 'files-bin-empty', extra: true, path: '/files?share=photos', size: desk, theme: 'aurora', full: true,
@@ -605,7 +616,7 @@ const SHOTS = [
 		steps: ['new Promise((r) => setTimeout(r, 1500))', `(() => { const mk = (p, t) => { const f = new File([t], p.split('/').pop()); Object.defineProperty(f, 'webkitRelativePath', { value: p }); return f; };
 			const dt = new DataTransfer(); [mk('Trip 2026/day 1/beach.txt', 'sand'), mk('Trip 2026/day 1/dinner.txt', 'pasta'), mk('Trip 2026/notes.txt', 'notes')].forEach((f) => dt.items.add(f));
 			const i = document.querySelector('input[webkitdirectory]'); i.files = dt.files; i.dispatchEvent(new Event('change', { bubbles: true })); })()`, 'new Promise((r) => setTimeout(r, 4000))'] },
-	{ name: 'files-remote', extra: true, path: '/files?share=archive', size: desk, theme: 'aurora', full: true,
+	{ name: 'files-remote', extra: true, path: '/files?share=remote:archive', size: desk, theme: 'aurora', full: true,
 		steps: ['new Promise((r) => setTimeout(r, 2000))', `[...document.querySelectorAll('.rowe')].find((r) => r.textContent.includes('docs'))?.querySelector('input')?.click()`, 'new Promise((r) => setTimeout(r, 500))', click('Copy to…'), 'new Promise((r) => setTimeout(r, 800))'] },
 	// files-pool: the pool NASPool opened whole, as root (owner, 2026-12-20;
 	// admins); files-disk: a disk mounted read-only outside a pool (dev VM:
@@ -639,7 +650,7 @@ const SHOTS = [
 			`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Remove…')?.click()`, 'new Promise((r) => setTimeout(r, 1500))'] },
 	{ name: 'files-snapshot', extra: true, path: '/files?share=family', size: desk, theme: 'aurora', full: true,
 		steps: ['new Promise((r) => setTimeout(r, 1500))', click('Finance'), 'new Promise((r) => setTimeout(r, 1200))',
-			`(() => { const s = document.querySelector('select'); s.value = s.options[1]?.value ?? ''; s.dispatchEvent(new Event('change', { bubbles: true })); })()`, 'new Promise((r) => setTimeout(r, 1500))',
+			`(() => { const s = document.querySelector('select'); s.value = [...s.options].find((o) => o.value.startsWith('packrat-daily-'))?.value ?? ''; s.dispatchEvent(new Event('change', { bubbles: true })); })()`, 'new Promise((r) => setTimeout(r, 1500))',
 			`[...document.querySelectorAll('.rowe')].find((r) => r.textContent.includes('budget'))?.querySelector('input')?.click()`, 'new Promise((r) => setTimeout(r, 800))'] },
 	// files-backup: the photos share (docs-backups.sh) as of a backup of the
 	// plan local, IMG_0002.jpg picked and Restore… reviewed; files-backup-versions:

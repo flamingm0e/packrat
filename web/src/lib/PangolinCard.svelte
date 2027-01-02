@@ -5,7 +5,7 @@
 	// Newt and runs it), the tunnel's state, and with an API key what the
 	// site publishes: Publish an app…, Edit…, Stop publishing.
 	import { api, applyReviewed, changedNote } from './api.js';
-	import { poll } from './poll.js';
+	import { hidden, poll, SLOW_LIMIT } from './poll.js';
 
 	let { readOnly = false, publishing = false, onchange = () => {} } = $props();
 	let pg = $state(null), plan = $state(null), busy = $state(false), err = $state('');
@@ -14,17 +14,17 @@
 	// the key form, and the publish or edit form
 	let key = $state({ api_url: '', org: '', api_key: '' }), pub = $state(null), started = $state(false);
 
-	async function load() {
+	async function load(signal) {
 		try {
 			const was = pg;
-			pg = await api.pangolin();
+			pg = await api.pangolin(signal);
 			if (was && (was.tunnel !== pg.tunnel || was.connected !== pg.connected || (was.job && !pg.job))) onchange();
 			if (pg.api && !pg.api.error && !apps) api.apps().then((r) => (apps = r)).catch(() => (apps = { apps: [], proxy_names: [] }));
 			// Add… › Pangolin resource opens the panel publishing
 			if (publishing && !started && pg.api && !pg.api.error && !pub && !plan) { started = true; startPublish(); }
 		} catch (e) { err = e.message; }
 	}
-	$effect(() => poll(load, () => (pg?.job || (pg?.connected && pg.tunnel !== 'up') ? 3000 : 30000)));
+	$effect(() => poll(load, () => (pg?.job || (pg?.connected && pg.tunnel !== 'up') ? 3000 : 30000), hidden, SLOW_LIMIT));
 
 	const host = (u) => (u ?? '').replace(/^https:\/\//, '').replace(/\/.*$/, '');
 	const at = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

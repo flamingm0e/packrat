@@ -3,13 +3,14 @@
 	// design NetworkWireGuard.dc.html). Packrat checks the public address
 	// every 5 minutes and updates the name when it changes.
 	import { api } from './api.js';
+	import { visiblePoll } from './poll.js';
 
 	let { readOnly = false, onchange = () => {} } = $props();
 	let v = $state(null), editing = $state(false), busy = $state(false), err = $state('');
 	let provider = $state('duckdns'), name = $state(''), token = $state(''), url = $state('');
 
-	async function load() { try { v = await api.ddns(); } catch (e) { err = e.message; } }
-	$effect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); });
+	async function load(signal) { try { v = await api.ddns(signal); } catch (e) { err = e.message; } }
+	$effect(() => visiblePoll(load, 60000));
 
 	function edit() {
 		provider = v?.provider || 'duckdns'; name = v?.name || ''; token = ''; url = ''; editing = true;

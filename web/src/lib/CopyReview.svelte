@@ -1,4 +1,5 @@
 <script>
+	const id = $props.id();
 	// The review of a copy between shares, pools and disks (Phase 16, design
 	// files-copy/Main.dc.html, step "review"): what goes where, the size, the
 	// room and the exact command, before anything is written. When different
@@ -44,14 +45,14 @@
 	{/if}
 {/snippet}
 
-<section class="card rv" aria-labelledby="cprv-h" bind:this={el}>
-	<h2 id="cprv-h">Copy {plan.paths.length} {plan.paths.length === 1 ? 'item' : 'items'} to {toName}</h2>
+<section class="card rv" aria-labelledby="{id}-cprv-h" bind:this={el}>
+	<h2 id="{id}-cprv-h">Copy {plan.paths.length} {plan.paths.length === 1 ? 'item' : 'items'} to {toName}</h2>
 	<dl>{#each facts as [k, v] (k)}<dt>{k}</dt><dd>{v}</dd>{/each}</dl>
 	{#if asks}
 		<fieldset>
 			<legend>If a file is already there</legend>
 			{#each choices as [v, name, note] (v)}
-				<label><input type="radio" name="cprv-replace" value={v} checked={choice === v} disabled={busy} onchange={() => choose(v)} /><span>{name}<small>{note}</small></span></label>
+				<label><input type="radio" name="{id}-cprv-replace" value={v} checked={choice === v} disabled={busy} onchange={() => choose(v)} /><span>{name}<small>{note}</small></span></label>
 			{/each}
 			<div class="cap">Files only {toName} has are never deleted, and a file never replaces a folder.</div>
 		</fieldset>
@@ -71,7 +72,7 @@
 	{/if}
 	{#if error}<p class="note err" role="alert">{error}</p>{/if}
 	<div class="btns">
-		<button class="btn" onclick={onback}>Back</button>
+		<button class="btn" disabled={busy} onclick={onback}>Back</button>
 		{#if !plan.problem}<button class="primary" disabled={busy} onclick={onstart}>{busy ? (picked === null ? 'Starting…' : 'Looking at the files…') : plan.replaces_count ? `Copy, and replace ${files(plan.replaces_count)}` : 'Copy as a job'}</button>{/if}
 	</div>
 </section>

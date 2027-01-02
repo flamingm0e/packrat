@@ -2,7 +2,8 @@
 	// Copy to… in Files (admins; Phase 16, design files-copy/Main.dc.html):
 	// pick a share, pool, disk or remote and a folder in it, then follow the
 	// job. The review between the two is CopyReview.svelte, above the list.
-	import { onDestroy } from 'svelte';
+	import { onMount } from 'svelte';
+	import { watchCopy } from './watchCopy.js';
 	import { api } from '#lib/api.js';
 	import { size } from '#lib/format.js';
 
@@ -23,7 +24,7 @@
 		: [['Shares', places.shares], ['Pools', places.pools ?? []], ['Mounted disks', places.disks ?? []], ['Remotes', places.remotes]]).filter(([, l]) => l.length));
 
 	// the folder picker
-	let folders = $state([]), listErr = $state(''), loading = $state(false), naming = $state(false), newName = $state('');
+	let creating = $state(false), folders = $state([]), listErr = $state(''), loading = $state(false), naming = $state(false), newName = $state('');
 	let seq = 0;
 	async function list(to, sub) {
 		const s = ++seq;
@@ -39,24 +40,22 @@
 	const picked = $derived(from ? cp.paths.map((p) => abs(from, p)) : []);
 	async function mkdir() {
 		const name = newName.trim();
-		if (!name || name.includes('/')) return;
+		if (busy || creating || !name || name.includes('/')) return;
+		creating = true;
 		listErr = '';
 		try { await api.filesMkdir(cp.to, join(cp.sub, name)); newName = ''; naming = false; cp.sub = join(cp.sub, name); }
 		catch (e) { listErr = e.message; }
+		finally { creating = false; }
 	}
 
-	// the job, every 2 seconds while it runs
-	let timer, gone = false;
-	const active = (j) => j?.state === 'waiting' || j?.state === 'running';
-	async function follow() {
-		clearTimeout(timer);
-		if (gone || cp?.step !== 'copying') return;
-		try { const j = await api.job(cp.job.id); if (gone || cp?.step !== 'copying') return; cp.job = j; cp.error = ''; if (!active(j)) { cp.step = 'done'; return; } }
-		catch (e) { if (cp) cp.error = e.message; }
-		timer = setTimeout(follow, 2000);
-	}
-	$effect(() => { if (cp.step === 'copying') follow(); });
-	onDestroy(() => { gone = true; clearTimeout(timer); });
+	const id = $props.id();
+	// beside the list, or below it in split view
+	let el = $state();
+	onMount(() => el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+	// Each response updates the job without restarting the two-second timer.
+	$effect(() => {
+		if (cp.step === 'copying') return watchCopy(cp, api.job);
+	});
 
 	const j = $derived(cp.job);
 	const res = $derived.by(() => { try { return JSON.parse(j?.params?.result ?? 'null'); } catch { return null; } });
@@ -78,10 +77,10 @@
 {/snippet}
 
 {#if cp.step === 'pick'}
-	<section class="card cp" aria-labelledby="cp-h">
-		<h2 id="cp-h">Copy {items}</h2>
+	<section class="card cp" aria-labelledby="{id}-cp-h" bind:this={el}>
+		<h2 id="{id}-cp-h">Copy {items}</h2>
 		<label class="fl">To
-			<select value={cp.to} onchange={(e) => { cp.to = e.currentTarget.value; cp.sub = ''; cp.msg = cp.error = ''; }}>
+			<select disabled={busy || creating} value={cp.to} onchange={(e) => { cp.to = e.currentTarget.value; cp.sub = ''; cp.msg = cp.error = ''; }}>
 				{#each groups as [name, list] (name)}<optgroup label={name}>{#each list as p (p.id)}<option value={p.id} disabled={off(p)}>{label(p)}</option>{/each}</optgroup>{/each}
 			</select>
 		</label>
@@ -89,10 +88,10 @@
 			<div class="fl">
 				<div>Into the folder</div>
 				<div class="tree">
-					<div class="mono top"><button class="mono" onclick={() => (cp.sub = '')}>{target.kind === 'share' ? target.name : target.root}</button>{#if cp.sub}<span>/ {cp.sub}</span>{/if}</div>
+					<div class="mono top"><button class="mono" disabled={busy || creating} onclick={() => (cp.sub = '')}>{target.kind === 'share' ? target.name : target.root}</button>{#if cp.sub}<span>/ {cp.sub}</span>{/if}</div>
 					{#each folders as f (f.name)}
 						{@const p = abs(target, join(cp.sub, f.name))}
-						<button class="fold" disabled={!rem && picked.includes(p)} onclick={() => (cp.sub = join(cp.sub, f.name))}>
+						<button class="fold" disabled={busy || creating || (!rem && picked.includes(p))} onclick={() => (cp.sub = join(cp.sub, f.name))}>
 							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
 							<span class="nm">{f.name}</span>{#if !rem && p === here}<span class="cap">the files are here</span>{/if}
 						</button>
@@ -102,9 +101,9 @@
 						<form class="new" onsubmit={(e) => { e.preventDefault(); mkdir(); }}>
 							<!-- svelte-ignore a11y_autofocus -->
 							<input class="mono" bind:value={newName} aria-label="Name of the new folder" spellcheck="false" autofocus />
-							<button class="btn" type="submit" disabled={!newName.trim() || newName.includes('/')}>Create</button>
+							<button class="btn" type="submit" disabled={busy || creating || !newName.trim() || newName.includes('/')}>Create</button>
 						</form>
-					{:else}<button class="fold add" onclick={() => (naming = true)}>New folder here…</button>{/if}
+					{:else}<button class="fold add" disabled={busy} onclick={() => (naming = true)}>New folder here…</button>{/if}
 				</div>
 			</div>
 		{/if}
@@ -114,22 +113,22 @@
 		{#if cp.error}<p class="box err" role="alert">{cp.error}</p>{/if}
 		<div class="btns">
 			<button class="btn" onclick={onclose}>Close</button>
-			{#if rem || from?.kind === 'remote'}<button class="primary" disabled={busy || !target} onclick={onremote}>Copy as a job</button>
-			{:else}<button class="primary" disabled={busy || !target} onclick={onreview}>{busy ? 'Looking at the files…' : 'Review…'}</button>{/if}
+			{#if rem || from?.kind === 'remote'}<button class="primary" disabled={busy || creating || !target} onclick={onremote}>Copy as a job</button>
+			{:else}<button class="primary" disabled={busy || creating || !target} onclick={onreview}>{busy ? 'Looking at the files…' : 'Review…'}</button>{/if}
 		</div>
 	</section>
 {:else if cp.step === 'copying'}
-	<section class="card cp" aria-labelledby="run-h">
-		<h2 id="run-h">Copying {items} to {target?.name}</h2>
+	<section class="card cp running" aria-labelledby="{id}-run-h">
+		<h2 id="{id}-run-h">Copying {items} to {target?.name}</h2>
 		<div class="bar" role="progressbar" aria-label="Copied so far" aria-valuenow={Math.max(0, Math.round(j.progress ?? 0))} aria-valuemin="0" aria-valuemax="100"><div style="width: {Math.max(0, j.progress ?? 0)}%"></div></div>
 		<div class="prog"><span>{j.state === 'waiting' ? (j.waiting_for ? `Waiting for ${j.waiting_for}` : 'Starting') : j.progress_text || 'Starting'}</span>{#if j.eta}<span class="mu">{j.eta}</span>{/if}</div>
-		<p class="cap">It goes on if you close the page. Follow it on the <a href="/jobs">Jobs</a> page.</p>
+		<a href="/jobs" title="The job continues if you close Files">Jobs</a>
 		{#if cp.error}<p class="box err" role="alert">{cp.error}</p>{/if}
 		<button class="btn" disabled={busy} onclick={oncancel}>Cancel the copy</button>
 	</section>
 {:else if cp.step === 'done' && j.state === 'done'}
-	<section class="card cp" aria-labelledby="done-h">
-		<h2 id="done-h">Copied to {target?.name}</h2>
+	<section class="card cp" aria-labelledby="{id}-done-h">
+		<h2 id="{id}-done-h">Copied to {target?.name}</h2>
 		<p class="txt">{#if res}{files(res.copied)}{res.replaced ? ` copied and ${n(res.replaced)} replaced` : ''}, {size(+(j.params?.copied_bytes ?? 0))}{took ? ` in ${took}` : ''}.{:else}{j.result}.{/if} The originals are still in <span class="mono">{from?.name}</span>.{res?.replaced ? ' The files replaced are in the recycle bin for 14 days.' : ''}</p>
 		{#if res?.differ_count}{@render left(`${files(res.differ_count)} not copied: a different file has the name`, res.differ ?? [], res.differ_count)}{/if}
 		{#if res?.missing_count}{@render left(`${files(res.missing_count)} couldn't be copied`, res.missing ?? [], res.missing_count)}{/if}
@@ -138,8 +137,8 @@
 		<div class="btns"><button class="btn" onclick={onclose}>Close</button><button class="primary" onclick={onopen}>Open the folder</button></div>
 	</section>
 {:else if cp.step === 'done'}
-	<section class="card cp" aria-labelledby="can-h">
-		<h2 id="can-h">{j.state === 'canceled' ? 'Copy canceled' : "The copy didn't finish"}</h2>
+	<section class="card cp" aria-labelledby="{id}-can-h">
+		<h2 id="{id}-can-h">{j.state === 'canceled' ? 'Copy canceled' : "The copy didn't finish"}</h2>
 		{#if j.state === 'canceled' && j.params?.copied_bytes}
 			<p class="txt">{size(+j.params.copied_bytes)} is in <span class="mono">{j.params.into}</span>, every file complete. Copy again to carry on: they're skipped.</p>
 		{:else if j.state === 'canceled' && j.params?.replaced}<p class="txt">Every file is complete. Copy again to carry on.</p>
@@ -174,6 +173,9 @@
 	.cap { font-size: 12px; line-height: 1.5; color: var(--mu); }
 	.txt { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 	.mu { color: var(--mu); }
+	.running { flex-direction: row; align-items: center; flex-wrap: wrap; padding: 10px 14px; }
+	.running .bar { flex: 1 1 140px; }
+	.running .box { flex-basis: 100%; }
 	.bar { height: 8px; border-radius: 4px; background: var(--sb); }
 	.bar div { height: 100%; border-radius: inherit; background: var(--ac); }
 	.prog { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 13px; }

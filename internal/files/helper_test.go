@@ -381,6 +381,21 @@ func TestTrashOnInnerDataset(t *testing.T) {
 	if _, out, code := run(t, Req{Op: "trash", Root: root, Paths: []string{"projects/www"}, Recycle: ".recycle/admin-alex/20261219-013100"}, ""); code == 0 || !strings.Contains(string(out), "dataset of its own") {
 		t.Errorf("the top of a dataset: %d %s", code, out)
 	}
+	// only from the inner dataset, or nothing at all: no empty folder in the
+	// share's bin, which would be listed as a delete of 0 items (#483)
+	r, out, code = run(t, Req{Op: "trash", Root: root, Paths: []string{"projects/www/web-2"}, Recycle: ".recycle/admin-alex/20261219-013200"}, "")
+	if code != 0 || r.Done != 1 || r.Recycle != "projects/www/.recycle/admin-alex/20261219-013200" {
+		t.Fatalf("only the inner dataset's: %d %s", code, out)
+	}
+	renameIn = func(*os.Root, string, string) error { return syscall.EACCES }
+	if _, _, code := run(t, Req{Op: "trash", Root: root, Paths: []string{"projects/docs"}, Recycle: ".recycle/admin-alex/20261219-013300"}, ""); code == 0 {
+		t.Error("a delete that can't move anything said it did")
+	}
+	for _, s := range []string{"20261219-013100", "20261219-013200", "20261219-013300"} {
+		if _, err := os.Stat(filepath.Join(root, ".recycle/admin-alex", s)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: an empty folder left in the share's bin: %v", s, err)
+		}
+	}
 }
 
 func TestMountsUnder(t *testing.T) {

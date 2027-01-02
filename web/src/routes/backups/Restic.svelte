@@ -11,6 +11,7 @@
 	// 3; design canvas/nas-recovery/AppsPlan). A new plan picks its backup
 	// program first (Phase 24; design canvas/more-backups/Main, program and
 	// borg): the repositories offered are that program's.
+	import { untrack } from 'svelte';
 	import { api } from '#lib/api.js';
 	import { bytes } from '#lib/format.js';
 	import { about, note, pick, picked as takes, sources, total } from '#lib/appdata.js';
@@ -52,9 +53,11 @@
 		else if (followable.length) pickAfter(followable[0].name);
 	}
 
-	// editing: undefined (closed), null (a new plan) or the plan to edit
-	$effect(() => {
-		const p = editing;
+	// editing: undefined (closed), null (a new plan) or the plan to edit. Only
+	// that and the preset start the form over: the lists are read again while
+	// it's open, e.g. once a repository is added in it (#495).
+	$effect(() => { const p = editing, start = preset; untrack(() => open(p, start)); });
+	function open(p, preset) {
 		result = null;
 		if (p === undefined) { form = null; return; }
 		picking = ''; typed = ''; added = ''; addingRepo = false;
@@ -62,7 +65,9 @@
 		form = p
 			? { action: 'set', program: p.repo.program || 'restic', name: p.name, sources: [...p.sources], stacks: (p.stacks ?? []).map((s) => ({ name: s.name, folders: s.folders ?? [], left_out: s.left_out ?? [], stop: !!s.stop })), repository: p.repository, every: p.every, time: p.time || '03:30', after: p.after || '', enabled: p.enabled, keep: Object.values(p.keep).some((n) => n > 0) ? { ...p.keep } : { ...DEFAULT_KEEP }, excludes: (p.excludes ?? []).join('\n'), test: p.test === 'monthly' }
 			: { action: 'create', program: 'restic', name: '', sources: preset?.sources ?? [], stacks: preset?.stacks ?? [], repository: onlyRepo('restic'), every: 'daily', time: '03:30', after: '', enabled: true, keep: { ...DEFAULT_KEEP }, excludes: '', test: true };
-	});
+	}
+	// the one repository there is, when the list comes after the form
+	$effect(() => { if (form?.action === 'create' && !form.repository) { const one = onlyRepo(form.program); if (one) form.repository = one; } });
 	// the stacks a plan can back up: listed at once, their sizes a few seconds
 	// later
 	let stacks = $state(null), stacksErr = $state('');

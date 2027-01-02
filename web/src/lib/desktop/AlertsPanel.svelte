@@ -5,22 +5,26 @@
 	// watch-only link); a click opens the alert in that system's
 	// Notifications window.
 	import { api } from '../api.js';
+	import { superseded, visiblePoll } from '../poll.js';
 
 	// links: the linked systems answering now; host: this NAS's name
 	let { onopen = () => {}, onchange = () => {}, links = [], host = '' } = $props();
 	let list = $state(null), err = $state(''), busy = $state(''), down = $state([]);
 
-	async function load() {
+	async function load(signal) {
 		const tag = (sys, color, access) => (a) => ({ ...a, sys, color, access, key: `${sys}:${a.id}` });
-		const own = api.alerts(15).then((r) => (r.alerts ?? []).map(tag('', 1, 'full')));
-		const theirs = links.map((l) => api.alertsOn(l.name, 15).then((r) => (r.alerts ?? []).map(tag(l.name, l.color, l.access))).catch(() => { throw l.name; }));
+		const own = api.alerts(15, 0, signal).then((r) => (r.alerts ?? []).map(tag('', 1, 'full')));
+		const theirs = links.map((l) => api.alertsOn(l.name, 15, signal).then((r) => (r.alerts ?? []).map(tag(l.name, l.color, l.access))).catch(() => { throw l.name; }));
 		const got = await Promise.allSettled([own, ...theirs]);
+		if (superseded(signal)) return;
 		if (got[0].status === 'rejected') { err = got[0].reason?.message ?? String(got[0].reason); return; }
 		err = '';
 		down = got.slice(1).filter((g) => g.status === 'rejected').map((g) => g.reason);
 		list = got.filter((g) => g.status === 'fulfilled').flatMap((g) => g.value).sort((a, b) => new Date(b.opened) - new Date(a.opened)).slice(0, 15 + 5 * links.length);
 	}
-	$effect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); });
+	// names: the desktop makes new link objects with each refresh
+	const asked = $derived(links.map((l) => l.name).join());
+	$effect(() => { asked; return visiblePoll(load, 15000); });
 
 	const open = $derived((list ?? []).filter((a) => a.state === 'open' && !a.dismissed));
 	const cls = (a) => (a.state === 'resolved' ? 'ok' : a.level === 'critical' ? 'err' : a.level === 'warning' ? 'warn' : 'info');

@@ -42,6 +42,9 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit = max(limit, 0); r.URL.Query().Get("brief") == "1" {
+		limit = jobs.NoHistory // the desktop's widget shows none (#497)
+	}
 	v, err := s.Jobs.List(r.Context(), r.URL.Query().Get("group"), r.URL.Query().Get("q"), limit)
 	if err != nil {
 		writeJobError(w, err)

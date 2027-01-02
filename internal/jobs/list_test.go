@@ -279,3 +279,43 @@ func TestGroupIndexFollowsGroupSQL(t *testing.T) {
 		t.Errorf("jobs_group is on %q (%v)", have, err)
 	}
 }
+
+type everyHours struct {
+	fakeRestic
+	asked *int
+}
+
+func (f everyHours) DueCopies(from, to time.Time) ([]SnapshotSlot, error) {
+	*f.asked++
+	var out []SnapshotSlot
+	for plan, n := range map[string]int{"offsite": 6, "weekly": 20} {
+		var hit time.Time
+		for h := n; h <= 48; h += n {
+			if at := time.Date(2026, 12, 4, h, 0, 0, 0, time.UTC); at.After(from) && !at.After(to) {
+				hit = at
+			}
+		}
+		if !hit.IsZero() {
+			out = append(out, SnapshotSlot{Plan: plan, At: hit})
+		}
+	}
+	return out, nil
+}
+
+// #500: second copies are in Coming up, every run of them, and the
+// settings are read about once per run.
+func TestComingAsksOncePerRun(t *testing.T) {
+	g := setup(t)
+	g.tick(t, "2026-12-04 00:30")
+	asked := 0
+	g.r.Restic = everyHours{asked: &asked}
+	var got []string
+	for _, c := range g.r.coming(context.Background(), 24*time.Hour) {
+		if strings.HasPrefix(c.Title, "Copy · ") {
+			got = append(got, c.At.UTC().Format("02 15:04")+" "+c.Title)
+		}
+	}
+	if len(got) != 5 || asked > 6 {
+		t.Errorf("coming = %q, asked %d times", got, asked)
+	}
+}

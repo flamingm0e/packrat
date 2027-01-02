@@ -3,6 +3,7 @@ package remotes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -145,5 +146,23 @@ func TestPutHiddenNameTaken(t *testing.T) {
 	st := &stream{}
 	if err := m.Put(ctx, st, "nas2", "conf/.env", strings.NewReader("new"), false); !errors.Is(err, fs.ErrExist) || len(st.calls) != 0 {
 		t.Errorf("err = %v, streamed %q", err, st.calls)
+	}
+}
+
+// A folder is told from a file, hidden names included; when it can't be
+// told that is an error, never "a file" (#492).
+func TestIsDir(t *testing.T) {
+	f := &sys.Fake{Dir: t.TempDir(), Commands: map[string]string{"rclone lsjson nas2:pics --max-depth 1 --config " + sys.RcloneConfig: "ls"}, Written: map[string]string{sys.RcloneConfig: "[nas2]\ntype = sftp\n"}}
+	if err := os.WriteFile(f.Dir+"/ls", []byte(`[{"Name":".cfg","IsDir":true},{"Name":"a.jpg","IsDir":false}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{Host: f}
+	for p, want := range map[string]string{"pics/.cfg": "true <nil>", "/pics/a.jpg": "false <nil>", "pics/gone": "false pics/gone isn't there"} {
+		if d, err := m.IsDir(context.Background(), "nas2", p); fmt.Sprint(d, " ", err) != want {
+			t.Errorf("%s = %v %v", p, d, err)
+		}
+	}
+	if _, err := m.IsDir(context.Background(), "nas2", "other/x"); err == nil {
+		t.Error("a folder that can't be listed passed")
 	}
 }

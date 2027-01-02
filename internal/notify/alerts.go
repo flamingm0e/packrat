@@ -155,6 +155,20 @@ type Delivery struct {
 	Status  string     `json:"status"` // sent, failed, held (quiet hours), muted (paused)
 	At      *time.Time `json:"at,omitempty"`
 	Error   string     `json:"error,omitempty"`
+	// Tries counts the failed attempts while more follow (0: none will).
+	Tries int `json:"tries,omitempty"`
+}
+
+// retryAfter is how long after the nth failed attempt the next one comes:
+// soon at first, then every hour, for about a day (0: no more).
+func retryAfter(n int) time.Duration {
+	switch first := []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}; {
+	case n <= 0 || n > 26:
+		return 0
+	case n <= len(first):
+		return first[n-1]
+	}
+	return time.Hour
 }
 
 // Notifier watches the system and sends alerts.
@@ -790,38 +804,57 @@ func (n *Notifier) deliver(ctx context.Context, ch config.Channel, m Message, d 
 	d.At = &t
 	if err := n.Send(ctx, ch, m); err != nil {
 		d.Status, d.Error = "failed", redact(ch, err.Error())
+		if d.Tries++; retryAfter(d.Tries) == 0 {
+			d.Tries = 0 // that was the last one
+		}
 		slog.Warn("alerts: send", "channel", ch.Kind, "err", d.Error)
 		return
 	}
-	d.Status, d.Error = "sent", ""
+	d.Status, d.Error, d.Tries = "sent", "", 0
 }
 
-// flush sends deliveries held for quiet hours once they are over.
+// flush sends deliveries held for quiet hours once they are over, and tries
+// failed ones again (#493). Quiet hours and a pause hold a retry back too,
+// unless it's critical; an alert that is over isn't announced any more, only
+// that it's resolved.
 func (n *Notifier) flush(ctx context.Context) error {
 	cfg, err := n.Config.Notify()
 	if err != nil {
 		return err
 	}
 	now := n.now()
-	if quiet, _ := cfg.Quiet.QuietAt(now); quiet || cfg.PausedUntil.After(now) {
-		return nil
-	}
-	held, err := n.query(`SELECT data FROM alerts WHERE data LIKE '%"status":"held"%'`)
+	quiet, _ := cfg.Quiet.QuietAt(now)
+	quiet = quiet || cfg.PausedUntil.After(now)
+	held, err := n.query(`SELECT data FROM alerts WHERE data LIKE '%"status":"held"%' OR (last_at > ? AND data LIKE '%"tries":%')`, now.Add(-48*time.Hour).Unix())
 	if err != nil {
 		return err
 	}
 	for _, a := range held {
+		changed := false
 		for i := range a.Deliveries {
 			d := &a.Deliveries[i]
-			if d.Status != "held" {
+			m := n.message(a, d.What)
+			retry := d.Status == "failed" && d.Tries > 0
+			if !retry && d.Status != "held" || quiet && (!retry || m.Level != "critical") {
 				continue
 			}
+			if retry && d.What == "opened" && a.State == "resolved" {
+				d.Tries, changed = 0, true
+				continue
+			}
+			if retry && d.At != nil && now.Before(d.At.Add(retryAfter(d.Tries))) {
+				continue
+			}
+			changed = true
 			ch, ok := cfg.Channel(d.Channel)
 			if !ok || !ch.Enabled {
-				d.Status, d.Error = "failed", "channel removed or turned off"
+				d.Status, d.Error, d.Tries = "failed", "channel removed or turned off", 0
 				continue
 			}
-			n.deliver(ctx, ch, n.message(a, d.What), d)
+			n.deliver(ctx, ch, m, d)
+		}
+		if !changed {
+			continue
 		}
 		if err := n.save(a); err != nil {
 			return err

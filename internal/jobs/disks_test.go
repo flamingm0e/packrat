@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -118,6 +119,73 @@ func TestDiskJobLaterStepFails(t *testing.T) {
 	j2, _ = g.r.Get(j2.ID)
 	if j2.State != Failed || !strings.Contains(j2.Result, "umount /mnt/.new-disk1") {
 		t.Errorf("failed copy: %s %q", j2.State, j2.Result)
+	}
+}
+
+// #499: when the disks can't swap places, the old one goes back into the
+// mergerfs pool, and only once it's mounted.
+func TestReplaceGoesBack(t *testing.T) {
+	g := setup(t)
+	const out, in = "setfattr -n user.mergerfs.branches -v -/mnt/disk1 /mnt/media/.mergerfs", "setfattr -n user.mergerfs.branches -v +>/mnt/disk1 /mnt/media/.mergerfs"
+	const oldLine, newLine = "/dev/disk/by-id/wwn-0x1-part1 /mnt/disk1 xfs defaults 0 2", "/dev/disk/by-id/wwn-0x9-part1 /mnt/disk1 ext4 defaults,nofail 0 0"
+	if err := g.r.Config.SavePool(config.ManagedPool{ID: "snapraid-media", Name: "media", Engine: "snapraid", How: "imported", Maintenance: "packrat",
+		Disks: []config.PoolDisk{{Label: "data disk d1", Dir: "/mnt/disk1", UUID: "old-uuid"}}}); err != nil {
+		t.Fatal(err)
+	}
+	join := Step{Kind: "pool-branch", Label: "back", Dir: "/mnt/disk1", Cmd: strings.Fields(in)}
+	back := []Step{
+		{Kind: "unmount", Label: "new disk off", Dir: "/mnt/disk1", New: "new-uuid"},
+		{Kind: "fstab", Label: "fstab back", Old: newLine, New: oldLine},
+		{Kind: "mount", Label: "old disk on", Dir: "/mnt/disk1", Cmd: []string{"mount", "/mnt/disk1"}},
+		join}
+	for _, c := range []struct {
+		name, mounts string
+		forward      []Step
+		want         []string
+	}{
+		{"old disk busy", "/mnt/disk1 /dev/sda1 old-uuid\n", []Step{{Kind: "run", Label: "off", Cmd: []string{"umount", "/mnt/disk1"}}},
+			[]string{"umount /mnt/disk1", out, in}},
+		{"new disk in place", "/mnt/disk1 /dev/sdz1 new-uuid\n", []Step{{Kind: "fstab", Label: "fstab", Old: oldLine, New: newLine}, {Kind: "run", Label: "x", Cmd: []string{"rmdir", "/mnt/x"}}},
+			[]string{"rmdir /mnt/x", "umount /mnt/disk1"}},
+	} {
+		g.wrote(t, "findmnt-swap", c.mounts)
+		g.wrote(t, "/etc/fstab", oldLine+"\n")
+		g.f.Commands["findmnt -rn -o TARGET,SOURCE,UUID"] = "findmnt-swap"
+		g.f.Commands["umount /mnt/disk1"], g.f.Commands["rmdir /mnt/x"] = "", ""
+		g.f.Commands[out], g.f.Commands[in], g.f.Commands["systemctl daemon-reload"] = "", "", ""
+		g.f.Exit = map[string]int{"rmdir /mnt/x": 1}
+		if c.name == "old disk busy" {
+			g.f.Exit["umount /mnt/disk1"] = 32
+		}
+		g.f.Calls = nil
+		j, err := g.r.SubmitDiskJob(context.Background(), DiskJob{Task: "replace-disk", Pool: "snapraid-media", PoolName: "media", Engine: "snapraid", Title: "x", Disks: []string{"sda"},
+			Steps: c.forward, Undo: back, UndoFrom: 0, UndoDone: "Packrat went back"}, "admin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.tick(t, "2026-12-04 12:00")
+		j, _ = g.r.Get(j.ID)
+		var got []string
+		for _, call := range g.f.Calls {
+			if strings.HasPrefix(call, "umount ") || strings.HasPrefix(call, "rmdir ") || strings.HasPrefix(call, "setfattr ") {
+				got = append(got, call)
+			}
+		}
+		if !slices.Equal(got[:min(len(got), len(c.want))], c.want) {
+			t.Errorf("%s: ran %q, want %q\n%v", c.name, got, c.want, j.Log)
+		}
+		if f, _ := g.f.ReadFile("/etc/fstab"); strings.TrimSpace(string(f)) != oldLine {
+			t.Errorf("%s: fstab %q", c.name, f)
+		}
+		if c.name == "old disk busy" && (j.State != Failed || !strings.HasSuffix(j.Result, "Packrat went back")) {
+			t.Errorf("%s: %s %q", c.name, j.State, j.Result)
+		}
+	}
+	// a disk that isn't mounted never goes into the pool
+	g.wrote(t, "findmnt-swap", "/ /dev/vda1 x\n")
+	g.f.Calls = nil
+	if err := g.r.createStep(context.Background(), &Job{}, join); err == nil || slices.ContainsFunc(g.f.Calls, func(c string) bool { return strings.HasPrefix(c, "setfattr") }) {
+		t.Errorf("unmounted folder: %v %q", err, g.f.Calls)
 	}
 }
 

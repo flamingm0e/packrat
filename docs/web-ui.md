@@ -6,6 +6,8 @@ Changes are planned first: Packrat shows what it will run, and **Apply** (or the
 
 Each browser tab is titled with the system's short hostname (without the domain) and then the page, such as `vault-01 | Storage` on `vault-01.lan`, so tabs on several Packrat systems are easy to tell apart.
 
+Pages keep themselves up to date while you look at them. A tab in the background mostly stops asking the NAS for news, and catches up as soon as you go back to it.
+
 ## Logging in
 
 Log in with the admin account you created in [first-run setup](setup.md) or with `pkr admin init`. While no admin account exists, the web UI opens first-run setup instead. If two-factor login is on, Packrat asks for the 6-digit code from your authenticator app after the password; each code works once, so wait for the next one to log in again. After 5 failed attempts from one address (for IPv6, one /64 network; through the [reverse proxy](network.md#reverse-proxy), the address of the computer Caddy forwards), each further attempt from that address has to wait, twice as long each time (up to 15 minutes), and only one attempt at a time is checked.

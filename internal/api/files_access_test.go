@@ -17,6 +17,8 @@ import (
 	"packrat/internal/files"
 	"packrat/internal/inventory"
 	"packrat/internal/jobs"
+	"packrat/internal/remotes"
+	"packrat/internal/sys"
 )
 
 // Files refuses uploads and changes in a share whose access gives the
@@ -65,6 +67,25 @@ func TestFilesReadShareRefusesChanges(t *testing.T) {
 	for _, p := range v.Shares {
 		if p.CanWrite {
 			t.Errorf("%s: can_write for a read-only user", p.Name)
+		}
+	}
+}
+
+func TestRemoteCopyRejectsLocalRevision(t *testing.T) {
+	host := &sys.Fake{Written: map[string]string{sys.RcloneConfig: "[cloud]\ntype = local\n"}}
+	s := &Server{Auth: &Auth{}, Jobs: &jobs.Runner{}, Remotes: &remotes.Manager{Host: host},
+		Files: &files.Manager{Places: func(context.Context) ([]files.Place, error) {
+			return []files.Place{{Name: "docs", Root: t.TempDir()}}, nil
+		}}}
+	ctx := context.WithValue(context.WithValue(context.Background(), userKey, "robin"), roleKey, auth.RoleAdmin)
+	for _, body := range []string{
+		`{"place":"docs","paths":["a"],"to_place":"remote:cloud","revision":"local"}`,
+		`{"place":"remote:cloud","paths":["a"],"to_place":"docs","revision":"local"}`,
+	} {
+		rec := httptest.NewRecorder()
+		s.filesCopy(rec, httptest.NewRequest("POST", "/api/v1/files/copy", strings.NewReader(body)).WithContext(ctx))
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "local copy") {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
 		}
 	}
 }

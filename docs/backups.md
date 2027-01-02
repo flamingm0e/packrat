@@ -225,7 +225,7 @@ A run only ever removes snapshots it named for the plan. Other snapshots of the 
 The copies are received **read-only** and not mounted by the run (`zfs receive -u`). They take the target's own mountpoint, not the source's, and the source's NFS and SMB sharing properties are left out (`-x mountpoint -x sharenfs -x sharesmb`), so a copy never mounts over the original or shares itself.
 
 - **A dataset already at the target** that isn't the plan's copy is never written to: the run stops and says so. Packrat never uses `zfs receive -F`, which would roll the target back.
-- **An interrupted run** (Cancel, a dropped connection, a restart) keeps what arrived (`zfs receive -s`). The next run resumes it first, then sends what changed since.
+- **An interrupted run** (Cancel, a dropped connection, a restart) keeps what arrived (`zfs receive -s`). The next run resumes it first, then sends what changed since. With every dataset inside them, the next run also brings each dataset the interruption left behind up to date before it goes on.
 - **A target that's full** ends the run with the reason, and also keeps what arrived: make room, and the next run goes on from there.
 - **Each run is a job** on the [Jobs](jobs.md) page, with its progress and log. It runs in its own systemd unit, so it keeps going if packratd restarts. Runs of plans that write the same copy take turns.
 - **A run uses the plan as it was when queued.** If you change the datasets, the target or the keep rules before a queued run starts, it fails with "the plan changed after this run was queued: run it again to use the new settings". Changing only the schedule doesn't affect it.

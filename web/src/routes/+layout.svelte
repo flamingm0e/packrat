@@ -29,6 +29,7 @@
 	import Nav from '#lib/Nav.svelte';
 	import TopBar from '#lib/TopBar.svelte';
 	import { api, linked } from '#lib/api.js';
+	import { visiblePoll } from '#lib/poll.js';
 	import Modal from '#lib/Modal.svelte';
 	import { applyDefault, applyFonts } from '#lib/theme.js';
 	import { tabTitle } from '#lib/title.js';
@@ -125,10 +126,10 @@
 		if (!embedded && page.url.pathname === '/') updateAlerts(pools, disks);
 	});
 
-	async function refresh() {
+	async function refresh(signal) {
 		if (isLogin) return;
 		try {
-			auth = await api.authState();
+			auth = await api.authState(signal);
 			applyDefault(auth.theme);
 			applyFonts(auth.fonts);
 			if (auth.setup === 'code') return goto('/setup');
@@ -141,25 +142,25 @@
 				if (!page.url.pathname.startsWith('/files') && !page.url.pathname.startsWith('/desktop')) return goto('/files');
 				return;
 			}
-			status = await api.status();
+			status = await api.status(signal);
 			checkVersion(status.version);
 			// Only the full navigation renders badges. Overview already
 			// fetches both lists and reports them through the context.
 			if (embedded || isDesktop) return;
 			if (page.url.pathname !== '/') {
-				const [p, d] = await Promise.all([api.pools(), api.disks()]);
+				const [p, d] = await Promise.all([api.pools(signal), api.disks(signal)]);
 				updateAlerts(p.pools, d.disks);
 			}
-			jobsNow = (await api.jobCounts().catch(() => ({ counts: {} }))).counts.all ?? 0;
+			jobsNow = (await api.jobCounts(signal).catch(() => ({ counts: {} }))).counts.all ?? 0;
 		} catch {
 			/* the page shows its own error */
 		}
 	}
 	$effect(() => {
 		page.url.pathname;
-		refresh();
-		const t = setInterval(refresh, 30000);
-		return () => clearInterval(t);
+		// a hidden tab asks for nothing; shown again, it looks at once: the
+		// session may have ended, or Packrat been updated
+		return visiblePoll(refresh, 30000);
 	});
 
 	async function logout() {

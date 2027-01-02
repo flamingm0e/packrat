@@ -23,8 +23,8 @@ type Syncs struct {
 // destination match (its first run is a dry run, later runs stop past
 // Guard deletions); bisync goes both ways (its first run is a resync).
 type RcloneJob struct {
-	// SourceFS is the filesystem of the folder here that a sync or bisync
-	// mirrors (MirrorSource), recorded by the daemon (#386).
+	// SourceFS is the filesystem of the folder here that a run must find
+	// mounted (Guarded), recorded by the daemon (#386, #490).
 	SourceFS  string   `toml:"source_fs,omitempty" json:"-"`
 	Name      string   `toml:"name" json:"name"`
 	Mode      string   `toml:"mode" json:"mode"` // copy, sync, bisync
@@ -73,11 +73,25 @@ func (j RcloneJob) MirrorSource() string {
 	return ""
 }
 
+// Guarded is the folder on this NAS whose filesystem is checked before a
+// run: the one mirrored from (MirrorSource), or else the one copied into,
+// which would fill the system disk while its own isn't mounted (#490).
+func (j RcloneJob) Guarded() string {
+	if s := j.MirrorSource(); s != "" {
+		return s
+	}
+	if path.IsAbs(j.To) {
+		return j.To
+	}
+	return ""
+}
+
 // RsyncJob copies a folder to or from another machine (owner decisions
 // 2026-12-05): push or pull, over SSH or to an rsync daemon. A pull may
 // keep versions: dated folders hard-linked to the previous one.
 type RsyncJob struct {
-	// Backing filesystem of a deleting push, determined by the daemon.
+	// Backing filesystem of a deleting push's source or of a pull's
+	// destination (#490), determined by the daemon.
 	SourceFS  string `toml:"source_fs,omitempty" json:"-"`
 	Name      string `toml:"name" json:"name"`
 	Direction string `toml:"direction" json:"direction"` // push, pull

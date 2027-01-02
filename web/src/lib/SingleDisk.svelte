@@ -2,6 +2,7 @@
 	// A disk in no pool, used on its own (Phase 10, owner 2026-12-12;
 	// design DiskMount.dc.html): mount the filesystem on it as it is, or
 	// format a blank one; a single disk mounted already can be unmounted.
+	import { untrack } from 'svelte';
 	import { api } from './api.js';
 	import { bytes } from './format.js';
 
@@ -19,12 +20,28 @@
 	const slug = (s) => (s || '').toLowerCase().replace(/[ .]/g, '-').replace(/[^a-z0-9_-]/g, '').replace(/^-+|-+$/g, '');
 	const chosen = $derived(parts.find((p) => p.name === part) ?? parts[0]);
 
+	// The page reads the disk again every 30 seconds: only another disk, or
+	// other filesystems on this one, start the forms over (#495). Names, not
+	// objects: a refresh makes new ones.
+	const diskName = $derived(disk.name), has = $derived(parts.map((p) => p.name).join()), blank = $derived(free && !parts.length);
 	$effect(() => {
-		const n = disk.name;
-		plan = null; result = null; err = '';
-		part = parts[0]?.name ?? '';
-		mountAt = '/mnt/disk/' + (slug(parts[0]?.label) || n);
-		if (free && !parts.length) api.builder().then((b) => { bd = b.disks.find((x) => x.name === n) ?? null; }).catch(() => {});
+		diskName;
+		plan = null; result = null; err = ''; bd = null; fname = ''; serial = '';
+	});
+	$effect(() => {
+		const n = diskName;
+		has;
+		untrack(() => {
+			part = parts[0]?.name ?? '';
+			mountAt = '/mnt/disk/' + (slug(parts[0]?.label) || n);
+		});
+	});
+	$effect(() => {
+		const n = diskName;
+		if (!blank) return;
+		let on = true;
+		api.builder().then((b) => { if (on) bd = b.disks.find((x) => x.name === n) ?? null; }).catch(() => {});
+		return () => (on = false);
 	});
 	$effect(() => { fmount = '/mnt/disk/' + (fname || '…'); });
 
@@ -49,6 +66,9 @@
 			if (result.ok) onchange();
 		} catch (e) { err = e.message; } finally { busy = false; }
 	}
+	// mounted: the forms wait for the page to read the disk again; after an
+	// unmount it can be mounted again
+	const mounted = $derived(!!result?.ok && pending?.action !== 'unmount-disk');
 	const verb = { 'mount-disk': 'Mount', 'format-disk': 'Format and mount', 'unmount-disk': 'Unmount' };
 </script>
 
@@ -64,7 +84,7 @@
 			<dt>By ID</dt><dd class="mono">{disk.by_id || '—'}</dd>
 			<dt>On it</dt><dd class="mono">{#each disk.partitions ?? [] as p (p.name)}<div>{p.name}{p.fstype ? ` · ${p.fstype}` : ''}{p.label ? ` · LABEL=${p.label}` : ''}{p.fs_used_bytes ? ` · ${bytes(p.fs_used_bytes)} of ${bytes(p.fs_size_bytes)} used` : ''}{p.mountpoints?.length ? ` · at ${p.mountpoints[0]}` : ' · not mounted'}</div>{:else}nothing: no partitions, no filesystem{/each}</dd>
 		</dl>
-		{#if parts.length && !plan && !result?.ok}
+		{#if parts.length && !plan && !mounted}
 			<p class="lead">This disk has a filesystem with files on it. Mount it to use it on its own: copy from it in Files, share it, or back up to it. Nothing on it changes, and it can join a pool later.</p>
 			<div class="grid">
 				{#if parts.length > 1}<label>Filesystem<select bind:value={part}>{#each parts as p (p.name)}<option value={p.name}>{p.name} · {p.fstype}{p.label ? ` · ${p.label}` : ''}</option>{/each}</select></label>{/if}
@@ -75,7 +95,7 @@
 			<div><button class="primary" disabled={busy || readOnly || !mountAt.trim()} onclick={() => review('mount-disk')}>Mount…</button></div>
 		{:else if others.length && !plan}
 			<p class="lead">{others.map((p) => `${p.name} holds ${p.fstype}`).join('; ')}. Packrat mounts {MOUNTABLE.join(', ')} from a single disk; Btrfs, an array member or a pool member comes in through <a href="/storage/import">Import</a>. NTFS isn't supported.</p>
-		{:else if bd && (bd.state === 'blank' || bd.state === 'old') && !plan && !result?.ok}
+		{:else if bd && (bd.state === 'blank' || bd.state === 'old') && !plan && !mounted}
 			<p class="lead">{bd.state === 'blank' ? 'Nothing is on this disk.' : `This disk had something on it before (${bd.old}).`} Format it as one filesystem to use it on its own: a backup target, a scratch disk, a disk to swap out. No redundancy: if it fails, what's on it is lost.</p>
 			<div class="grid">
 				<label>Name<input class="mono" placeholder="scratch" bind:value={fname} /></label>

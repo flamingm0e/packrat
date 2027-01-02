@@ -16,17 +16,41 @@ Nothing outside a share can be reached: every path is opened inside the share's 
 
 ## Browse
 
-Pick a share on the left. The list shows each folder (with how many items it holds) and file, its size, when it changed, its owner and its permissions; **Grid** shows icons instead. **Search** filters the folder you're in by name. Click a folder to open it, or a file to see its details on the right: size, modified, owner, permissions and full path, with **Download**, **Rename** and **Delete**. Double-click a file to download it.
+Pick a share on the left. The toolbar above the list has **Copy to…** (admins), **Move to…**, **Rename** and **Delete** for the items you tick. The list shows each folder (with how many items it holds) and file, its size, when it changed, its owner and its permissions; **Grid** shows larger icons and pictures instead. **Search** filters the folder you're in by name. Click a folder to open it, or a file to see its details beside the list (**Details** in the toolbar hides them): size, modified, owner, permissions and full path, with **Download**, **Rename** and **Delete**. Double-click a file to download it.
+
+### Right-click menu
+
+Right-click a file or folder for what you can do with it: **Open** or **Details**, **Download**, **Copy to…** (admins), **Move to…**, **Rename…** and **Delete…**. Right-click one of several ticked items and the menu works on all of them; right-click another item and it works on that one only. In a snapshot or a backup it has **Restore**. Right-click an empty part of the list for **New folder…**, **Upload files…**, **Upload folder…**, **Select all** and **Refresh**.
+
+![Files: the right-click menu of a file](images/files-menu.png)
+
+The menu shows only what you may do there, and each item asks or shows its review as the toolbar's button does. The Menu key or Shift+F10 opens it for the item that has the focus, and the arrow keys move in it. On an Android phone or tablet, press and hold.
+
+### Hidden files
 
 Hidden files (names starting with a dot, like `.recycle` and ZFS's `.zfs`) aren't shown.
 
+### Work in two folders
+
+Choose **Split view** to open the current folder in a second pane. Click inside a pane to direct search, the toolbar and **Locations** to it. The outline marks the active pane. Open a tab with **+**. Each tab keeps its own folder, search, selection and **List** or **Grid** view. The panes stack in a narrow window. Turn off **Split view** to hide the right pane until you need it again. A change you make in one pane or tab shows in the others that have the folder open.
+
+![Files in split view: the family share's Finance folder and a folder of the photos share side by side](images/files-split.png)
+
+- Use the star beside the path to pin or unpin a live folder. **Locations** shows or hides the sidebar. This browser remembers favorites and the split setting for your account. A favorite on a disk, pool or remote that isn't there is hidden until it's back. Open tabs last only while Files stays open.
+- Use **Back**, **Up** or **Refresh** beside the path. Select a file to open **Details**, which is below the list in split view, or use the toolbar to toggle it. Local JPEG, PNG, GIF and WebP files up to 256 KiB in List or 12 MiB in Grid can show thumbnails. The browser loads the original image for a thumbnail. Remotes, snapshots and backups keep file icons.
+- Tick items in either view. For an admin, **Copy to…** starts with the other pane’s folder when it is a valid live destination. Check the destination before continuing. Local copies still require review. **Move to…** stays within the current place.
+- Expand or collapse **Transfers** below the panes to follow uploads and local copy jobs, even after switching tabs. Keep Files open for browser uploads. Local copy jobs continue on the NAS and are listed under **Jobs**.
+
+The layout is a browser preference. The same [copy operations](#copy-to-another-place-admins) are available with `pkr files cp`.
+
 ## Upload, new folder, rename, move
 
-- **Upload** sends one or more files to the folder you're in when you pick them, with progress on the right. Browsing elsewhere while they upload doesn't change where they go. A file that already exists isn't replaced: the upload fails with "already exists", also when someone else saves a file with that name while the upload is running (from a terminal, `--replace` replaces it). Each file streams into a hidden temporary file (`.packrat-upload-…`) beside it and takes its name only when it's all there, so a cut-off upload never leaves half a file under the real name, and a file it was replacing keeps its contents. An upload cut off when the browser closes or the connection drops can leave its temporary file behind; it doesn't block uploading the file again, and the next upload to that folder removes leftovers older than a day. For many or very large files, copying over SMB is faster.
+- **Upload** sends one or more files to the folder you're in when you pick them, with progress under **Transfers** at the bottom of the page. Browsing elsewhere while they upload doesn't change where they go. A file that already exists isn't replaced: the upload fails with "already exists", also when someone else saves a file with that name while the upload is running (from a terminal, `--replace` replaces it). Each file streams into a hidden temporary file (`.packrat-upload-…`) beside it and takes its name only when it's all there, so a cut-off upload never leaves half a file under the real name, and a file it was replacing keeps its contents. An upload cut off when the browser closes or the connection drops can leave its temporary file behind; it doesn't block uploading the file again, and the next upload to that folder removes leftovers older than a day. For many or very large files, copying over SMB is faster.
 - **Upload folder** sends a whole folder from your computer, with everything inside it, into the folder you're in: Packrat makes its folders first, then uploads each file into place. A folder that already exists there is used as it is, and files in it that already exist aren't replaced (each says "already exists"). Empty folders aren't sent: browsers leave them out. It works on remotes too.
 - **New folder** makes a folder where you are.
-- **Rename** renames the selected file or folder in place.
+- **Rename** (tick one item, or use it in a file's details) renames a file or folder in place.
 - **Move to…** (select files with their checkboxes) browses the share's folders: pick one and **Move here**.
+- **Select a range:** click a file or tick its box, then hold **Shift** and click another: everything between them is ticked. Shift+click again to make the range longer or shorter. Files you ticked independently stay selected even if you shrink the range past them. Shift+click opens nothing. It works in **List** and **Grid**.
 - **Select all:** the checkbox in the list's header row selects every item the folder shows (only the matching ones while you search), and clears them again. With some selected, **Select all N** in the selection bar does the same, and so does Ctrl+A (⌘A on a Mac) when you aren't typing in a field.
 
 ![Files: Trip 2026 uploaded with Upload folder, its three files in place](images/files-upload-folder.png)
@@ -104,7 +128,7 @@ Admins also see a **Remotes** card: the rclone remotes from [Storage › Remotes
 
 ![Files: the archive remote, a folder picked and Copy to… open](images/files-remote.png)
 
-**Copy to…** in the selection bar copies to a remote, or from one into a share: pick the destination and the folder there. (Between shares, pools and disks it works [another way](#copy-to-another-place-admins).) It runs as a job (one `rclone copy` per item, up to 26 at a time; for more, copy their folder), keeps going if you close the page, skips files already there unchanged, and never deletes a file only the destination has. **A file that changed is replaced there, and the old one isn't kept**: a remote has no recycle bin. Follow it on the [Jobs](jobs.md) page: its log shows each file as it's copied and rclone's progress every 30 seconds.
+**Copy to…** in the toolbar copies to a remote, or from one into a share: pick the destination and the folder there. A folder keeps its name there. If Packrat can't look at a picked item (the remote doesn't answer, say), nothing is copied. (Between shares, pools and disks it works [another way](#copy-to-another-place-admins).) It runs as a job (one `rclone copy` per item, up to 26 at a time; for more, copy their folder), keeps going if you close the page, skips files already there unchanged, and never deletes a file only the destination has. **A file that changed is replaced there, and the old one isn't kept**: a remote has no recycle bin. Follow it on the [Jobs](jobs.md) page: its log shows each file as it's copied and rclone's progress every 30 seconds.
 
 From a terminal, name a remote `remote:NAME:PATH`, the form the page's `pkr` line shows, as in `pkr files ls remote:archive:docs`. It works even when a share has the same name as the remote.
 
@@ -131,12 +155,12 @@ From a terminal, name a pool `pool/NAME` and a disk `disk/NAME`, where a share's
 
 ## Copy to another place (admins)
 
-**Copy to…** in the selection bar copies what you picked to any share, pool or mounted disk, or to another folder of the same place. It copies, never moves: the originals stay. It needs managing mode.
+**Copy to…** in the toolbar copies what you picked to any share, pool or mounted disk, or to another folder of the same place. It copies, never moves: the originals stay. It needs managing mode.
 
 1. Pick files and folders, then **Copy to…**. Under **To** are the shares, pools, mounted disks and [remotes](#remotes-admins), with the room on each pool and disk. A disk mounted read-only can't be picked.
 2. Open the folder to copy into, or make one with **New folder here…**.
-3. **Review…** reads what you picked and shows its size, the room there, what happens to owners, and the exact `rsync` command. If different files have the same names there, it lists them and asks [what to do](#when-a-file-is-already-there). Nothing is written yet.
-4. **Copy as a job** starts it.
+3. **Review…** reads what you picked and shows its size, the room there, what happens to owners, and the exact `rsync` command. If different files have the same names there, it lists them and asks [what to do](#when-a-file-is-already-there). Nothing is written yet. The destination stays locked while the review loads. To change it, choose **Back** and review again.
+4. **Copy as a job** starts it. Follow it under **Transfers** at the bottom of the page, or on the [Jobs](jobs.md) page.
 
 ![Files: two folders of NASPool picked, and Copy to… open on a folder of the pool archive](images/files-copy.png)
 

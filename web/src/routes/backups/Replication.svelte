@@ -7,6 +7,7 @@
 	// jobs). Plan → review → apply. Btrfs subvolumes go the same way, with
 	// btrfs send/receive to a folder (Phase 24; design: more-backups,
 	// Btrfs.dc.html).
+	import { untrack } from 'svelte';
 	import { api } from '#lib/api.js';
 	import { bytes, size } from '#lib/format.js';
 	import BringBack from './BringBack.svelte';
@@ -19,8 +20,10 @@
 	const EVERY = [['manual', 'Manual'], ['hourly', 'Every hour'], ['daily', 'Daily']];
 
 	// editing: undefined (closed), null (a new plan) or the plan to edit
-	$effect(() => {
-		const p = editing;
+	// Only that starts the form over: the page's lists are read again while
+	// it's open (#495).
+	$effect(() => { const p = editing; untrack(() => open(p)); });
+	function open(p) {
 		result = null;
 		if (p === undefined) { form = null; return; }
 		form = p
@@ -28,7 +31,10 @@
 				dataset: p.target.dataset, every: p.every, time: p.time || '02:00', enabled: p.enabled, keep: { ...p.keep }, trust: '' }
 			: { action: 'create', name: '', fs: !datasets.length && subvolumes.length ? 'btrfs' : 'zfs', datasets: [], subvolumes: [], path: '', recursive: false, kind: 'local', system: '', host: '', port: '', user: 'root', dataset: '', every: 'daily', time: '02:00', enabled: true,
 				keep: { frequent: 0, hourly: 0, daily: 30, weekly: 0, monthly: 12, yearly: 0 }, trust: '' };
-	});
+	}
+	// only Btrfs here, known after the form opened
+	const only = $derived(!datasets.length && subvolumes.length > 0);
+	$effect(() => { if (only) untrack(() => { if (form?.action === 'create' && !form.datasets.length) setFs('btrfs'); }); });
 
 	const base = (d) => d.split('/').pop();
 	// the linked systems (Phase 20), asked when that choice is made; the

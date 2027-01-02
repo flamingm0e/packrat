@@ -6,7 +6,7 @@
 	// Network page (NetworkSplit.dc.html) it shows one connection (only), or
 	// the form that makes one (adding: Add… › Connection to another site).
 	import { api, applyReviewed, changedNote } from './api.js';
-	import { poll } from './poll.js';
+	import { hidden, poll, SLOW_LIMIT } from './poll.js';
 
 	let { readOnly = false, only = '', adding = false, onchange = () => {}, onadded = () => {}, oncancel = () => {} } = $props();
 	let st = $state(null), plan = $state(null), pending = $state(null), busy = $state(false), err = $state(''), formErr = $state('');
@@ -15,13 +15,13 @@
 	let hand = $state({ privateKey: '', address: '', publicKey: '', preshared: '', endpoint: '', allowed: '', keepalive: 25 });
 	let now = $state(Date.now());
 
-	async function load() {
-		try { st = await api.wgConnections(); now = Date.now(); } catch (e) { err = e.message; }
+	async function load(signal) {
+		try { st = await api.wgConnections(signal); now = Date.now(); } catch (e) { err = e.message; }
 	}
 	const pendingKeep = $derived(st?.connections.filter((c) => c.waiting && (!only || c.name === only)) ?? []);
 	const one = $derived(only ? st?.connections.find((c) => c.name === only) : null);
 	const waiting = $derived(pendingKeep.length > 0);
-	$effect(() => poll(load, () => (st?.job || waiting ? 3000 : 30000)));
+	$effect(() => poll(load, () => (st?.job || waiting ? 3000 : 30000), hidden, SLOW_LIMIT));
 	$effect(() => {
 		if (!waiting) return;
 		const t = setInterval(() => (now = Date.now()), 1000);

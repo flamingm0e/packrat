@@ -9,7 +9,7 @@ export const widgetReads = {
 	mon: (s) => api.monitor('live', true, 'cpu', false, s),
 	net: api.throughput,
 	notify: api.notifications,
-	jobs: (s) => api.jobs(undefined, undefined, s),
+	jobs: (s) => api.jobs(undefined, undefined, s, true),
 	docker: api.dockerBrief,
 	maint: api.maintenance,
 	restic: (s) => api.restic(false, s),

@@ -24,6 +24,8 @@ Times are in the NAS's time zone, and the web UI shows every time in it. When th
 
 **Stop managing** waits while one of the pool's jobs is running: cancel it or let it finish first. Jobs that were still waiting are dropped, so they never run next to the old schedule.
 
+**A check that's cut short** by a restart, by a disk that drops out or by a rebuild fails and says so, since the array wasn't checked: run it again. ZFS carries on with a scrub after a restart by itself.
+
 **Read-only mode.** Nothing is scheduled or started. Jobs that are already running are still followed.
 
 ## One job per disk

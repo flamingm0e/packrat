@@ -3,6 +3,7 @@
 	// SystemSystems.dc.html): the systems this NAS can open, the ones that
 	// can open it, a link code for another system, and linking one.
 	import { api, linked } from './api.js';
+	import { visiblePoll } from './poll.js';
 	import Modal from './Modal.svelte';
 	import CopiesAllow from './CopiesAllow.svelte';
 
@@ -12,13 +13,13 @@
 	let v = $state(null), err = $state(''), note = $state(''), busy = $state('');
 	// what linked systems store here (Phase 20)
 	let cps = $state(null), mode = $state('read-only');
-	async function load() {
-		try { v = await api.systems(); err = ''; onchange(v); } catch (e) { err = e.message; }
+	async function load(signal) {
+		try { v = await api.systems(false, signal); err = ''; onchange(v); } catch (e) { err = e.message; }
 		if (linked) return;
-		api.copies().then((x) => (cps = x), () => {});
-		api.authState().then((x) => (mode = x.mode), () => {});
+		api.copies(signal).then((x) => (cps = x), () => {});
+		api.authState(signal).then((x) => (mode = x.mode), () => {});
 	}
-	$effect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); });
+	$effect(() => visiblePoll(load, 30000));
 
 	const COLORS = [1, 2, 3, 4, 5, 6];
 	const accessWord = (a) => (a === 'watch' ? 'Watch only' : 'Full control');

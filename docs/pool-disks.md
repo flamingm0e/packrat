@@ -70,9 +70,9 @@ Open the disk's page (from the Storage page) and press **Replace…**. Use it fo
 1. **How.**
    - **Copy it first** (the old disk still works; recommended): the pool stays fully protected the whole time.
      - ZFS: `zpool replace` with the old disk still in.
-     - mdadm: `mdadm --replace`, which copies the old disk and only then drops it.
+     - mdadm: `mdadm --replace`, which copies the old disk and only then drops it. The job takes the old disk out only when the new one is a working member of the array. If it isn't, the job fails: keep the old disk in place and look at `mdadm --detail`.
      - Btrfs: `btrfs replace start` with the old disk still in; it lets the old disk go when the new one holds its data.
-     - SnapRAID: the new disk is formatted and mounted in a temporary place, the old disk's files are copied with rsync in two passes (the disk leaves the mergerfs pool only for the second, short one), then the disks swap places, `/etc/fstab` and Packrat's record are updated. Parity covers the files meanwhile and nothing needs rebuilding. Files deleted while the first pass runs are fine (the second pass evens it out). If a copy fails, the job says where the new disk is still mounted, so you can unmount it and start again.
+     - SnapRAID: the new disk is formatted and mounted in a temporary place, the old disk's files are copied with rsync in two passes (the disk leaves the mergerfs pool only for the second, short one), then the disks swap places, `/etc/fstab` and Packrat's record are updated. Parity covers the files meanwhile and nothing needs rebuilding. If the disks can't swap places (something has a file open on the old one, say), Packrat goes back: the old disk returns to the pool with all its files, and the job fails and says why. Once the last pass starts, the job can't be canceled. Files deleted while the first pass runs are fine (the second pass evens it out). If a copy fails, the job says where the new disk is still mounted, so you can unmount it and start again.
    - **Rebuild** (the old disk failed or is gone): ZFS resilvers and mdadm rebuilds the new disk from the rest of the pool; SnapRAID rebuilds the disk's files from parity (`snapraid fix`) and then checks them (`snapraid check -a`). Files changed since the last sync can't be rebuilt; the plan says when that was. Parity disks are always rebuilt this way, and their check reads the parity itself (`snapraid -d parity check`).
      - Btrfs: `btrfs replace start -r` reads only from the other copies, not the failing disk; a missing disk is replaced by its device ID.
      - mdadm: you can rebuild onto a new disk while the old one still works only if the array is healthy. In an array that's already degraded, taking a working disk out could lose it, so Packrat asks you to copy instead. A RAID 0 or linear array has no redundancy: its disks can't be replaced.
@@ -98,14 +98,14 @@ What Packrat will run:
   setfattr -n user.mergerfs.branches -v -/mnt/data/disk4 /mnt/media/.mergerfs
   env rsync -aHAX --delete --info=progress2 /mnt/data/disk4/ /mnt/data/.new-disk4/
   umount /mnt/data/.new-disk4
+  rmdir /mnt/data/.new-disk4
   umount /mnt/data/disk4
   mount -t ext4 /dev/disk/by-id/wwn-0x5000dec0de000056-part1 /mnt/data/disk4
-  setfattr -n user.mergerfs.branches -v +>/mnt/data/disk4 /mnt/media/.mergerfs
   ~ /etc/fstab
     - /dev/disk/by-id/wwn-0x5000dec0de000004-part1 /mnt/data/disk4 xfs defaults 0 2
     + /dev/disk/by-id/wwn-0x5000dec0de000056-part1 /mnt/data/disk4 ext4 defaults,nofail 0 0
   ~ pools.toml: /mnt/data/disk4 is now filesystem d72a3556-ce46-49c6-a0ef-de456512712c
-  rmdir /mnt/data/.new-disk4
+  setfattr -n user.mergerfs.branches -v +>/mnt/data/disk4 /mnt/media/.mergerfs
 
   d4           sdc → sdu
   Usable       31.2 GiB → 31.2 GiB

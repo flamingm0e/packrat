@@ -1,5 +1,6 @@
 <script>
 	import { api } from '#lib/api.js';
+	import { hidden, poll } from '#lib/poll.js';
 	import { bytes, pct, healthClass, engineLabel, cap, notMounted, hasBtrfs } from '#lib/format.js';
 	import DiskSquares from '#lib/DiskSquares.svelte';
 	import Unlock from '#lib/Unlock.svelte';
@@ -18,25 +19,19 @@
 	});
 
 
-	async function load() {
+	async function load(signal) {
 		try {
-			const [p, d] = await Promise.all([api.pools(), api.disks()]);
+			const [p, d] = await Promise.all([api.pools(signal), api.disks(signal)]);
 			({ pools } = p); ({ disks } = d); creating = p.creating ?? null;
 			error = '';
 		} catch (e) {
 			error = e.message;
 		}
-		[maint, mode] = await Promise.all([api.maintenance().catch(() => null), api.authState().then((a) => a.mode).catch(() => 'read-only')]);
-		spin = await api.spindown().catch(() => null);
-		enclosure = (await api.enclosure().catch(() => null))?.enclosure ?? null;
+		[maint, mode] = await Promise.all([api.maintenance(signal).catch(() => null), api.authState(signal).then((a) => a.mode).catch(() => 'read-only')]);
+		spin = await api.spindown(signal).catch(() => null);
+		enclosure = (await api.enclosure(signal).catch(() => null))?.enclosure ?? null;
 	}
-	$effect(() => {
-		load();
-		let t;
-		const loop = () => { t = setTimeout(async () => { await load(); loop(); }, maint?.now.length || creating ? 5000 : 30000); };
-		loop();
-		return () => clearTimeout(t);
-	});
+	$effect(() => poll(load, () => (maint?.now.length || creating ? 5000 : 30000), hidden));
 
 	// The pool's main maintenance task (design: Pools.dc.html "Scrub now").
 	const MAIN = { zfs: ['scrub', 'Scrub now', 'Scrubbing'], btrfs: ['scrub', 'Scrub now', 'Scrubbing'], mdadm: ['check', 'Check now', 'Checking'], snapraid: ['sync', 'Sync now', 'Syncing'] };
@@ -129,7 +124,7 @@
 					</div>
 					{/if}
 					<dl class="facts mono">{#each p.facts as f (f.label)}<dt>{f.label}</dt><dd>{f.value}</dd>{/each}</dl>
-					{#if p.locked?.length}<Unlock pool={p} ondone={load} />{/if}
+					{#if p.locked?.length}<Unlock pool={p} ondone={() => load()} />{/if}
 				</div>
 				<div class="right">
 					<DiskSquares pool={p} {disks} {bays} {asleep} labels />
@@ -161,7 +156,7 @@
 					{#if managedOf(p) && p.imported}<a class="small destroy" href="/storage/destroy?pool={encodeURIComponent(p.id)}">Destroy…</a>{/if}
 				</div>
 				{#each (spin?.pools ?? []).filter((x) => x.id === p.id) as sp (sp.id)}
-					<PoolSpindown p={sp} times={spin.times} other={spin.other} syncAt={syncAt(p)} readOnly={mode === 'read-only'} onchange={load} />
+					<PoolSpindown p={sp} times={spin.times} other={spin.other} syncAt={syncAt(p)} readOnly={mode === 'read-only'} onchange={() => load()} />
 				{/each}
 			</article>
 		{/each}

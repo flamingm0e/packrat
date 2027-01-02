@@ -32,16 +32,17 @@ type Step struct {
 	// SnapRAID disk's filesystem UUID in pools.toml), file (write New to
 	// Dir, a file the allowlist names: Debian's contrib sources),
 	// stack-review, stack-file, stack-record, stack-check and stack-wait
-	// (stacks.go), mount, unmount, lines, unlines, pool-record,
+	// (stacks.go), mount, unmount (New: only if that filesystem is there),
+	// pool-branch (Dir, if mounted, into a mergerfs pool), lines, unlines, pool-record,
 	// pool-spindown and pool-forget (poolcreate.go), stack-note, stack-swap, stack-watch and
 	// stack-updated (stackupdate.go; Pool is the stack), plans-gone
 	// (stacks.go).
 	Kind   string   `json:"kind"`
 	Label  string   `json:"label"` // shown in the job's progress list
 	Cmd    []string `json:"cmd,omitempty"`
-	Member string   `json:"member,omitempty"` // expected ZFS by-id member after resilver
+	Member string   `json:"member,omitempty"` // zpool-wait, md-wait: the new disk by id, which must be a working member after
 	MD     string   `json:"md,omitempty"`     // md-wait: kernel name (md127)
-	Old    string   `json:"old,omitempty"`    // fstab: the line to replace; record: the old UUID
+	Old    string   `json:"old,omitempty"`    // fstab: the line to replace; record: the old UUID; md-wait: the disk a copy is made of, by id
 	New    string   `json:"new,omitempty"`    // fstab: its replacement; record: the new UUID
 	Pool   string   `json:"pool,omitempty"`   // record: the pool's ID
 	Dir    string   `json:"dir,omitempty"`    // record: the disk's mount point; stack-file: the file
@@ -72,7 +73,7 @@ func (s Step) Text() string {
 		return "~ pools.toml: " + s.Dir + " is now filesystem " + s.New
 	case "stack-review", "stack-file", "stack-record", "stack-check", "stack-wait", "stack-note", "stack-swap", "stack-watch", "stack-updated":
 		return stackText(s)
-	case "mount", "unmount", "lines", "unlines", "pool-record", "pool-spindown", "pool-forget":
+	case "mount", "unmount", "pool-branch", "lines", "unlines", "pool-record", "pool-spindown", "pool-forget":
 		return createText(s)
 	case "plans-gone":
 		return s.New
@@ -279,7 +280,7 @@ func (r *Runner) diskStart(ctx context.Context, j *Job) error {
 			if err := r.Host.WriteFile(s.Dir, []byte(s.New)); err != nil {
 				return fmt.Errorf("%s: %w", s.Label, err)
 			}
-		case "mount", "unmount", "lines", "unlines", "pool-record", "pool-spindown", "pool-forget":
+		case "mount", "unmount", "pool-branch", "lines", "unlines", "pool-record", "pool-spindown", "pool-forget":
 			if err := r.createStep(ctx, j, s); err != nil {
 				return fmt.Errorf("%s: %w", s.Label, err)
 			}
@@ -427,7 +428,7 @@ func (r *Runner) diskPoll(ctx context.Context, j *Job) error {
 					msg = fmt.Sprintf("%s failed (exit %d): %s; the steps after it didn't run", s.Label, status, last)
 				}
 			}
-			if slices.Contains(s.Cmd, "rsync") && j.Task != "move-stack" {
+			if slices.Contains(s.Cmd, "rsync") && j.Task != "move-stack" && (j.Params["undo"] == "" || !committed(j)) {
 				tmp := strings.TrimSuffix(s.Cmd[len(s.Cmd)-1], "/")
 				msg += ". The new disk is still mounted at " + tmp + ": unmount it (umount " + tmp + ") before trying again"
 			}
@@ -496,6 +497,18 @@ func (r *Runner) diskPoll(ctx context.Context, j *Job) error {
 		if since, err := time.Parse(time.RFC3339, j.Params["md-since"]); j.Params["md-seen"] != "1" && err == nil && r.now().Sub(since) < time.Minute {
 			return nil
 		}
+		// idle is also what follows a disk that failed: only a new disk that
+		// is a working member may let the old one go (#488). Looked at
+		// twice, as the kernel ends a rebuild in steps.
+		if err := r.mdMember(ctx, s); err != nil {
+			if j.Params["md-miss"] == "" {
+				j.Params["md-miss"] = "1"
+				return nil
+			}
+			r.mdKeepOld(ctx, j, s)
+			j.finish(r.now(), Failed, "error", err.Error())
+			return nil
+		}
 		j.logf(r.now(), s.MD+" is idle: "+s.Label+" ended")
 	default:
 		return r.diskNext(ctx, j)
@@ -503,6 +516,57 @@ func (r *Runner) diskPoll(ctx context.Context, j *Job) error {
 	j.Params["at"] = strconv.Itoa(at + 1)
 	delete(j.Params, "undo-tries")
 	return r.diskNext(ctx, j)
+}
+
+// kname is the kernel's name now for a disk or partition by id ("" when it
+// isn't there).
+func (r *Runner) kname(ctx context.Context, id string) string {
+	out, err := r.Host.Run(ctx, "lsblk", "-dno", "KNAME", id)
+	dev := strings.TrimSpace(string(out))
+	if err != nil || strings.ContainsAny(dev, "/ \n") {
+		return ""
+	}
+	return dev
+}
+
+// mdKeepOld takes back mdadm --replace's mark on the old disk after a copy
+// that failed: the kernel would start another copy by itself as soon as a
+// disk is added, before Packrat's retry says which.
+func (r *Runner) mdKeepOld(ctx context.Context, j *Job, s Step) {
+	if s.Old == "" {
+		return
+	}
+	p := "/sys/block/" + s.MD + "/md/dev-" + r.kname(ctx, s.Old) + "/state"
+	if b, err := r.Host.ReadFile(p); err != nil || !strings.Contains(string(b), "want_replacement") {
+		return
+	}
+	if err := r.Host.WriteSys(p, "-want_replacement"); err != nil {
+		j.logf(r.now(), "The old disk is still marked for replacement: "+err.Error())
+	}
+}
+
+// mdMember checks that the disk an md-wait step added is a working member
+// of its array (a job queued before this check names none).
+func (r *Runner) mdMember(ctx context.Context, s Step) error {
+	if s.Member == "" {
+		return nil
+	}
+	fail := func(why string) error {
+		return fmt.Errorf("the new disk (%s) isn't a working member of %s: %s. Keep the old disk where it is, and look at mdadm --detail /dev/%s before going on", path.Base(s.Member), s.MD, why, s.MD)
+	}
+	dev := r.kname(ctx, s.Member)
+	if dev == "" {
+		return fail("it can't be found")
+	}
+	b, err := r.Host.ReadFile("/sys/block/" + s.MD + "/md/dev-" + dev + "/state")
+	if err != nil {
+		return fail("it isn't in the array")
+	}
+	st := strings.TrimSpace(string(b))
+	if f := strings.Split(st, ","); !slices.Contains(f, "in_sync") || slices.Contains(f, "faulty") {
+		return fail("its state is " + st)
+	}
+	return nil
 }
 
 // Missing progress alone is not evidence of a successful replacement.
@@ -560,6 +624,9 @@ func (r *Runner) swapFstab(j *Job, s Step) error {
 			lines[i] = s.New
 			n++
 		}
+	}
+	if n == 0 && slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) == strings.TrimSpace(s.New) }) {
+		return nil // done already, or never changed (the way back)
 	}
 	if n != 1 {
 		return fmt.Errorf("/etc/fstab: expected the line %q once, found it %d times; left as it is", s.Old, n)

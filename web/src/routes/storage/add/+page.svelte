@@ -1,6 +1,7 @@
 <script>
 	// Add a disk to a managed pool (design: DiskAdd.dc.html, PhoneDiskAdd.dc.html).
 	import { page } from '$app/state';
+	import { watchJob } from '#lib/watchJob.js';
 	import { api } from '#lib/api.js';
 	import { bytes } from '#lib/format.js';
 
@@ -70,16 +71,14 @@
 		applying = true; result = null;
 		try {
 			result = await api.applyPoolDisks({ ...planned, revision: plan.revision });
-			if (result.ok && result.plan.job_id) follow(result.plan.job_id);
+			if (result.ok && result.plan.job_id) jobId = result.plan.job_id;
 		} catch (e) {
 			result = { ok: false, log: [], error: e.message };
 		}
 		applying = false;
 	}
-	async function follow(id) {
-		job = await api.job(id).catch(() => null);
-		if (job && (job.state === 'running' || job.state === 'waiting')) setTimeout(() => follow(id), 3000);
-	}
+	let jobId = $state(0);
+	$effect(() => { if (jobId) return watchJob(jobId, api.job, (j) => (job = j)); });
 	const STEPS = ['What for', 'Disk', 'Review'];
 	function go(s) { step = s; typed = ''; window.scrollTo?.({ top: 0 }); }
 </script>

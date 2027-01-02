@@ -67,6 +67,22 @@ func (m *Manager) Ls(ctx context.Context, remote, p string) ([]Entry, error) {
 	return m.ls(ctx, remote, p, false)
 }
 
+// IsDir reports whether p on a remote is a folder, hidden names included;
+// an error when that can't be told.
+func (m *Manager) IsDir(ctx context.Context, remote, p string) (bool, error) {
+	dir, name := path.Split(strings.Trim(p, "/"))
+	es, err := m.ls(ctx, remote, dir, true)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range es {
+		if e.Name == name {
+			return e.Dir, nil
+		}
+	}
+	return false, fmt.Errorf("%s isn't there", p)
+}
+
 // ls lists a folder; hidden: with the names starting with "." (Files
 // hides them; an upload's checks need them, #177).
 func (m *Manager) ls(ctx context.Context, remote, p string, hidden bool) ([]Entry, error) {

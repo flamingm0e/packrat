@@ -8,7 +8,7 @@
 	// for a sign-in first (Phase 25; design canvas/proxy-signin).
 	import LogLink from '#lib/LogLink.svelte';
 	import { api, applyReviewed, changedNote, apiPath } from './api.js';
-	import { poll } from './poll.js';
+	import { hidden, poll, SLOW_LIMIT } from './poll.js';
 	import ProxyRule from './ProxyRule.svelte';
 	import ProxySignin from './ProxySignin.svelte';
 	import { noRule, ruleOf, ruleQuery, ruleReady, ruleFlags, whoText } from './proxysignin.js';
@@ -21,10 +21,10 @@
 	let rule = $state(noRule()), eRule = $state(noRule()), was = $state(''), signinForm = $state(null);
 	let dnsEdit = $state(false), dnsProvider = $state('cloudflare'), dnsToken = $state(''), dnsSame = $state(false);
 
-	async function load() {
-		try { px = await api.proxy(); } catch (e) { err = e.message; }
+	async function load(signal) {
+		try { px = await api.proxy(signal); } catch (e) { err = e.message; }
 	}
-	$effect(() => poll(load, () => (px?.job || px?.routes?.some((r) => r.issuing) ? 3000 : 30000)));
+	$effect(() => poll(load, () => (px?.job || px?.routes?.some((r) => r.issuing) ? 3000 : 30000), hidden, SLOW_LIMIT));
 
 	const target = $derived(to === '__other' ? other.trim() : to);
 	const holders = $derived.by(() => {

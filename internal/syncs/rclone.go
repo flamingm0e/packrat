@@ -196,7 +196,7 @@ func (m *Manager) planRclone(ctx context.Context, q Request, cfg *config.Syncs, 
 	}
 	i := slices.IndexFunc(cfg.Rclone, func(x config.RcloneJob) bool { return x.Name == j.Name })
 	wasFS := ""
-	if i >= 0 && q.Action == "set" && cfg.Rclone[i].MirrorSource() == j.MirrorSource() {
+	if i >= 0 && q.Action == "set" && cfg.Rclone[i].Guarded() == j.Guarded() {
 		wasFS = cfg.Rclone[i].SourceFS
 	}
 	if err := m.reviewMirror(ctx, &j, wasFS, pl); err != nil {
@@ -250,16 +250,33 @@ func (m *Manager) planRclone(ctx context.Context, q Request, cfg *config.Syncs, 
 
 // reviewMirror records the filesystem of the folder a sync or bisync
 // mirrors from here, so a run never takes an unmounted disk's empty
-// folder for the real one and deletes the other copy (#386).
+// folder for the real one and deletes the other copy (#386); and of the
+// folder a copy or sync writes to here (#490).
 func (m *Manager) reviewMirror(ctx context.Context, j *config.RcloneJob, was string, pl *Plan) error {
 	j.SourceFS = ""
 	src := j.MirrorSource()
 	if src == "" {
+		if to := j.Guarded(); to != "" {
+			id, warn, err := m.reviewDest(ctx, to, was)
+			if err != nil {
+				return err
+			}
+			if j.SourceFS = id; warn != "" {
+				pl.Warnings = append(pl.Warnings, warn)
+			}
+		}
 		return nil
 	}
 	if _, err := m.Host.ModTime(src); err != nil {
 		if j.Mode == "bisync" && was == "" {
 			return nil // its first run may make the folder; the run after records it
+		}
+		if j.Mode == "bisync" {
+			// not made yet, and its filesystem is there
+			if m.nearestMounted(ctx, src, was) {
+				j.SourceFS = was
+				return nil
+			}
 		}
 		if was != "" {
 			j.SourceFS = was
@@ -283,9 +300,13 @@ func (m *Manager) reviewMirror(ctx context.Context, j *config.RcloneJob, was str
 // still on the filesystem recorded for it. A job with none (saved before
 // this check, or whose folder was renamed) gets it recorded.
 func (m *Manager) checkMirror(j config.RcloneJob, first bool) error {
-	src := j.MirrorSource()
+	src := j.Guarded()
 	if src == "" {
 		return nil
+	}
+	at := src
+	if j.MirrorSource() == "" {
+		at = m.nearest(src) // the first run may make the folder
 	}
 	if first && j.Mode == "bisync" && j.SourceFS == "" {
 		if _, err := m.Host.ModTime(src); err != nil {
@@ -294,7 +315,7 @@ func (m *Manager) checkMirror(j config.RcloneJob, first bool) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	id, err := mounts.Check(ctx, m.Host, src, j.SourceFS)
+	id, err := mounts.Check(ctx, m.Host, at, j.SourceFS)
 	if err != nil {
 		return inputErr("%v. Nothing was synced", err)
 	}
@@ -303,13 +324,35 @@ func (m *Manager) checkMirror(j config.RcloneJob, first bool) error {
 	}
 	return m.Store.UpdateSyncs(func(cfg *config.Syncs) (bool, error) {
 		for i, x := range cfg.Rclone {
-			if x.Name == j.Name && x.SourceFS == "" && x.MirrorSource() == src {
+			if x.Name == j.Name && x.SourceFS == "" && x.Guarded() == src {
 				cfg.Rclone[i].SourceFS = id
 				return true, nil
 			}
 		}
 		return false, nil
 	})
+}
+
+// nearest is p, or the nearest folder above it that exists.
+func (m *Manager) nearest(p string) string {
+	return mounts.Nearest(func(d string) bool { _, err := m.Host.ModTime(d); return err == nil }, p)
+}
+
+// nearestMounted: the filesystem was holds p, or the folder p will be made in.
+func (m *Manager) nearestMounted(ctx context.Context, p, was string) bool {
+	_, err := mounts.Check(ctx, m.Host, m.nearest(p), was)
+	return err == nil
+}
+
+// reviewDest finds the filesystem a run will write to in the folder p
+// (#490): what to record, and a warning when that needs a look. was is
+// what's recorded now.
+func (m *Manager) reviewDest(ctx context.Context, p, was string) (string, string, error) {
+	id, warn, err := mounts.Review(ctx, m.Host, m.nearest(p), was)
+	if err != nil {
+		return "", "", inputErr("%v", err)
+	}
+	return id, warn, nil
 }
 
 func sortedKeys(m map[string]bool) []string {

@@ -344,7 +344,9 @@ func ls(r *os.Root, p string) (*Resp, error) {
 // under .recycle), keeping their folders, instead of deleting them. A
 // file on a dataset inside the share can't be moved there (a move between
 // datasets is a copy): it goes to the same bin folder at the top of its
-// own dataset (owner, 2026-12-19), kept and emptied the same way.
+// own dataset (owner, 2026-12-19), kept and emptied the same way. A bin
+// folder is made only for what goes into it: an empty one would be listed
+// as a delete of nothing (#483).
 func trash(r *os.Root, q Req) (*Resp, error) {
 	bin, err := clean(q.Recycle)
 	if err != nil || !strings.HasPrefix(bin, ".recycle/") {
@@ -363,32 +365,34 @@ func trash(r *os.Root, q Req) (*Resp, error) {
 		bins[top] = b
 		return b, nil
 	}
-	shareBin, err := binIn(".")
-	if err != nil {
-		return nil, err
-	}
 	// what went into each bin, recorded there for the recycle bin's list
 	moved := map[string][]string{}
 	defer func() {
 		for b, items := range moved {
 			writeManifest(r, b, items)
 		}
+		for _, b := range bins {
+			if len(moved[b]) == 0 { // the delete failed
+				removeEmpty(r, b)
+			}
+		}
 	}()
 	shareDev, err := devOf(r, ".")
 	if err != nil {
 		return nil, err
 	}
-	n := 0
+	n, used := 0, "" // used: the share's bin if anything went there, else the first dataset's
 	for _, p := range q.Paths {
 		p, err := clean(p)
 		if err != nil || p == "." {
-			return &Resp{Done: n, Recycle: shareBin}, fmt.Errorf("%w: %q", errInvalid, p)
+			return &Resp{Done: n, Recycle: used}, fmt.Errorf("%w: %q", errInvalid, p)
 		}
 		// on another dataset than the share's folder: straight to that
 		// dataset's bin, leaving no empty folders in the share's
+		shareBin := ""
 		if dp, derr := devOf(r, p); derr == nil && dp != shareDev {
 			err = syscall.EXDEV
-		} else {
+		} else if shareBin, err = binIn("."); err == nil {
 			err = trashIn(r, p, shareBin, ".")
 		}
 		if errors.Is(err, syscall.EXDEV) {
@@ -405,17 +409,37 @@ func trash(r *os.Root, q Req) (*Resp, error) {
 					err = berr
 				} else if err = trashIn(r, p, b, top); err == nil {
 					moved[b] = append(moved[b], strings.TrimPrefix(p, top+"/"))
+					if used == "" {
+						used = b
+					}
 				}
 			}
 		} else if err == nil {
 			moved[shareBin] = append(moved[shareBin], p)
+			used = shareBin
 		}
 		if err != nil {
-			return &Resp{Done: n, Recycle: shareBin}, err
+			return &Resp{Done: n, Recycle: used}, err
 		}
 		n++
 	}
-	return &Resp{Done: n, Recycle: shareBin}, nil
+	return &Resp{Done: n, Recycle: used}, nil
+}
+
+// removeEmpty removes the folder dir if it holds nothing but empty folders
+// (which go too, as far as it gets); a file in it stays, and its folders.
+func removeEmpty(r *os.Root, dir string) {
+	names, err := readNames(r, dir)
+	if err != nil {
+		return
+	}
+	for _, n := range names {
+		if fi, err := r.Lstat(path.Join(dir, n)); err != nil || !fi.IsDir() {
+			return
+		}
+		removeEmpty(r, path.Join(dir, n))
+	}
+	r.Remove(dir) //nolint:errcheck // not empty: it stays
 }
 
 // newBin makes a delete's recycle folder, new: two deletes in the same

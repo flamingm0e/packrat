@@ -6,7 +6,7 @@
 	import { page } from '$app/state';
 	import { tick, untrack } from 'svelte';
 	import { api, logsDownloadURL } from '#lib/api.js';
-	import { poll } from '#lib/poll.js';
+	import { poll, SLOW_LIMIT } from '#lib/poll.js';
 	import { LEVELS, TIMES, around, fresh, fromURL, toCommand, toQuery, toURL } from '#lib/logs.js';
 	import Modal from '#lib/Modal.svelte';
 
@@ -64,11 +64,11 @@
 	const canFollow = (q) => q.time !== 'before' && !(q.time === 'range' && q.until);
 	$effect(() => {
 		if (!follow) return;
-		return poll(async () => {
+		return poll(async (signal) => {
 			const q = f, mine = asked;
 			const since = lines[0]?.time;
 			try {
-				const r = await api.logs({ ...toQuery(q, Date.now()), ...(since ? { since } : {}), limit: 1000 });
+				const r = await api.logs({ ...toQuery(q, Date.now()), ...(since ? { since } : {}), limit: 1000 }, signal);
 				if (q !== f || asked !== mine || !follow) return;
 				error = '';
 				// more than fit in one answer: start again from the newest
@@ -79,7 +79,7 @@
 					lines = all.slice(0, KEEP);
 				}
 			} catch (e) { error = e.message; }
-		}, () => 2000, () => loading || document.hidden);
+		}, () => 2000, () => loading || document.hidden, SLOW_LIMIT);
 	});
 
 	async function showOlder() {

@@ -176,17 +176,18 @@
 		busy = false;
 		setTimeout(load, 2500);
 	}
+	let actErr = $state(''); // why Keep or Undo failed: apart from error, which each load clears (#496)
 	async function keep() {
-		busy = true;
+		busy = true; actErr = '';
 		// the token when this browser applied the change; otherwise the
 		// session (logged in at the address the NAS answers on now)
-		try { await (token ? api.confirmNetwork(token) : api.keepNetwork()); token = ''; sessionStorage.removeItem('packrat-net-token'); } catch (e) { error = e.message; }
+		try { await (token ? api.confirmNetwork(token) : api.keepNetwork()); token = ''; sessionStorage.removeItem('packrat-net-token'); } catch (e) { actErr = `The change couldn't be kept: ${e.message}`; }
 		busy = false;
 		await load(); pick(sel);
 	}
 	async function undo() {
-		busy = true;
-		try { await api.undoNetwork(); } catch (e) { error = e.message; }
+		busy = true; actErr = '';
+		try { await api.undoNetwork(); } catch (e) { actErr = `The change couldn't be undone: ${e.message}`; }
 		busy = false;
 		await load(); pick(sel);
 	}
@@ -365,6 +366,7 @@
 		<button class="primary" aria-expanded={show === 'add'} onclick={() => choose('add')}>Add…</button>
 	</header>
 	{#if error}<div class="banner err" role="alert">{error}</div>{/if}
+	{#if actErr}<div class="banner err" role="alert">{actErr}</div>{/if}
 	{#if ov && !ov.handled}<div class="banner warn" role="status">{ov.why}</div>{/if}
 	{#if wgPeer && show !== 'wg'}<div class="banner info" role="status"><span style="flex: 1">{wgPeer.name} is added, and its config is shown only once: get it before you leave this page.</span><button class="btn" onclick={() => choose('wg')}>Open WireGuard server</button></div>{/if}
 

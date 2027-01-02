@@ -6,17 +6,17 @@
 	// network's routes and DNS, the peers, leave, remove.
 	import LogLink from '#lib/LogLink.svelte';
 	import { api, applyReviewed, changedNote } from './api.js';
-	import { poll } from './poll.js';
+	import { hidden, poll, SLOW_LIMIT } from './poll.js';
 
 	let { readOnly = false, joining = false, onchange = () => {} } = $props();
 	let zt = $state(null), plan = $state(null), busy = $state(false), err = $state(''), copied = $state(false);
 	// the join form (setup's too): the network, its routes (on) and DNS (off)
 	let nwid = $state(''), routes = $state(true), dns = $state(false), adding = $state(joining), afterSetup = $state(null);
 
-	async function load() {
+	async function load(signal) {
 		try {
 			const was = zt;
-			zt = await api.zerotier();
+			zt = await api.zerotier(signal);
 			// setup's job ended: join the network, as reviewed (its plan's
 			// "then"), only once that job is done; canceled or failed, the
 			// join is dropped
@@ -38,7 +38,7 @@
 		} catch (e) { err = e.message; }
 	}
 	const waiting = $derived(zt?.networks?.some((n) => n.status !== 'OK'));
-	$effect(() => poll(load, () => (zt?.job || waiting ? 3000 : 30000)));
+	$effect(() => poll(load, () => (zt?.job || waiting ? 3000 : 30000), () => hidden() && !afterSetup, SLOW_LIMIT));
 
 	const form = () => ({ network: nwid.trim().toLowerCase() || undefined, routes, dns });
 	async function review(action, extra = {}) {

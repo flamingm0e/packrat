@@ -5,7 +5,7 @@
 	// agent and runs it), whether it reaches the hub, and the pools it
 	// reports.
 	import { api, applyReviewed, changedNote } from './api.js';
-	import { poll } from './poll.js';
+	import { hidden, poll } from './poll.js';
 
 	let { readOnly = false, onchange = () => {} } = $props();
 	let bz = $state(null), form = $state(null), plan = $state(null), log = $state(null);
@@ -16,7 +16,7 @@
 	async function load(signal) {
 		try { bz = await api.beszel(signal); onchange(bz); } catch (e) { err = e.message; }
 	}
-	$effect(() => poll(load, () => (bz?.job || (bz?.configured && bz.state !== 'connected') ? 3000 : 30000)));
+	$effect(() => poll(load, () => (bz?.job || (bz?.configured && bz.state !== 'connected') ? 3000 : 30000), hidden));
 
 	const host = (u) => (u ?? '').replace(/^https?:\/\//, '');
 	const down = $derived(bz?.configured && !bz.job && bz.state === 'down');

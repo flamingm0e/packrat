@@ -3,26 +3,21 @@
 	// jobs running now (design: Maintenance.dc.html with jobsPage, owner
 	// 2026-12-06). Every job's log and history are on the Jobs page.
 	import { api } from '#lib/api.js';
+	import { hidden, poll } from '#lib/poll.js';
 
 	let ov = $state(null), error = $state(''), mode = $state('read-only'), busy = $state(''), note = $state('');
 
 
-	async function load() {
+	async function load(signal) {
 		try {
-			const [o, a] = await Promise.all([api.maintenance(), api.authState()]);
+			const [o, a] = await Promise.all([api.maintenance(signal), api.authState(signal)]);
 			ov = o; mode = a.mode; error = '';
 
 		} catch (e) {
 			error = e.message;
 		}
 	}
-	$effect(() => {
-		load();
-		let t;
-		const loop = () => { t = setTimeout(async () => { await load(); loop(); }, ov?.now.length ? 4000 : 30000); };
-		loop();
-		return () => clearTimeout(t);
-	});
+	$effect(() => poll(load, () => (ov?.now.length ? 4000 : 30000), hidden));
 
 	const readOnly = $derived(mode === 'read-only');
 	$effect(() => {
