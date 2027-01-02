@@ -74,7 +74,7 @@ A mounted single disk shows under **Single disks** on the Storage page, and unde
 
 Pause any enabled rsync or rclone jobs and restic plans using this disk (a plan that backs it up, or whose repository is on it), and wait for active transfers and backups to finish before unmounting: Packrat refuses until then.
 
-**Unmount…** on its page (or `pkr disk unmount /mnt/disk/scratch`) unmounts it and removes its fstab line; nothing on the disk changes, and the empty mount point stays. The disk shows as Unassigned again, ready to unplug, mount again or use in a pool. Packrat refuses while a share is on it (stop sharing it first) or a stack it manages has its folder there (stop it and stop managing it first), and `umount` refuses while something has files open there.
+**Unmount…** on its page (or `pkr disk unmount /mnt/disk/scratch`) unmounts it and removes its fstab line; nothing on the disk changes, and the empty mount point stays. The disk shows as Unassigned again, ready to unplug, mount again or use in a pool. Packrat refuses while a share is on it (stop sharing it first) or a stack it manages has its folder there (stop it and stop managing it first), and `umount` refuses while something has files open there. It also refuses while a running container has a folder of the disk mounted, and names it, or when Docker can't be asked.
 
 ## Screenshots
 

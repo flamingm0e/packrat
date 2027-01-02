@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"packrat/internal/config"
+	"packrat/internal/files"
 	plans "packrat/internal/gone"
 	"packrat/internal/platform"
 	"packrat/internal/sys"
@@ -29,7 +30,8 @@ type Step struct {
 	// Kind: unit (a command in a transient systemd unit, followed until it
 	// ends), run (a quick command), md-wait (until an md array's resync,
 	// recovery or reshape ends), fstab (replace one line), record (a
-	// SnapRAID disk's filesystem UUID in pools.toml), file (write New to
+	// SnapRAID disk's filesystem UUID in pools.toml), rebuilt (its rebuild
+	// from parity ended well), file (write New to
 	// Dir, a file the allowlist names: Debian's contrib sources),
 	// stack-review, stack-file, stack-record, stack-check and stack-wait
 	// (stacks.go), mount, unmount (New: only if that filesystem is there),
@@ -46,6 +48,9 @@ type Step struct {
 	New    string   `json:"new,omitempty"`    // fstab: its replacement; record: the new UUID
 	Pool   string   `json:"pool,omitempty"`   // record: the pool's ID
 	Dir    string   `json:"dir,omitempty"`    // record: the disk's mount point; stack-file: the file
+	// Real: paths of a unit's command that must have no symbolic link in
+	// them, looked at right before it starts (Copy to… with a remote)
+	Real []RealPath `json:"real,omitempty"`
 	// a stack's move (stacks.go); stack-check: Old is the folder it left
 	File     *StackFile   `json:"file,omitempty"`
 	Record   *StackRecord `json:"record,omitempty"`
@@ -56,6 +61,12 @@ type Step struct {
 	Lines  *FileLines          `json:"lines,omitempty"`
 	Create *config.ManagedPool `json:"create,omitempty"`
 	After  int                 `json:"after,omitempty"` // pool-spindown: idle minutes
+}
+
+// RealPath is a path in a place: Root may be reached by links, Path not.
+type RealPath struct {
+	Root string `json:"root"`
+	Path string `json:"path"`
 }
 
 // Text is how a step reads in a plan and in the job's commands.
@@ -69,6 +80,8 @@ func (s Step) Text() string {
 		return "# follow zpool status " + s.Pool + " until the resilver ends"
 	case "fstab":
 		return "~ /etc/fstab\n  - " + s.Old + "\n  + " + s.New
+	case "rebuilt":
+		return "~ pools.toml: the disk at " + s.Dir + " is rebuilt"
 	case "record":
 		return "~ pools.toml: " + s.Dir + " is now filesystem " + s.New
 	case "stack-review", "stack-file", "stack-record", "stack-check", "stack-wait", "stack-note", "stack-swap", "stack-watch", "stack-updated":
@@ -229,6 +242,11 @@ func (r *Runner) diskStart(ctx context.Context, j *Job) error {
 			if j.Task == "install-tools" && len(s.Cmd) > 0 && s.Cmd[0] == "snapraid" {
 				return inputErr("review this legacy SnapRAID conversion again to apply the sync guard")
 			}
+			for _, p := range s.Real {
+				if err := files.NoLinks(p.Root, p.Path); err != nil {
+					return err
+				}
+			}
 			j.Unit = sys.JobUnit(j.ID, unitStep(j, at))
 			j.logf(r.now(), "$ "+strings.Join(s.Cmd, " ")+"   (unit "+j.Unit+")")
 			args := sys.JobUnitArgs(j.Unit, unitDesc(fmt.Sprintf("Packrat job %d: %s", j.ID, s.Label)), s.Cmd)
@@ -243,7 +261,7 @@ func (r *Runner) diskStart(ctx context.Context, j *Job) error {
 			}
 			defer func() { j.Launching = "" }()
 			if _, err := r.Host.Run(ctx, "systemd-run", args...); err != nil {
-				if loaded, _ := r.unitLoaded(ctx, j.Unit); !loaded {
+				if !r.followable(ctx, j.Unit) {
 					return err
 				}
 				j.logf(r.now(), j.Unit+" is already running: following it")
@@ -271,6 +289,11 @@ func (r *Runner) diskStart(ctx context.Context, j *Job) error {
 			if err := r.swapFstab(j, s); err != nil {
 				return err
 			}
+		case "rebuilt":
+			if err := r.rebuilt(s.Pool, s.Dir); err != nil {
+				return err
+			}
+			j.logf(r.now(), s.Text())
 		case "record":
 			if err := r.swapRecord(j, s); err != nil {
 				return err
@@ -641,6 +664,63 @@ func (r *Runner) swapFstab(j *Job, s Step) error {
 	}
 	_, err = r.Host.Run(context.Background(), "systemctl", "daemon-reload")
 	return err
+}
+
+// rebuilt clears the mark of an unfinished rebuild: at dir, or "" for
+// every disk of the pool.
+func (r *Runner) rebuilt(pool, dir string) error {
+	ps, err := r.Config.Pools()
+	if err != nil {
+		return err
+	}
+	for _, p := range ps {
+		if p.ID != pool {
+			continue
+		}
+		had := false
+		for i := range p.Disks {
+			if p.Disks[i].Rebuilding && (dir == "" || p.Disks[i].Dir == dir) {
+				p.Disks[i].Rebuilding, had = false, true
+			}
+		}
+		if had {
+			return r.Config.SavePool(p)
+		}
+	}
+	return nil
+}
+
+// forcedClear clears the marks once a sync that was asked for anyway has
+// found the parity current, or made it so: the owner said the disks are
+// complete.
+func (r *Runner) forcedClear(j *Job, now time.Time) {
+	if !j.Force || r.Config == nil {
+		return
+	}
+	if err := r.rebuilt(j.Pool, ""); err != nil {
+		j.logf(now, "couldn't record that the disks are rebuilt: "+err.Error())
+	}
+}
+
+// unrebuilt says which disk's rebuild from parity didn't finish ("" none).
+// A sync would make the parity match the disk as it is, and then the files
+// not yet rebuilt are gone for good.
+func (r *Runner) unrebuilt(j *Job) (string, error) {
+	if r.Config == nil {
+		return "", nil
+	}
+	ps, err := r.Config.Pools()
+	if err != nil {
+		return "", err
+	}
+	for _, p := range ps {
+		for _, d := range p.Disks {
+			if p.ID == j.Pool && d.Rebuilding {
+				return fmt.Sprintf("Skipped by the guard: the rebuild of %s (%s) from parity didn't finish, and a sync now would lose the files it hasn't brought back. Rebuild it again (snapraid fix), or sync anyway if it's complete", d.Label, d.Dir), nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // swapRecord points a SnapRAID disk's record at its new filesystem, so

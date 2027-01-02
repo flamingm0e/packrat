@@ -1335,7 +1335,7 @@ func main() {
 	case "pangolin log":
 		err = cmdPangolinLog(c, out)
 	case "pangolin connect", "pangolin take-over", "pangolin update", "pangolin restart", "pangolin disconnect", "pangolin key", "pangolin publish", "pangolin edit", "pangolin unpublish":
-		err = cmdPangolinChange(c, out, at(args, 1), at(args, 2), *nf.to, pgf, po, *mf.wait)
+		err = cmdPangolinChange(c, out, at(args, 1), at(args, 2), *nf.to, pgf.with(uf.set["https"]), po, *mf.wait)
 	case "firewall on", "firewall off", "firewall keep", "firewall set":
 		err = cmdFirewallChange(c, out, at(args, 1), *lanOnly, *anyone, po)
 	case "group list", "groups list", "group ls", "groups":
@@ -2397,6 +2397,16 @@ func noDryRun(args []string, probe bool) string {
 		// linked systems (#317): each changes a link at once, here or there
 		"systems code", "systems link", "systems set", "systems remove", "systems allow", "systems revoke":
 		return two
+	case "files edit":
+		return two
+	case "stack auto-update", "stack check":
+		if a := at(args, len(args)-1); len(args) > 3 && (a == "on" || a == "off") {
+			return two
+		}
+	case "backup coverage":
+		if a := at(args, 2); a == "needed" || a == "offsite" {
+			return "backup coverage " + a
+		}
 	case "files bin":
 		if a := at(args, 2); a == "restore" || a == "rm" || a == "delete" {
 			return "files bin " + a

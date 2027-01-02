@@ -121,6 +121,16 @@ func whyStays(ctx context.Context, q ScanReq, src string) (string, *copyScan, er
 	} else if err != nil {
 		return "", nil, err
 	}
+	// the same thing under another path (a bind mount, a disk of a mergerfs
+	// pool): all of it is "there", and its only copy would be deleted
+	if sameThing(src, path.Join(q.Dst, path.Base(src)), fi) {
+		return "it's the same file or folder there, reached another way", nil, nil
+	}
+	for p := path.Clean(q.Dst); fi.IsDir() && p != "/" && p != "."; p = path.Dir(p) {
+		if sameThing(src, p, fi) {
+			return "the destination is inside it, reached another way", nil, nil
+		}
+	}
 	after := !q.Since.IsZero()
 	if after {
 		q.Replace = "" // what was to be replaced has been
@@ -161,6 +171,40 @@ func whyStays(ctx context.Context, q ScanReq, src string) (string, *copyScan, er
 		return plural(s.newFiles+s.newDirs, "file or folder of it isn't", "files and folders of it aren't") + " there", s, nil
 	}
 	return "", s, nil
+}
+
+// sameThing reports whether two paths are one file or folder: the same
+// inode, or one is on a disk of a mergerfs pool and the other is the pool's.
+func sameThing(src, dst string, fi fs.FileInfo) bool {
+	di, err := os.Lstat(dst)
+	if err != nil {
+		return false
+	}
+	if os.SameFile(fi, di) {
+		return true
+	}
+	under := func(pooled, other string) bool {
+		for _, p := range mergerPaths(pooled) {
+			if pi, err := os.Lstat(p); err == nil {
+				if oi, err := os.Lstat(other); err == nil && os.SameFile(pi, oi) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return under(dst, src) || under(src, dst)
+}
+
+// mergerPaths are where a path of a mergerfs pool is on its disks (none for
+// any other path). Tests stand in their own.
+var mergerPaths = func(p string) []string {
+	b := make([]byte, 1<<16)
+	n, err := unix.Lgetxattr(p, "user.mergerfs.allpaths", b)
+	if err != nil || n == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimRight(string(b[:n]), "\x00"), "\x00")
 }
 
 func (s *copyScan) result(stays []string) *ScanRes {

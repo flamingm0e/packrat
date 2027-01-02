@@ -4035,7 +4035,7 @@ components:
             key: { type: string, description: "S3 secret key, B2 application key, or a REST server's password; never returned" }
             cacert_pem: { type: string, description: "rest: the server's own certificate (PEM, 64 KiB at most), for repo.cacert; empty keeps the saved one" }
             no_login: { type: boolean, description: "rest: connect without a login, dropping a saved one; not with key_id and key. A saved login is only sent to the server (scheme, host and port) it was given for" }
-            region: { type: string, description: "S3 region (optional)" }
+            region: { type: string, description: "S3 region (optional); empty keeps the saved one, none removes it" }
             match: { type: string, description: "create: when the repository doesn't exist yet, make it to match this one (restic init --copy-chunker-params), so a second copy of it stores what snapshots share once (Phase 24)" }
             existing: { type: boolean, description: "Only open a repository that is there, with its password; never make one" }
             trust_key: { type: string, description: "ssh: the fingerprint (SHA256:…) of the machine's host key the user checked. The plan's host_keys lists what an unknown machine shows, and public_key is Packrat's own, for its authorized_keys" }
@@ -4073,6 +4073,7 @@ components:
                   plans: { type: array, items: { type: string }, description: "The plans that use it" }
                   settings: { type: boolean, description: "This NAS's settings are backed up to it (GET /api/v1/settings-backup)" }
                   last_check: { type: object, properties: { id: { type: integer }, state: { type: string }, outcome: { type: string }, result: { type: string }, finished: { type: string, format: date-time } } }
+                  region: { type: string, description: "The saved S3 region" }
                   last_prune: { type: string, format: date-time }
                   next_check: { type: string, format: date-time, description: "Weekly (Sunday 05:00) for a repository an enabled plan uses, not on an append-only server" }
         plans:

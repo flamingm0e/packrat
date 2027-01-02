@@ -237,8 +237,9 @@ type Throttle struct {
 }
 
 type fails struct {
-	n        int // failures
-	inflight int // attempts started and not yet decided
+	n        int            // failures
+	by       map[string]int // of them, for whom (For)
+	inflight int            // attempts started and not yet decided
 	until    time.Time
 	last     time.Time
 }
@@ -248,8 +249,14 @@ type fails struct {
 type Attempt struct {
 	t    *Throttle
 	key  string
+	who  string
 	done bool
 }
+
+// For says whose sign-in the attempt is. A success then forgets only that
+// account's failures: signing in as oneself between guesses at another
+// account doesn't start the count again.
+func (a *Attempt) For(who string) *Attempt { a.who = who; return a }
 
 // maxThrottled bounds the table of addresses with failed logins.
 const maxThrottled = 16384
@@ -322,6 +329,10 @@ func (a *Attempt) end(fn func(f *fails)) {
 func (a *Attempt) Fail(now time.Time) {
 	a.end(func(f *fails) {
 		f.n++
+		if f.by == nil {
+			f.by = map[string]int{}
+		}
+		f.by[a.who]++
 		f.last = now
 		if f.n >= 5 {
 			f.until = now.Add(min(time.Duration(1<<min(f.n-5, 10))*time.Second, 15*time.Minute))
@@ -329,9 +340,16 @@ func (a *Attempt) Fail(now time.Time) {
 	})
 }
 
-// OK records a success: the address's failures are forgotten.
+// OK records a success: the address's failures for this account are
+// forgotten.
 func (a *Attempt) OK() {
-	a.end(func(f *fails) { f.n, f.until = 0, time.Time{} })
+	a.end(func(f *fails) {
+		f.n -= f.by[a.who]
+		delete(f.by, a.who)
+		if f.n < 5 {
+			f.until = time.Time{}
+		}
+	})
 }
 
 // Drop ends the attempt without counting it either way.

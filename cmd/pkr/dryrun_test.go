@@ -17,10 +17,17 @@ func TestNoDryRun(t *testing.T) {
 		{[]string{"user", "webdav", "list"}, false, ""},
 		{[]string{"pool", "scan"}, false, ""},
 		{[]string{"pool", "scan"}, true, "pool scan --probe"},
-		{[]string{"pool", "create", "tank"}, false, ""},                // plans first
-		{[]string{"apps", "add"}, false, ""},                           // honors --dry-run
-		{[]string{"stack", "start", "media"}, false, ""},               // plans first
-		{[]string{"files", "ls", "photos"}, false, ""},                 // reads
+		{[]string{"pool", "create", "tank"}, false, ""},  // plans first
+		{[]string{"apps", "add"}, false, ""},             // honors --dry-run
+		{[]string{"stack", "start", "media"}, false, ""}, // plans first
+		{[]string{"files", "ls", "photos"}, false, ""},   // reads
+		{[]string{"files", "edit", "docs:a.txt"}, false, "files edit"},
+		{[]string{"stack", "auto-update", "web", "on"}, false, "stack auto-update"},
+		{[]string{"stack", "check", "daily", "off"}, false, "stack check"},
+		{[]string{"stack", "check"}, false, ""}, // only looks
+		{[]string{"backup", "coverage", "needed", "media", "no"}, false, "backup coverage needed"},
+		{[]string{"backup", "coverage", "offsite", "b2", "yes"}, false, "backup coverage offsite"},
+		{[]string{"backup", "coverage", "show", "media"}, false, ""},
 		{[]string{"remote", "remove", "demo"}, false, "remote remove"}, // #304
 		{[]string{"remote", "unmount", "demo"}, false, "remote unmount"},
 		{[]string{"remote", "add", "demo", "local"}, false, "remote add"},

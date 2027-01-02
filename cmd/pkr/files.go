@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"packrat/internal/api"
@@ -252,7 +253,11 @@ func cmdFiles(c *client, out *printer, sub string, args []string, ff fileFlags, 
 		return cmdFilesCopy(c, out, args, string(*ff.replace), po, mf)
 	case "mkdir", "mv", "rm", "restore":
 		if sub == "mv" {
-			if q, other, err := moveRequest(args); err != nil {
+			if q, other, err := moveRequest(args, func(p string) bool { return isPlace(c, p) }, func(place, p string) bool {
+				var l api.FilesList
+				_, err := c.get("/api/v1/files/list?"+q("place", place, "path", p), &l)
+				return err == nil
+			}); err != nil {
 				return err
 			} else if other {
 				return runCopy(c, out, q, string(*ff.replace), po, mf)
@@ -269,7 +274,7 @@ func cmdFiles(c *client, out *printer, sub string, args []string, ff fileFlags, 
 		case "mkdir":
 			err = c.post("/api/v1/files/mkdir", api.FilesChange{Place: place, Path: p}, &res)
 		case "mv":
-			err = c.post("/api/v1/files/rename", api.FilesChange{Place: place, Path: p, To: strings.Trim(at(args, 1), "/")}, &res)
+			err = c.post("/api/v1/files/rename", api.FilesChange{Place: place, Path: p, To: newPath(place, at(args, 1))}, &res)
 		case "rm":
 			paths := []string{p}
 			for _, a := range args[1:] {
@@ -324,13 +329,34 @@ func cmdFiles(c *client, out *printer, sub string, args []string, ff fileFlags, 
 		}
 		fmt.Println(map[string]string{
 			"mkdir":   "Created " + place + ":" + p,
-			"mv":      "Moved " + place + ":" + p + " to " + strings.Trim(at(args, 1), "/"),
+			"mv":      "Moved " + place + ":" + p + " to " + newPath(place, at(args, 1)),
 			"rm":      rm,
 			"restore": fmt.Sprintf("Restored %s from %s", count(res.Done, "file"), *ff.snapshot),
 		}[sub])
 		return nil
 	}
 	return fmt.Errorf("usage: pkr files [ls|snapshots|versions|get|put|edit|cp|mkdir|mv|rm|restore] … (pkr help)")
+}
+
+// isPlace reports whether Files has a place of this name: what's before a
+// colon may also be part of a file's name.
+func isPlace(c *client, name string) bool {
+	var v api.FilesPlaces
+	if _, err := c.get("/api/v1/files/places", &v); err != nil {
+		return true // the move itself says what's wrong
+	}
+	for _, p := range slices.Concat(v.Shares, v.Pools, v.Disks) {
+		if name == p.Name && p.Kind == "share" || name == p.ID {
+			return true
+		}
+	}
+	return false
+}
+
+// newPath is the new path of a rename in place, with or without the
+// place's name in front.
+func newPath(place, s string) string {
+	return strings.Trim(strings.TrimPrefix(s, place+":"), "/")
 }
 
 func apiErr(resp *http.Response) error {

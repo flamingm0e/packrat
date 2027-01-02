@@ -54,13 +54,24 @@ const mvUsage = "usage: pkr files mv SHARE:PATH NEW-PATH (in the same place), or
 
 // moveRequest tells the two kinds of pkr files mv apart: with TO:FOLDER it's
 // a move to another place, a job with a review; false is a new path in the
-// same place. A new path with a colon in it needs its place's name in front.
-func moveRequest(args []string) (files.CopyRequest, bool, error) {
+// same place. A new path can have a colon in it, with or without its
+// place's name in front: isPlace knows the places, isFolder their folders.
+func moveRequest(args []string, isPlace func(string) bool, isFolder func(place, p string) bool) (files.CopyRequest, bool, error) {
 	if len(args) < 2 {
 		return files.CopyRequest{}, false, errors.New(mvUsage)
 	}
 	if len(args) == 2 && !strings.Contains(args[1], ":") {
 		return files.CopyRequest{}, false, nil
+	}
+	if len(args) == 2 && !strings.HasPrefix(args[1], "remote:") {
+		from, _, err := splitPlace(args[0])
+		if err != nil {
+			return files.CopyRequest{}, false, err
+		}
+		to, p, err := splitPlace(args[1])
+		if err != nil || !isPlace(to) || to == from && p != "" && !isFolder(to, p) {
+			return files.CopyRequest{}, false, nil
+		}
 	}
 	q, err := copyRequest(args)
 	if err != nil {
@@ -95,7 +106,18 @@ func runCopy(c *client, out *printer, q files.CopyRequest, replace string, po po
 			fmt.Printf("Copy %s from %s to %s:%s\n", count(len(q.Paths), "item"), q.Place, q.ToPlace, q.To)
 		}
 		notes := []string{"rclone copies them as a job. Files already there unchanged are skipped, changed ones are replaced (the old ones are not kept), and nothing is deleted at the destination."}
-		if err := review(nil, notes, nil, po); err != nil {
+		if out.json && *po.dryRun {
+			b, _ := json.MarshalIndent(map[string]any{"copy": q, "notes": notes}, "", "  ")
+			fmt.Println(string(b))
+			return nil
+		}
+		unmute, err := jsonChange(out, *po.yes)
+		if err != nil {
+			return err
+		}
+		err = review(nil, notes, nil, po)
+		unmute()
+		if err != nil {
 			if errors.Is(err, errDryRun) {
 				return nil
 			}

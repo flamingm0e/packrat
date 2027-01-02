@@ -109,7 +109,7 @@
 		if (r === undefined) { form = null; return; }
 		form = r
 			? { action: 'set', name: r.name, program: r.repo.program || 'restic', address: r.repo.kind === 'ssh' ? repoArg(r.repo) : '', existing: false, trust: '', kind: r.repo.kind, path: r.repo.path || '', remote: r.repo.remote || '', endpoint: r.repo.endpoint || '', bucket: r.repo.bucket || '', prefix: r.repo.prefix || '',
-				url: r.repo.url || 'https://', cacert: !!r.repo.cacert, appendOnly: !!r.repo.append_only, pem: '', noLogin: false, keyId: '', key: '', region: '', password: '' }
+				url: r.repo.url || 'https://', cacert: !!r.repo.cacert, appendOnly: !!r.repo.append_only, pem: '', noLogin: false, keyId: '', key: '', region: r.region || '', password: '' }
 			: { action: 'create', name: '', program, address: '', existing: false, trust: '', kind: program === 'borg' ? 'local' : 'b2', path: '', remote: '', endpoint: 'https://', bucket: '', prefix: '', url: 'https://', cacert: false, appendOnly: false, pem: '', noLogin: false, keyId: '', key: '', region: '', password: '', ...(preset ?? {}) };
 		if (r?.repo.kind === 'rclone') untrack(loadRemotes);
 	});
@@ -129,7 +129,7 @@
 			action: form.action, name: form.name.trim(),
 			repo: { kind: form.kind, path: form.path.trim(), remote: form.kind === 'rclone' ? form.remote : '', endpoint: form.endpoint.trim(), bucket: form.bucket.trim(), prefix: form.prefix.trim(),
 				url: form.url.trim(), cacert: form.cacert, append_only: form.appendOnly },
-			...(form.kind === 'rest' && form.noLogin ? { no_login: true } : form.keyId || form.key ? { key_id: form.keyId.trim(), key: form.key.trim(), region: form.region.trim() } : {}),
+			...(form.kind === 'rest' && form.noLogin ? { no_login: true } : { ...(form.keyId || form.key ? { key_id: form.keyId.trim(), key: form.key.trim() } : {}), ...(form.kind === 's3' && form.region.trim() !== (editing?.region ?? '') ? { region: form.region.trim() || 'none' } : {}) }),
 			...(form.password ? { password: form.password } : {}),
 			...(match && form.action === 'create' ? { match } : {}),
 			...(form.kind === 'rest' && form.cacert && form.pem.trim() ? { cacert_pem: form.pem } : {})
@@ -455,7 +455,7 @@
 			{#if planErr}<p class="note err">{planErr}</p>{/if}
 			<div class="row" style="gap: 8px">
 				<button class="btn big" onclick={() => (confirmDelete = false)}>Keep it</button>
-				<button class="primary big2 danger-btn" disabled={readOnly || !preview || busy} onclick={apply}>{busy ? 'Working…' : `Remove ${repo.name}`}</button>
+				<button class="primary big2 danger-btn" disabled={readOnly || !preview || planning || busy} onclick={apply}>{busy ? 'Working…' : `Remove ${repo.name}`}</button>
 			</div>
 		{:else}
 			<div class="row" style="gap: 8px; flex-wrap: wrap; justify-content: flex-end">

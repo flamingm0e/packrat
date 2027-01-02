@@ -87,7 +87,7 @@ For an array Packrat already manages, use `sudo pkr pool mount archive --persist
 
 The filesystem has to be ext4, XFS or Btrfs, directly on the array. The array is never stopped, reassembled or renamed, and nothing is formatted. If the filesystem already has an `/etc/fstab` line, that line is used and none is added. If a step fails, the array is unmounted again and the file changes are undone. Packrat refuses to mount when:
 
-- the folder isn't empty, or something else is mounted there or has an `/etc/fstab` line for it;
+- the folder isn't empty, or something else is mounted there or has an `/etc/fstab` line for it; This goes for SnapRAID too: the pool's folder and each disk's;
 - the array has failed (a degraded one can be mounted, with a warning);
 - another device has a filesystem with the same UUID, such as a copy;
 - the filesystem is Btrfs and the kernel can't mount it.

@@ -152,6 +152,13 @@ func cmdPangolinLog(c *client, out *printer) error {
 type pangolinFlags struct {
 	endpoint, newtID, apiURL, org, hostHeader, signIn, domain *string
 	https, forget                                             *bool
+	httpsSet                                                  bool
+}
+
+// with says whether --https was given: edit keeps what it is otherwise.
+func (f pangolinFlags) with(httpsSet bool) pangolinFlags {
+	f.httpsSet = httpsSet
+	return f
 }
 
 // cmdPangolinChange plans, reviews and applies a change.
@@ -191,7 +198,7 @@ func cmdPangolinChange(c *client, out *printer, action, arg, to string, pf pango
 			q.ResourceID = id
 		}
 		q.To, q.HTTPS = to, *pf.https
-		if action == "edit" && to == "" { // where it goes stays
+		if action == "edit" && (to == "" || !pf.httpsSet) { // what isn't given stays
 			var st pangolin.Status
 			if _, err := c.get("/api/v1/pangolin", &st); err != nil {
 				return err
@@ -200,7 +207,12 @@ func cmdPangolinChange(c *client, out *printer, action, arg, to string, pf pango
 				for _, r := range st.API.Resources {
 					if r.ID == q.ResourceID && len(r.Targets) > 0 {
 						t := r.Targets[0]
-						q.To, q.HTTPS = net.JoinHostPort(t.Host, strconv.Itoa(t.Port)), t.Scheme == "https"
+						if to == "" {
+							q.To = net.JoinHostPort(t.Host, strconv.Itoa(t.Port))
+						}
+						if !pf.httpsSet {
+							q.HTTPS = t.Scheme == "https"
+						}
 					}
 				}
 			}

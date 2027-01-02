@@ -57,6 +57,7 @@ type destroyCtx struct {
 	boot   []string            // where its boot entries may point (dropped from fstab)
 	fsName string              // an array's Btrfs filesystem: its name as a pool of its own, if no other pool has it
 	old    *config.ManagedPool // and its record from then (Phase 15)
+	inv    *inventory.Inventory
 }
 
 func (m *Manager) planDestroy(ctx context.Context, o Options, inv *inventory.Inventory, managed []config.ManagedPool) (*Plan, error) {
@@ -92,7 +93,7 @@ func (m *Manager) planDestroy(ctx context.Context, o Options, inv *inventory.Inv
 		return nil, err
 	}
 	mounts, boot := poolMounts(p, me, ms, live)
-	d := &destroyCtx{p: p, me: *me, mounts: mounts, boot: boot, fsName: p.FSName(), old: oldBtrfsRecord(p, managed)}
+	d := &destroyCtx{p: p, me: *me, mounts: mounts, boot: boot, fsName: p.FSName(), old: oldBtrfsRecord(p, managed), inv: inv}
 	if slices.ContainsFunc(inv.Pools, func(x inventory.Pool) bool { return x.ID != p.ID && x.Name == d.fsName }) {
 		d.fsName = ""
 	}
@@ -606,7 +607,15 @@ func poolMounts(p inventory.Pool, me *config.ManagedPool, ms *memberSet, live ma
 			add(&mounts, p.Mountpoint)
 		}
 	}
-	return mounts, slices.Clone(mounts)
+	boot = slices.Clone(mounts)
+	// not mounted now (it failed at boot, or someone unmounted it), but this
+	// is where it belongs: its fstab line and what uses it there count too
+	if p.Engine != "zfs" && me.Mount != "" {
+		if _, other := live[path.Clean(me.Mount)]; !other {
+			add(&boot, me.Mount)
+		}
+	}
+	return mounts, boot
 }
 
 // under: p is one of dirs or inside one.
@@ -1310,7 +1319,8 @@ func otherFilesystem(d *destroyCtx, f []string, mp string) bool {
 	switch d.p.Engine {
 	case "btrfs", "mdadm":
 		if !d.p.Btrfs() {
-			return false
+			// mounted there, it's the array's; else its filesystem isn't known
+			return d.p.Mountpoint == "" && elsewhere(f[0], d.inv)
 		}
 		if len(f) > 2 && f[2] != "btrfs" && f[2] != "auto" {
 			return true

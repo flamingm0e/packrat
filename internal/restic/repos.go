@@ -36,7 +36,7 @@ type RepoRequest struct {
 	// or a REST server's user name and password; empty keeps the saved ones.
 	KeyID  string `json:"key_id,omitempty"`
 	Key    string `json:"key,omitempty"`
-	Region string `json:"region,omitempty"` // S3 (optional)
+	Region string `json:"region,omitempty"` // S3 (optional; empty: the saved one stays, "none": without one)
 	// CACertPEM: a REST server's own certificate (PEM), for Repo.CACert;
 	// empty keeps the saved one.
 	CACertPEM string `json:"cacert_pem,omitempty"`
@@ -106,6 +106,8 @@ type RepoView struct {
 	Plans    []string `json:"plans"`
 	// Settings: this NAS's settings are backed up to it (Phase 18).
 	Settings bool `json:"settings,omitempty"`
+	// Region is the saved S3 region.
+	Region string `json:"region,omitempty"`
 	// LastCheck is the repository's last check (from the job history);
 	// LastPrune when it was last pruned.
 	LastCheck *snapshots.Run `json:"last_check,omitempty"`
@@ -254,6 +256,17 @@ func (m *Manager) PlanRepo(ctx context.Context, q RepoRequest) (*RepoPlan, error
 				return nil, err
 			}
 		case "s3", "b2":
+			b, _ := m.Host.ReadFile(sys.ResticEnvPath(r.Name))
+			saved := envValue(string(b), "AWS_DEFAULT_REGION")
+			if r.Repo.Kind == "s3" && q.Region == "" {
+				q.Region = saved
+			}
+			if q.Region == "none" {
+				q.Region = ""
+			}
+			if r.Repo.Kind == "s3" && q.KeyID == "" && q.Key == "" && q.Region != saved { // the region alone: the saved keys stay
+				q.KeyID, q.Key = envValue(string(b), "AWS_ACCESS_KEY_ID"), envValue(string(b), "AWS_SECRET_ACCESS_KEY")
+			}
 			if q.KeyID != "" || q.Key != "" {
 				if q.KeyID == "" || q.Key == "" || strings.ContainsAny(q.KeyID+q.Key+q.Region, "\n\x00 ") {
 					return nil, inputErr("give both the key ID and the key, each on one line without spaces")

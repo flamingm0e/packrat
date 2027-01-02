@@ -88,6 +88,20 @@ func cmdWireGuardChange(c *client, out *printer, q wireguard.Request, outFile st
 	if err := c.post("/api/v1/wireguard/apply", q, &res); err != nil {
 		return err
 	}
+	if out.json {
+		if wait && res.Job != nil {
+			return waitJob(c, out, res.Job.ID)
+		}
+		if outFile != "" && res.PeerConfig != "" { // its private key goes to the file only
+			if err := os.WriteFile(outFile, []byte(res.PeerConfig), 0o600); err != nil {
+				return err
+			}
+			res.PeerConfig = ""
+		}
+		b, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Println(string(b))
+		return nil
+	}
 	if res.Job != nil {
 		fmt.Printf("\nStarted job %d (%s). Follow it with: pkr job show %d\n", res.Job.ID, res.Job.Title, res.Job.ID)
 		if wait {
@@ -171,10 +185,12 @@ func cmdDDNSChange(c *client, out *printer, action, provider, name string) error
 	if out.json {
 		b, _ := json.MarshalIndent(v, "", "  ")
 		fmt.Println(string(b))
-		return nil
 	}
 	if v.Error != "" {
 		return fmt.Errorf("%s", v.Error)
+	}
+	if out.json {
+		return nil
 	}
 	fmt.Printf("%s points at %s (checked %s).\n", v.Name, v.IP, v.Checked.Local().Format(time.Kitchen))
 	return nil

@@ -54,15 +54,26 @@ func TestCopyRequest(t *testing.T) {
 }
 
 func TestMoveRequest(t *testing.T) {
-	if _, other, err := moveRequest([]string{"photos:a", "b/c"}); other || err != nil {
+	known := func(p string) bool { return p == "photos" || p == "team" }
+	folder := func(place, p string) bool { return place == "photos" && p == "old" }
+	// a colon can be part of the new name, and the place's own name may be in front
+	for to, other := range map[string]bool{"notes 10:30.txt": false, "photos:b": false, "photos:old": true, "photos:": true, "team:b": true} {
+		if _, got, err := moveRequest([]string{"photos:a", to}, known, folder); got != other || err != nil {
+			t.Errorf("mv photos:a %q: another place %v (%v), want %v", to, got, err, other)
+		}
+	}
+	if a, b := newPath("photos", "photos:b/c"), newPath("photos", "notes 10:30.txt"); a != "b/c" || b != "notes 10:30.txt" {
+		t.Errorf("new paths %q %q", a, b)
+	}
+	if _, other, err := moveRequest([]string{"photos:a", "b/c"}, known, folder); other || err != nil {
 		t.Errorf("a rename: %v %v", other, err)
 	}
-	q, other, err := moveRequest([]string{"photos:a", "b", "team:in"})
+	q, other, err := moveRequest([]string{"photos:a", "b", "team:in"}, known, folder)
 	if !other || err != nil || !q.Move || q.ToPlace != "team" || q.To != "in" || !slices.Equal(q.Paths, []string{"a", "b"}) {
 		t.Errorf("%+v %v %v", q, other, err)
 	}
 	for _, bad := range [][]string{{"photos:a"}, {"photos:a", "b", "c"}, {"photos:a", "remote:b2:x"}, {"remote:b2:x", "photos:"}} {
-		if q, _, err := moveRequest(bad); err == nil {
+		if q, _, err := moveRequest(bad, known, folder); err == nil {
 			t.Errorf("%q: %+v", bad, q)
 		}
 	}

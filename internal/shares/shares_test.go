@@ -56,6 +56,27 @@ func ok(f *sys.Fake, cmds []string) {
 	}
 }
 
+// A share's new dataset can go inside any dataset, and follows where that
+// one is mounted.
+func TestCreateInsideADataset(t *testing.T) {
+	m, f := setup(t)
+	f.Commands["zfs list -H -o name NASPool/photos/2026"] = ""
+	f.Exit["zfs list -H -o name NASPool/photos/2026"] = 1
+	f.Commands["zfs get -H -o value mountpoint NASPool/photos"] = "mp.txt" // mounted at /NASPool
+	pl, err := m.Plan(context.Background(), Request{Action: "create", Name: "trips", Dataset: "NASPool/photos/2026", SMB: ptr(true), Access: map[string]string{"@family": "rw"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"zfs create -o compression=lz4 -o xattr=sa -o acltype=posixacl NASPool/photos/2026", "chmod 2770 /NASPool/2026"} {
+		if !slices.Contains(pl.Commands, w) {
+			t.Errorf("no %q in:\n%s", w, strings.Join(pl.Commands, "\n"))
+		}
+	}
+	if pl.Pkr != "pkr share create trips --dataset NASPool/photos/2026 --smb --rw @family" {
+		t.Errorf("pkr = %s", pl.Pkr)
+	}
+}
+
 func TestListFindsHandWrittenShares(t *testing.T) {
 	m, _ := setup(t)
 	ov, err := m.List(context.Background())

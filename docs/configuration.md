@@ -176,6 +176,7 @@ Written when you adopt, import or create a pool, and when you stop managing or [
   #   label = "data disk d1"
   #   dir = "/mnt/data/disk1"
   #   uuid = "627598bb-c5d4-4351-992a-2bcb201c847c"
+  #   rebuilding = true           # its rebuild from parity hasn't ended well: no syncs until it has
 
   [[pool.disabled_schedule]]
     kind = "cron"

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"slices"
 	"strings"
 
 	"packrat/internal/config"
@@ -214,9 +215,13 @@ func (m *Manager) replaceMD(pl *Plan, p inventory.Pool, old PoolMember, nd disks
 	// Never take a working disk out of an array that can't spare it (#87).
 	level := strings.ToLower(strings.Fields(p.Layout + " ?")[0])
 	working := copyable(p, old) == ""
+	busy := slices.IndexFunc(p.Facts, func(f inventory.Fact) bool { return f.Label == "In progress" })
 	switch {
 	case level == "raid0" || level == "linear":
 		return inputErr("%s is %s, which has no redundancy: a disk can't be replaced in it. Copy the data off and make the array again", p.Name, strings.ToUpper(level))
+	case mode == "rebuild" && working && busy >= 0:
+		// until a resync ends, the disk's data can't be made from the others
+		return inputErr("%s is still working on this: %s. %s can't be taken out until that ends: wait for it, or copy the disk instead (--copy)", p.Name, p.Facts[busy].Value, old.Disk)
 	case mode == "rebuild" && working && p.Health != "healthy":
 		return inputErr("%s is already %s, and %s still works: rebuilding would take a working disk out of an array that may not survive it. Copy it instead (--copy)", p.Name, orStr(p.Health, "not healthy"), old.Disk)
 	}
@@ -357,7 +362,7 @@ func (m *Manager) replaceSnapRAID(pl *Plan, p inventory.Pool, mp *config.Managed
 		if mounted {
 			pl.Ops = append(pl.Ops, Op{Kind: "run", Cmd: []string{"umount", dir}, Why: "Unmount the old disk"})
 		}
-		fstab := strings.Replace(l.fstab, oldLine, newLine, 1)
+		fstab := replaceLine(l.fstab, oldLine, newLine)
 		pl.Ops = append(pl.Ops,
 			Op{Kind: "run", Cmd: []string{"mkdir", "-p", dir}, Why: "Its mount point"},
 			Op{Kind: "run", Cmd: []string{"mount", "-t", "ext4", part, dir}, Why: "Mount the new disk as " + name},
@@ -365,17 +370,22 @@ func (m *Manager) replaceSnapRAID(pl *Plan, p inventory.Pool, mp *config.Managed
 			Op{Kind: "run", Cmd: []string{"systemctl", "daemon-reload"}, Why: "Let systemd see the change"})
 		rec := *mp
 		rec.Disks = append([]config.PoolDisk(nil), mp.Disks...)
+		known := false
 		for i := range rec.Disks {
 			if rec.Disks[i].Dir == dir {
-				rec.Disks[i].UUID = uuid
+				rec.Disks[i].UUID, rec.Disks[i].Rebuilding, known = uuid, true, true
 			}
+		}
+		if !known {
+			rec.Disks = append(rec.Disks, config.PoolDisk{Label: name, Dir: dir, UUID: uuid, Rebuilding: true})
 		}
 		pl.Record = rec
 		pl.Ops = append(pl.Ops,
 			Op{Kind: "config", Path: m.Store.Dir + "/pools.toml", record: &pl.Record, keepBy: true, Why: "Record the new filesystem", Diff: []string{"~   " + dir + "  filesystem " + uuid}},
 			Op{Kind: "job", Why: "Rebuild " + name + " from parity, then check it", Steps: []jobs.Step{
 				{Kind: "unit", Label: "Rebuilding " + name + " from parity", Cmd: []string{"snapraid", "-c", conf, "-d", name, "fix"}},
-				{Kind: "unit", Label: "Checking what was rebuilt", Cmd: checkCmd(conf, name, old.Role == "data")}}})
+				{Kind: "unit", Label: "Checking what was rebuilt", Cmd: checkCmd(conf, name, old.Role == "data")},
+				{Kind: "rebuilt", Label: "Let syncs run again", Pool: mp.ID, Dir: dir}}})
 		if old.Role == "data" {
 			when := "the last sync"
 			if p.LastSync != nil {
@@ -383,6 +393,7 @@ func (m *Manager) replaceSnapRAID(pl *Plan, p inventory.Pool, mp *config.Managed
 			}
 			pl.Warnings = append(pl.Warnings, "Files changed on "+name+" since "+when+" can't be rebuilt from parity. "+name+"'s files are missing from "+mount+" until the rebuild ends.")
 		}
+		pl.Notes = append(pl.Notes, "No sync runs until the rebuild and its check have ended well: one in between would lose the files that aren't back yet.")
 		pl.Notes = append(pl.Notes, "Run a sync after the rebuild (Maintenance page), so parity matches the new disk.")
 	}
 	pl.Change = []Change{{name, orStr(old.Disk, "missing"), nd.Name}, {"Usable", human(p.SizeBytes), human(p.SizeBytes)}}
@@ -440,6 +451,16 @@ func (m *Manager) Locate(ctx context.Context, disk string, on bool) (string, err
 		return "The LED of " + d.Name + "'s bay is blinking (serial " + orStr(d.Serial, "unknown") + "). Turn it off when you've found it.", nil
 	}
 	return "The LED of " + d.Name + "'s bay is off.", nil
+}
+
+// replaceLine puts a line of a file in place of another. Whole lines only:
+// the same text in a comment stays.
+func replaceLine(text, old, line string) string {
+	ls := strings.Split(text, "\n")
+	if i := slices.Index(ls, old); i >= 0 {
+		ls[i] = line
+	}
+	return strings.Join(ls, "\n")
 }
 
 // checkCmd checks a rebuilt SnapRAID disk. A data disk's files are checked

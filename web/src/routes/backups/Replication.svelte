@@ -309,7 +309,7 @@
 			<p class="note warn">Delete the plan <strong>{plan.name}</strong>? Packrat stops replicating. The copies on the target stay, and so does the newest of the plan's snapshots here.</p>
 			<div class="row" style="gap: 8px">
 				<button class="btn big" onclick={() => (confirmDelete = false)}>Keep the plan</button>
-				<button class="primary big2 danger-btn" disabled={readOnly || !preview || busy} onclick={apply}>{busy ? 'Working…' : `Delete ${plan.name}`}</button>
+				<button class="primary big2 danger-btn" disabled={readOnly || !preview || planning || busy} onclick={apply}>{busy ? 'Working…' : `Delete ${plan.name}`}</button>
 			</div>
 		{:else}
 			<div class="row" style="gap: 8px">

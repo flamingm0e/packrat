@@ -214,7 +214,7 @@ func (s *Server) viewFile(w http.ResponseWriter, r *http.Request) (viewFile, boo
 		p = in[0]
 	}
 	who := s.who(r)
-	st, err := s.Files.Run(r.Context(), who, files.Req{Op: "stat", Root: root, Path: p}, nil)
+	st, err := s.Files.Run(r.Context(), who, files.Req{Op: "stat", Root: root, Path: p, Follow: true}, nil)
 	if err != nil {
 		writeFilesError(w, err)
 		return viewFile{}, false

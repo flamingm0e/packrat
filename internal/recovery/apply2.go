@@ -95,6 +95,7 @@ func (j *job) pauseMaintenance(names []string) error {
 		return err
 	}
 	var paused []config.PausedJob
+	added := false
 	for _, n := range names {
 		rec, ok := j.b.record(n)
 		if !ok || slices.ContainsFunc(now.Pools, func(p config.PoolMaintenance) bool { return p.ID == rec.ID }) {
@@ -106,13 +107,18 @@ func (j *job) pauseMaintenance(names []string) error {
 			paused = append(paused, config.PausedJob{Kind: "maintenance", Name: rec.ID, Tasks: on})
 		}
 		now.Pools = append(now.Pools, t)
+		added = true
 	}
-	if len(paused) == 0 {
+	if len(paused) > 0 {
+		if err := j.pause(paused...); err != nil {
+			return err
+		}
+	}
+	if !added {
 		return nil
 	}
-	if err := j.pause(paused...); err != nil {
-		return err
-	}
+	// saved also when nothing was on: without a record of its own, a pool
+	// has the default schedules, which are
 	return j.m.Store.SaveMaintenance(now)
 }
 

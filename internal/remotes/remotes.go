@@ -212,9 +212,17 @@ var secretNames = map[string]bool{"token": true, "pass": true, "password": true,
 	"session_token": true, "client_secret": true, "key_pem": true, "key_file_pass": true, "account_key": true, "sas_url": true,
 	"service_account_credentials": true, "api_key": true, "bearer_token": true, "app_key": true, "secret": true}
 
+// shownNames are options rclone calls sensitive (to keep out of logs) that
+// say which account or server a remote is, and give no access.
+var shownNames = map[string]bool{"access_key_id": true, "account": true, "account_id": true, "app_id": true, "apple_id": true, "client_id": true,
+	"cloud_name": true, "compartment": true, "domain": true, "drive_id": true, "email": true, "host": true, "impersonate": true, "impersonate_admin": true,
+	"namenode": true, "namespace": true, "plex_username": true, "project_number": true, "public_key": true, "root_folder_id": true, "service_principal_name": true,
+	"spn": true, "team_drive": true, "tenant": true, "tenant_domain": true, "tenant_id": true, "url": true, "user": true, "user_id": true, "user_project": true,
+	"username": true, "workspace_id": true, "workstation": true}
+
 // secretKeys are the options of typ never to show: rclone's password
-// options and the names above. (rclone's "sensitive" means keep out of
-// logs: a host or a user name, which the list may show.)
+// options, the names above, and what rclone calls sensitive unless it only
+// names an account or a server.
 func (m *Manager) secretKeys(ctx context.Context, typ string) map[string]bool {
 	out := map[string]bool{}
 	for k := range secretNames {
@@ -222,7 +230,7 @@ func (m *Manager) secretKeys(ctx context.Context, typ string) map[string]bool {
 	}
 	if p, err := m.provider(ctx, typ); err == nil {
 		for _, o := range p.Options {
-			if o.IsPassword {
+			if o.IsPassword || o.Sensitive && !shownNames[o.Name] {
 				out[o.Name] = true
 			}
 		}

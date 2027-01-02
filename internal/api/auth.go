@@ -375,6 +375,14 @@ func clientAddr(r *http.Request) string {
 	return host
 }
 
+// tryName is the account a failed login counts for (auth.Attempt.For).
+func tryName(n string) string {
+	if !validName(n) {
+		return "?"
+	}
+	return n
+}
+
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	a := s.Auth
 	addr, now := clientAddr(r), a.now()
@@ -390,6 +398,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid request")
 		return
 	}
+	try.For(tryName(req.Username))
 	users, err := a.Store.Users()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "config", err.Error())

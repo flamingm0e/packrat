@@ -37,13 +37,14 @@ func cmdRemote(c *client, out *printer, sub string, args []string, dryRun, yes b
 	case "test":
 		var ck remotes.Check
 		body, err := c.postRaw("/api/v1/remotes/test", api.RemoteName{Name: at(args, 0)}, &ck)
-		if err != nil || out.raw(body) {
+		if err != nil {
 			return err
 		}
-		if ck.OK {
+		if !out.raw(body) && ck.OK {
 			fmt.Println(ck.Message)
-		} else {
-			fmt.Println("Failed: " + ck.Message)
+		}
+		if !ck.OK {
+			return fmt.Errorf("%s: %s", at(args, 0), ck.Message)
 		}
 		return nil
 	case "add":

@@ -20,6 +20,8 @@ Every change shows **What Packrat will run** before anything happens: the comman
 
 1. **Name and place.** The name is how clients see the share. The files live in **a new ZFS dataset** (recommended on ZFS: its own quota, snapshots and settings, with a [preset](datasets.md#presets)) or **a folder in a pool or on a single disk** (for SnapRAID, mdadm and Btrfs pools, a disk mounted on its own, or a folder that already holds files).
 
+   For a new dataset, pick the pool and what it goes **Inside**: the pool itself, or any dataset in it. A share named `2026` inside `tank/photos` gets the dataset `tank/photos/2026`. From a terminal, give the full name: `pkr share create 2026 --dataset tank/photos/2026`.
+
    ![Picking a folder in mediaPool for a new share](images/shares-new-folder.png)
 
    Mounted rclone remotes ([Remotes](remotes.md#mount-and-share)) are offered too; Packrat sets no permissions on them (rclone mounts keep none) and refuses NFS there.
@@ -200,7 +202,8 @@ From `pkr`: `pkr share set drop --guest rw` (or `r`, or `none`). On its own, `--
 - MOVE and COPY stay inside one share: give a path in the same share, or an absolute URL with the same host and port. A destination in another share or on another server returns HTTP 502. A copy is staged before replacing its destination, so it may need extra free space.
 - WebDAV refuses a copy that would replace its own source or a folder containing it, even through a symbolic link.
 - **Dates:** a file keeps the date a sync tool sends with it (`X-OC-Mtime`, as rclone, ownCloud and Nextcloud clients do); without one it gets the time of the upload. In **rclone**, and apps built on it, set the WebDAV vendor to `rclone`, not `other`: with `other` it sends no dates, and a two-way sync can miss an edit that keeps a file the same size. WebDAV's dates are whole seconds.
-- **Deleting** over WebDAV deletes for good: unlike Files, there's no recycle bin.
+- **Deleting** over WebDAV deletes for good: unlike Files, there's no recycle bin. A folder with a dataset or disk mounted inside it is refused.
+- **In a browser,** a web page or picture on a share opens without running anything in it.
 - **Certificate:** Packrat's own, which devices don't trust until told to. Windows Explorer won't open WebDAV with a certificate it doesn't trust: give the NAS a name on the reverse proxy, or install Packrat's certificate on the PC. Finder and phone apps ask once.
 - Five wrong passwords from one address slow it down, as at the web login. Locks (which Finder, Windows and Office ask for) are granted but not enforced, and SMB doesn't see them.
 

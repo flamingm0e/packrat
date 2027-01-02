@@ -234,7 +234,7 @@ A folder that's there already is copied into. Folders on both sides get the owne
 | A share, or a share's folder opened through its pool | The share's own owner and permissions, as an [upload](#upload-new-folder-rename-move) gets. Dates and links are kept |
 | An exFAT, FAT or NTFS disk | Dates only. These can't keep Linux owners or permissions; links are left out, and names with characters such as `:` or `?` can't be stored. The review says how many |
 
-Links are copied as links, never followed. Recycle bins (`.recycle`) and snapshot folders inside what you picked are left out.
+Links are copied as links, never followed. Recycle bins (`.recycle`) and snapshot folders inside what you picked are left out. To or from a remote, a folder that's reached through a link is refused.
 
 **While it runs**, the panel shows how much is copied, the speed and the time left. A restart or shutdown is refused until it ends, and a restart planned for the maintenance window waits for it. The copy goes on if you close the page; it's on the [Jobs](jobs.md) page too. **Cancel the copy** keeps every file that's complete. Copy the same thing again to carry on: files already there are skipped. Rarely, a cancel leaves the unfinished file behind under a hidden name with random letters, like `.video.mkv.X8fYbG`: show **Hidden files** and delete it. That's also the way on after a restart or a failure.
 
@@ -294,9 +294,9 @@ Packrat copies the items first, compares both sides, and only then puts the orig
 
 As a share user you move with your own account. The files become yours at the destination, and you can't move what you may not read, or may not remove from its folder. For an admin, owners and permissions are kept as for a [copy](#copy-to-another-place-admins), and the review can replace files that are there; share users can't replace files this way.
 
-A folder that is a dataset or a share of its own, or has a dataset or disk mounted inside it, can't be moved: pick what's in it. Recycle bins and snapshot folders don't move either.
+A folder that is a dataset or a share of its own, or has a dataset or disk mounted inside it, can't be moved: pick what's in it. Recycle bins and snapshot folders don't move either. An item isn't moved onto itself either when the destination is the same folder reached another way, such as a mergerfs pool and one of its disks.
 
-Moving within one place only renames the files, and is done at once. When the folder is on another dataset in the same place, Packrat shows the review and runs the move as a job.
+Moving within one place only renames the files, and is done at once. When the folder is on another dataset in the same place, Packrat shows the review and runs the move as a job. From `pkr`, a new name can have a colon in it (`pkr files mv docs:notes.txt "notes 10:30.txt"`): what's before the colon counts as another place only when there is one of that name.
 
 From a terminal:
 

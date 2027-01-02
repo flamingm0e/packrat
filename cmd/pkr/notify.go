@@ -253,9 +253,10 @@ func cmdNotifyTest(c *client, out *printer, kind string) error {
 	}
 	var a notify.Alert
 	b, err := c.postRaw("/api/v1/notifications/test", map[string]string{"channel": kind}, &a)
-	if err != nil || out.raw(b) {
+	if err != nil {
 		return err
 	}
+	out.raw(b)
 	if len(a.Deliveries) == 0 {
 		return fmt.Errorf("nothing was sent")
 	}
@@ -263,7 +264,9 @@ func cmdNotifyTest(c *client, out *printer, kind string) error {
 	if d.Status != "sent" {
 		return fmt.Errorf("%s: %s", kind, d.Error)
 	}
-	fmt.Printf("Test message sent via %s.\n", kind)
+	if !out.json {
+		fmt.Printf("Test message sent via %s.\n", kind)
+	}
 	return nil
 }
 
@@ -379,13 +382,16 @@ func cmdNotifyHeartbeat(c *client, out *printer, what string) error {
 	}
 	var b notify.Beat
 	raw, err := c.postRaw(path+"/test", struct{}{}, &b)
-	if err != nil || out.raw(raw) {
+	if err != nil {
 		return err
 	}
+	out.raw(raw)
 	if !b.OK {
 		return fmt.Errorf("the call didn't get through: %s", b.Error)
 	}
-	fmt.Println("Called now: " + beatLine(b) + ".")
+	if !out.json {
+		fmt.Println("Called now: " + beatLine(b) + ".")
+	}
 	return nil
 }
 

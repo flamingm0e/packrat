@@ -124,7 +124,7 @@ func (r *Runner) replStep(ctx context.Context, j *Job) error {
 	}
 	_, err := r.Host.Run(ctx, "systemd-run", sys.JobUnitArgs(j.Unit, fmt.Sprintf("Packrat job %d: %s · %s", j.ID, j.Step, of), cmd)...)
 	if err != nil {
-		if loaded, _ := r.unitLoaded(ctx, j.Unit); loaded {
+		if r.followable(ctx, j.Unit) {
 			j.logf(r.now(), j.Unit+" is already running: following it")
 			err = nil
 		}

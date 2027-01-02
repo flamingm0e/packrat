@@ -9,9 +9,12 @@
 	import { api } from '#lib/api.js';
 	import { bytes } from '#lib/format.js';
 	import { singleDisks } from '#lib/singledisks.js';
+	import { newIn, parents, unitsOf } from '#lib/stackplace.js';
 
 	let pools = $state([]), acc = $state({ users: [], groups: [] }), host = $state('nas'), lan = $state(''), mode = $state('read-only'), error = $state('');
 	let name = $state(''), where = $state('dataset'), pool = $state(''), preset = $state('general');
+	// what the new dataset goes inside: '' is the pool itself, else one of its datasets
+	let inside = $state(''), datasets = $state({}), dsErr = $state('');
 	// the folder picker: the pool, the folder looked at, its folders
 	let fpool = $state(''), fdir = $state(''), fmode = $state('new'), newFolder = $state(''), sub = $state([]), subErr = $state(''), subLoading = $state(false);
 	let sharedAt = $state({}); // full path → share name, from the listings seen
@@ -46,6 +49,21 @@
 		window.addEventListener('packrat:mode', f);
 		return () => window.removeEventListener('packrat:mode', f);
 	});
+
+	// the datasets of the picked pool, to make the new one inside
+	const zpool = $derived(pools.find((p) => p.engine === 'zfs' && p.name === pool));
+	$effect(() => {
+		const p = zpool;
+		inside = ''; dsErr = '';
+		if (!p) return;
+		let stale = false;
+		api.datasets(p.name)
+			.then((r) => { if (!stale) datasets = { [p.name]: unitsOf(p, 'dataset', r) }; })
+			.catch((e) => { if (!stale) dsErr = e.message; });
+		return () => { stale = true; };
+	});
+	const inPool = $derived(datasets[pool] ?? []);
+	const newDataset = $derived(zpool ? newIn(zpool, inPool, inside, name || '…') : null);
 
 	// the folders inside fdir (the pool's mount point at first)
 	let fseq = 0;
@@ -94,7 +112,7 @@
 	function request() {
 		if (!name) return null;
 		const q = { action: 'create', name, smb: on.smb, nfs: on.nfs, rsync: on.rsync, webdav: on.webdav, access: { ...access } };
-		if (where === 'dataset') { if (!pool) return null; q.dataset = `${pool}/${name}`; q.preset = preset; }
+		if (where === 'dataset') { if (!newDataset) return null; q.dataset = newDataset.id; q.preset = preset; }
 		else { if (!folder) return null; q.path = folder; }
 		return q;
 	}
@@ -121,7 +139,7 @@
 		} catch (e) { result = { ok: false, log: [], error: e.message }; }
 		busy = false;
 	}
-	const path = $derived(where === 'dataset' ? `${pools.find((p) => p.name === pool)?.mountpoint ?? '/' + pool}/${name || '…'}` : folder || '…');
+	const path = $derived(where === 'dataset' ? newDataset?.path ?? '…' : folder || '…');
 	const connect = $derived({
 		smb: `\\\\${host}\\${name || '…'}  ·  smb://${host}.local/${name || '…'}`,
 		nfs: `mount -t nfs4 ${host}:${path} /mnt/${name || '…'}`,
@@ -159,11 +177,15 @@
 				<label class="fl">Pool
 					<select bind:value={pool}>{#each zfsPools as p (p.name)}<option value={p.name}>{p.name} (ZFS · {bytes(p.size_bytes - p.used_bytes)} free)</option>{/each}</select>
 				</label>
+				<label class="fl">Inside
+					<select class="mono" bind:value={inside}>{#each zpool ? parents(zpool, inPool) : [] as p (p.id)}<option value={p.id}>{p.label}</option>{/each}</select>
+				</label>
 				<label class="fl">Tuned for
 					<select bind:value={preset}>{#each PRESETS as [k, l] (k)}<option value={k}>{l}</option>{/each}</select>
 				</label>
-				<div class="mono small muted" style="padding-bottom: 10px">→ new dataset <strong style="color: var(--tx)">{pool}/{name || '…'}</strong> at {path}</div>
+				<div class="mono small muted" style="padding-bottom: 10px">→ new dataset <strong style="color: var(--tx)">{newDataset?.id ?? '…'}</strong> at {path}</div>
 			</div>
+			{#if dsErr}<p class="note err">The datasets in {pool} can't be listed: {dsErr}</p>{/if}
 		{:else}
 			<div class="fl" style="gap: 8px">
 				<strong style="font-size: 13px; color: var(--tx)">Pool or disk</strong>

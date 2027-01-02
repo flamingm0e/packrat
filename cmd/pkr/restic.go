@@ -969,7 +969,13 @@ func reviewRestore(out *printer, f poolFlags, mf maintFlags, c *client, plan fun
 			fmt.Printf("  %s → %s\n", p, pl.Into[p])
 		}
 	}
-	if err := review(pl.Commands, pl.Notes, pl.Warnings, f); err != nil {
+	unmute, err := jsonChange(out, *f.yes)
+	if err != nil {
+		return err
+	}
+	err = review(pl.Commands, pl.Notes, pl.Warnings, f)
+	unmute()
+	if err != nil {
 		if errors.Is(err, errDryRun) {
 			return nil
 		}

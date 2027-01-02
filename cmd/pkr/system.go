@@ -84,18 +84,21 @@ func cmdSystemSet(c *client, out *printer, hostname, tz, start, theme, fonts str
 	if theme != "" || fonts != "" {
 		// Packrat's own settings (packrat.toml): no plan, nothing runs
 		if *f.dryRun {
-			fmt.Printf("Would set the appearance in /etc/packrat/packrat.toml:%s%s\n", map[bool]string{true: " theme " + theme}[theme != ""], map[bool]string{true: " fonts " + fonts}[fonts != ""])
+			if !out.json || q.Hostname == "" && q.TimeZone == "" && len(q.Start) == 0 { // else the plan is the JSON
+				out.say(fmt.Sprintf("Would set the appearance in /etc/packrat/packrat.toml:%s%s", map[bool]string{true: " theme " + theme}[theme != ""], map[bool]string{true: " fonts " + fonts}[fonts != ""]), true)
+			}
 		} else {
 			var res api.AppearanceRequest
 			if err := c.post("/api/v1/appearance", api.AppearanceRequest{Theme: theme, Fonts: fonts}, &res); err != nil {
 				return err
 			}
-			if out.json && q.Hostname == "" && q.TimeZone == "" && len(q.Start) == 0 {
+			if !out.json {
+				fmt.Printf("Appearance: theme %s, fonts %s (browsers that picked their own theme keep it)\n", res.Theme, res.Fonts)
+			} else if q.Hostname == "" && q.TimeZone == "" && len(q.Start) == 0 {
 				b, _ := json.MarshalIndent(res, "", "  ")
 				fmt.Println(string(b))
 				return nil
 			}
-			fmt.Printf("Appearance: theme %s, fonts %s (browsers that picked their own theme keep it)\n", res.Theme, res.Fonts)
 		}
 		if q.Hostname == "" && q.TimeZone == "" && len(q.Start) == 0 {
 			return nil
@@ -114,9 +117,14 @@ func cmdSystemSet(c *client, out *printer, hostname, tz, start, theme, fonts str
 		return fmt.Errorf("with --json, add --dry-run to see the plan or --yes to apply it")
 	}
 	if len(pl.Commands) == 0 {
-		fmt.Println("Nothing to change.")
+		out.say("Nothing to change.", false)
 		return nil
 	}
+	unmute, err := jsonChange(out, *f.yes)
+	if err != nil {
+		return err
+	}
+	defer unmute()
 	fmt.Println("Change system settings")
 	fmt.Println("\nWhat Packrat will run:")
 	for _, cmd := range pl.Commands {
@@ -143,6 +151,7 @@ func cmdSystemSet(c *client, out *printer, hostname, tz, start, theme, fonts str
 	if err := c.post("/api/v1/system/apply", q, &res); err != nil {
 		return err
 	}
+	unmute()
 	if out.json {
 		b, _ := json.MarshalIndent(res, "", "  ")
 		fmt.Println(string(b))
@@ -154,7 +163,9 @@ func cmdSystemSet(c *client, out *printer, hostname, tz, start, theme, fonts str
 	if !res.OK {
 		return fmt.Errorf("%s", res.Error)
 	}
-	fmt.Println("Done.")
+	if !out.json {
+		fmt.Println("Done.")
+	}
 	return nil
 }
 

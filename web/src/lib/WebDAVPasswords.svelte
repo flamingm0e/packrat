@@ -7,21 +7,27 @@
 	let list = $state([]), device = $state(''), shown = $state(null), busy = $state(false), err = $state(''), copied = $state(false);
 
 	async function load() {
-		try { list = await api.davPasswords(user); count = list.length; err = ''; } catch (e) { err = e.message; }
+		const u = user;
+		try { const l = await api.davPasswords(u); if (u === user) { list = l; count = l.length; err = ''; } } catch (e) { if (u === user) err = e.message; }
 	}
-	$effect(() => { user; shown = null; device = ''; load(); });
+	// another user: nothing of the one before stays, and an answer that
+	// comes late for them isn't shown
+	$effect(() => { user; list = []; shown = null; device = ''; err = ''; busy = false; load(); });
 
 	async function add() {
+		const u = user;
 		busy = true; err = '';
 		try {
-			const r = await api.addDavPassword(user, device.trim().toLowerCase());
+			const r = await api.addDavPassword(u, device.trim().toLowerCase());
+			if (u !== user) return;
 			shown = r; device = '';
 			await load();
-		} catch (e) { err = e.message; } finally { busy = false; }
+		} catch (e) { if (u === user) err = e.message; } finally { if (u === user) busy = false; }
 	}
 	async function remove(name) {
+		const u = user;
 		busy = true; err = '';
-		try { list = await api.removeDavPassword(user, name); count = list.length; if (shown?.name === name) shown = null; } catch (e) { err = e.message; } finally { busy = false; }
+		try { const l = await api.removeDavPassword(u, name); if (u === user) { list = l; count = l.length; if (shown?.name === name) shown = null; } } catch (e) { if (u === user) err = e.message; } finally { if (u === user) busy = false; }
 	}
 	async function copy() {
 		try { await navigator.clipboard.writeText(shown.password); copied = true; setTimeout(() => (copied = false), 2000); } catch { /* select it */ }

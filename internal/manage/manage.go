@@ -523,7 +523,7 @@ func (m *Manager) plan(ctx context.Context, o Options) (*Plan, error) {
 			}
 			return nil, inputErr("no pool %q", o.Pool)
 		}
-		pl, err := m.planSnapRAID(a, o)
+		pl, err := m.planSnapRAID(ctx, a, o)
 		if err != nil {
 			return nil, err
 		}
@@ -623,7 +623,7 @@ func (m *Manager) plan(ctx context.Context, o Options) (*Plan, error) {
 		case "zfs":
 			pl, err = m.planZFS(p, inv, o)
 		case "mdadm":
-			pl, err = m.planMD(p, inv, o)
+			pl, err = m.planMD(ctx, p, inv, o)
 		case "btrfs":
 			pl, err = m.planBtrfs(ctx, p, o)
 		default:
@@ -978,7 +978,36 @@ func (m *Manager) planZFS(p inventory.Pool, inv *inventory.Inventory, o Options)
 // MemberPath is a member device's /dev/disk/by-id name ("" none).
 func MemberPath(dev string, inv *inventory.Inventory) string { return memberPath(dev, inv) }
 
-func (m *Manager) planMD(p inventory.Pool, inv *inventory.Inventory, o Options) (*Plan, error) {
+// elsewhere reports whether an /etc/fstab source is a filesystem on a disk
+// or device other than an md array, as far as can be told.
+func elsewhere(src string, inv *inventory.Inventory) bool {
+	if strings.HasPrefix(src, "/dev/") && !strings.HasPrefix(src, "/dev/md") && !strings.HasPrefix(src, "/dev/disk/by-") {
+		return true
+	}
+	if strings.HasPrefix(src, "/dev/disk/by-id/") && !strings.HasPrefix(src, "/dev/disk/by-id/md-") {
+		return true
+	}
+	key, v, ok := strings.Cut(src, "=")
+	if d, by := strings.CutPrefix(src, "/dev/disk/by-uuid/"); by {
+		key, v, ok = "UUID", d, true
+	}
+	if !ok {
+		return !strings.HasPrefix(src, "/dev/")
+	}
+	for _, d := range inv.Disks {
+		for _, pt := range d.Partitions {
+			if strings.HasPrefix(pt.Path, "/dev/md") || pt.FSType == "linux_raid_member" {
+				continue
+			}
+			if key == "UUID" && strings.EqualFold(pt.UUID, v) || key == "LABEL" && pt.Label == v {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (m *Manager) planMD(ctx context.Context, p inventory.Pool, inv *inventory.Inventory, o Options) (*Plan, error) {
 	if p.UUID == "" {
 		return nil, inputErr("%s has no array UUID; cannot assemble it safely", p.Name)
 	}
@@ -991,6 +1020,11 @@ func (m *Manager) planMD(p inventory.Pool, inv *inventory.Inventory, o Options) 
 	}
 	if o.Mount != "" && !sys.MountDir(o.Mount) {
 		return nil, inputErr("mount point %q must be a clean path under /mnt, /srv or /media", o.Mount)
+	}
+	if o.Mount != "" {
+		if why := m.mountTakenBy(ctx, o.Mount, func(f []string) bool { return !elsewhere(f[0], inv) }); why != "" {
+			return nil, inputErr("can't mount %s at %s: %s", p.Name, o.Mount, why)
+		}
 	}
 	dev := "/dev/md/" + name
 	pl := &Plan{Action: "import", Pool: p.ID, Name: name, Engine: "mdadm", RunsCommands: true}
@@ -1091,7 +1125,7 @@ func appendLine(content, line string) string {
 // folder with files in it (#103). Plans run again at apply, before any
 // disk is wiped, so this is checked then too.
 func (m *Manager) mountTaken(ctx context.Context, dir string) string {
-	return m.mountTakenBut(ctx, dir, "")
+	return m.mountTakenBy(ctx, dir, nil)
 }
 
 // mountTakenBut is mountTaken, where an /etc/fstab line that mounts own
@@ -1099,11 +1133,17 @@ func (m *Manager) mountTaken(ctx context.Context, dir string) string {
 // was remembered at boot, on its way back (a managed pool that didn't
 // come up).
 func (m *Manager) mountTakenBut(ctx context.Context, dir, own string) string {
+	return m.mountTakenBy(ctx, dir, func(f []string) bool { return own != "" && f[0] == own })
+}
+
+// mountTakenBy is mountTaken, where own tells the pool's own /etc/fstab
+// line at dir (its fields) from another's.
+func (m *Manager) mountTakenBy(ctx context.Context, dir string, own func([]string) bool) string {
 	dir = path.Clean(dir)
 	inside := func(p string) bool { p = path.Clean(p); return p == dir || strings.HasPrefix(p, dir+"/") }
 	if fstab, err := m.Host.ReadFile("/etc/fstab"); err == nil {
 		for _, l := range strings.Split(string(fstab), "\n") {
-			if f := strings.Fields(l); len(f) >= 2 && own != "" && f[0] == own && path.Clean(f[1]) == dir {
+			if f := strings.Fields(l); len(f) >= 2 && own != nil && path.Clean(f[1]) == dir && own(f) {
 				continue
 			}
 			if f := strings.Fields(l); len(f) >= 2 && !strings.HasPrefix(f[0], "#") && inside(f[1]) {

@@ -110,6 +110,7 @@ func (s *Server) setupCode(w http.ResponseWriter, r *http.Request, req *SetupReq
 		return false
 	}
 	defer try.Drop()
+	try.For("setup code")
 	if err := decode(r, req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid request")
 		return false
@@ -280,6 +281,7 @@ func (s *Server) meTOTPEnable(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer try.Drop()
+		try.For(name)
 		ok := false
 		if req.Current != "" {
 			ok = a.TOTPUsed.Check(name, user.TOTPSecret, req.Current, now)
@@ -393,6 +395,7 @@ func (s *Server) mePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer try.Drop()
+	try.For(name)
 	var user *config.User
 	ok := false
 	if role == auth.RoleAdmin {

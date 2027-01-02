@@ -118,7 +118,7 @@
 	// ...and nothing picked in one view carries into another (#270): a
 	// selection made on a snapshot isn't the live files
 	$effect(() => { hidden; if (untrack(() => loadSeq)) untrack(load); });
-	$effect(() => { share; dir; snap; entries = []; left = 0; listErr = ''; sel = ''; selectAll(false); if (untrack(() => ['pick', 'plan', 'review'].includes(cp?.step))) { cp = null; cpPlan = null; } review = null; load(); });
+	$effect(() => { share; dir; snap; entries = []; left = 0; listErr = ''; sel = ''; selectAll(false); if (untrack(() => ['pick', 'plan', 'review'].includes(cp?.step))) { cp = null; cpPlan = null; } review = null; untrack(load); });
 	// a place starts with no snapshots; inside it they are the open
 	// folder's: a share can span ZFS datasets, each with its own snapshots,
 	// so they're read again for each folder, and the list on screen stays

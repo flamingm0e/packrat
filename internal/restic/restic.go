@@ -649,6 +649,10 @@ func (m *Manager) Read(ctx context.Context, fresh bool) (*Overview, error) {
 	wg.Wait()
 	for _, r := range cfg.Repos {
 		v := RepoView{ResticRepo: r, Revision: repoRevision(r), Where: Where(r.Repo), Plans: usedBy(cfg, r.Name), Settings: cfg.SettingsUses(r.Name)}
+		if r.Repo.Kind == "s3" {
+			b, _ := m.Host.ReadFile(sys.ResticEnvPath(r.Name))
+			v.Region = envValue(string(b), "AWS_DEFAULT_REGION")
+		}
 		if m.LastCheck != nil {
 			v.LastCheck = m.LastCheck(r.Name)
 		}

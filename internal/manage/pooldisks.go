@@ -738,7 +738,7 @@ func (m *Manager) addSnapRAID(pl *Plan, p inventory.Pool, mp *config.ManagedPool
 	if !parity && l.merger != "" {
 		if ok, _ := path.Match(l.pattern, dir); !ok && !strings.Contains(l.pattern, "*") {
 			newLine := strings.Replace(l.merger, l.pattern, l.pattern+":"+dir, 1)
-			after = strings.Replace(after, l.merger, newLine, 1)
+			after = replaceLine(after, l.merger, newLine)
 			fd = append(fd, "- "+l.merger, "+ "+newLine)
 		} else if !ok {
 			pl.Warnings = append(pl.Warnings, "The mergerfs line in /etc/fstab ("+l.pattern+") doesn't take in "+dir+": after a restart the pool won't include it until you add it there.")

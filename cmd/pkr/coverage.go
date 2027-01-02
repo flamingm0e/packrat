@@ -64,7 +64,7 @@ func cmdCoverage(c *client, out *printer, args []string) error {
 		if err := c.post("/api/v1/backup/coverage", q, &v); err != nil {
 			return err
 		}
-		fmt.Printf("%s Now: %s.\n", said, strings.ToLower(v.Title[:1])+v.Title[1:])
+		out.say(fmt.Sprintf("%s Now: %s.", said, strings.ToLower(v.Title[:1])+v.Title[1:]), false)
 		return nil
 	}
 	return fmt.Errorf("%s", usage)

@@ -194,7 +194,9 @@ func Apply(ctx context.Context, dir, share, root string, want Want, o Opts, now 
 		err = flush()
 	}
 	err = errors.Join(err, z.Close(), f.Sync())
-	if r.Folders+r.Files == 0 {
+	// one that failed may have been changed halfway (its own list, not the
+	// one for new files): the file to undo it stays
+	if r.Folders+r.Files+r.Failed == 0 {
 		os.Remove(name)
 	} else if l := savedGlob(dir, share); len(l) > Keep {
 		for _, old := range l[:len(l)-Keep] {

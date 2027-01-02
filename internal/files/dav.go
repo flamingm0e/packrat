@@ -230,6 +230,9 @@ func transfer(r *os.Root, q Req) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if err = notMounted(r, b); err != nil {
+		return 0, err
+	}
 	if err = renameAt(r, a, b, unix.RENAME_EXCHANGE); err != nil {
 		return 0, err
 	}

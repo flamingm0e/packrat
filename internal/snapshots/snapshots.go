@@ -609,6 +609,9 @@ func (m *Manager) Read(ctx context.Context) (*Overview, error) {
 		if v.Disabled == nil {
 			v.Disabled = []config.DisabledSchedule{}
 		}
+		if v.Datasets == nil { // Btrfs subvolumes only: a null broke the Backups page
+			v.Datasets = []string{}
+		}
 		if t, ok := Next(p, m.now()); ok && p.Enabled {
 			v.Next = &t
 		}

@@ -86,6 +86,11 @@ func cmdUserQuota(c *client, out *printer, args []string, f poolFlags) error {
 	if err := c.post("/api/v1/quotas/apply", q, nil); err != nil {
 		return err
 	}
+	if out.json {
+		b, _ := json.MarshalIndent(pl, "", "  ")
+		fmt.Println(string(b))
+		return nil
+	}
 	fmt.Println("\nDone.")
 	return nil
 }

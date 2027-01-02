@@ -82,7 +82,7 @@ func (r *Runner) rsyncStep(ctx context.Context, j *Job, step string) error {
 	}
 	_, err := r.Host.Run(ctx, "systemd-run", args...)
 	if err != nil {
-		if loaded, _ := r.unitLoaded(ctx, j.Unit); loaded {
+		if r.followable(ctx, j.Unit) {
 			j.logf(r.now(), j.Unit+" is already running: following it")
 			err = nil
 		}

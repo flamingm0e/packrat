@@ -38,12 +38,14 @@ const HelperEnv = "PACKRAT_FILES_REQ"
 // relative to it ("." is the root). From is set for restore and copy: the
 // root to read from (a snapshot's folder, or another share).
 type Req struct {
-	Op    string   `json:"op"` // ls, stat, mkdir, rename, trash, get, put, zip, copy; rm, moveto, copyto (WebDAV); binls, binrestore, binrm
-	Root  string   `json:"root"`
-	Path  string   `json:"path,omitempty"`
-	Paths []string `json:"paths,omitempty"`
-	To    string   `json:"to,omitempty"`   // rename/copy destination (relative to Root)
-	From  string   `json:"from,omitempty"` // copy: the root to read Paths from
+	Op   string `json:"op"` // ls, stat, mkdir, rename, trash, get, put, zip, copy; rm, moveto, copyto (WebDAV); binls, binrestore, binrm
+	Root string `json:"root"`
+	Path string `json:"path,omitempty"`
+	// Follow: stat what a link points to (in Root), as get reads it
+	Follow bool     `json:"follow,omitempty"`
+	Paths  []string `json:"paths,omitempty"`
+	To     string   `json:"to,omitempty"`   // rename/copy destination (relative to Root)
+	From   string   `json:"from,omitempty"` // copy: the root to read Paths from
 	// Recycle: trash: the bin. put: the old file goes to it, and the new one
 	// keeps its owner and permissions (the editor, edit.go)
 	Recycle     string `json:"recycle,omitempty"`
@@ -180,7 +182,11 @@ func RunHelper(stdin io.Reader, stdout io.Writer) int {
 		if err != nil {
 			return answer(stdout, nil, err)
 		}
-		info, err := r.Lstat(p)
+		look := r.Lstat
+		if q.Follow {
+			look = r.Stat
+		}
+		info, err := look(p)
 		if err != nil {
 			return answer(stdout, nil, err)
 		}
@@ -259,7 +265,7 @@ func RunHelper(stdin io.Reader, stdout io.Writer) int {
 		if err := checkConditions(r, p, q); err != nil {
 			return answer(stdout, nil, err)
 		}
-		if _, err := r.Lstat(p); err != nil {
+		if err := notMounted(r, p); err != nil {
 			return answer(stdout, nil, err)
 		}
 		return answer(stdout, &Resp{Done: 1}, r.RemoveAll(p))

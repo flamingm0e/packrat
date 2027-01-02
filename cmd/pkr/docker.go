@@ -276,7 +276,7 @@ func cmdStackCheck(c *client, out *printer, args []string) error {
 		if err := c.post("/api/v1/docker/updates/daily", map[string]bool{"on": daily == "on"}, nil); err != nil {
 			return err
 		}
-		fmt.Println("The daily check for newer images is " + daily + ".")
+		out.say("The daily check for newer images is "+daily+".", false)
 		return nil
 	default:
 		return fmt.Errorf("usage: pkr stack check [daily on|off]")

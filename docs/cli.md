@@ -10,7 +10,7 @@ pkr [flags] <noun> <verb> [arguments] [flags]
 
 - **Nouns** are the things Packrat manages: `disk`, `pool`, `mode`, `admin`. `status`, `version` and `top` stand alone.
 - Flags can go before or after the command: `pkr --json pool list` and `pkr pool list --json` are the same.
-- Commands that change something show their plan first and ask before applying. `--dry-run` shows the plan only; `--yes` applies without asking. A command that changes something right away, with no plan to show (such as `files rm`, `notify test`, `mode manage` or `job cancel`), refuses `--dry-run` and sends nothing.
+- Commands that change something show their plan first and ask before applying. `--dry-run` shows the plan only; `--yes` applies without asking. A command that changes something right away, with no plan to show (such as `files rm`, `files edit`, `stack auto-update`, `backup coverage needed`, `notify test`, `mode manage` or `job cancel`), refuses `--dry-run` and sends nothing.
 
 ## Connecting
 
@@ -25,7 +25,7 @@ pkr [flags] <noun> <verb> [arguments] [flags]
 |---|---|---|
 | `--socket PATH` | `PKR_SOCKET` | packratd's Unix socket (default `/run/packrat/packratd.sock`) |
 | `--addr URL` | `PKR_ADDR` | Use HTTP(S) instead of the socket |
-| `--json` | | Print the API's JSON instead of tables, for scripts |
+| `--json` | | Print the API's JSON instead of tables, for scripts. A command that changes something needs `--yes` or `--dry-run` with it. What failed ends with an error and a nonzero exit code, as without it |
 | `--system NAME` | | Run the command on a [linked system](systems.md), through this NAS |
 
 ## pkr computers
@@ -1022,7 +1022,7 @@ rclone remotes ([Remotes](remotes.md)), kept in Packrat's root-only `/etc/packra
 pkr remote [list]                       remotes: type, a non-secret detail, the last test, what uses them
 pkr remote add NAME TYPE [key=value …]  a new remote of an rclone backend; key=- reads that value from the terminal; tested after
 pkr remote import RCLONE.CONF [NAME …]  import from an rclone.conf (all, or the names given); names already here are kept
-pkr remote test NAME                    list the remote's top folders
+pkr remote test NAME                    list the remote's top folders; a failure exits nonzero
 pkr remote remove NAME                  refused while a job, backup or mount uses it
 pkr remote mount NAME [--mount DIR] [--path P] [--cache full|writes|off] [--cache-size 50G] [--cache-on POOL-MOUNT]
                                         mount it with a systemd unit (back after a restart), to share it [--dry-run] [--yes]
@@ -1059,7 +1059,8 @@ pkr files cp FROM:PATH… TO:FOLDER       copy to another share, pool or disk, o
                                         The old files go to the recycle bin. To or from a remote, with rclone: changed
                                         files there are always replaced, and the old ones aren't kept (no --replace)
 pkr files mkdir SHARE:PATH              new folder
-pkr files mv SHARE:PATH NEW-PATH        rename or move inside the share, at once
+pkr files mv SHARE:PATH NEW-PATH        rename or move inside the share, at once. NEW-PATH can have the share's name in
+                                        front, and a colon in it
 pkr files mv FROM:PATH… TO:FOLDER       move to another share, pool or disk, or another dataset, as a job: a review first, like
                                         files cp. It copies, compares both sides, then puts the originals in the recycle bin.
                                         An item moves whole or not at all. Not to or from a remote
@@ -1125,7 +1126,7 @@ pkr share unmanage                      put the hand-written smb.conf and /etc/e
 
 | Flag | Meaning |
 |---|---|
-| `--dataset POOL/NAME` | `create`: a new ZFS dataset for the share; `--preset general\|media\|db\|backup` tunes it |
+| `--dataset POOL/NAME` | `create`: a new ZFS dataset for the share, in the pool or in any dataset (`tank/photos/2026`); `--preset general\|media\|db\|backup` tunes it |
 | `--path DIR` | `create`: a folder inside a pool (created if missing) |
 | `--rw a,@group` / `--ro b` | Users and `@groups` with read-write / read access; `set` replaces the whole list |
 | `--everyone none\|r\|rw` | Access for all users |
@@ -1137,7 +1138,7 @@ pkr share unmanage                      put the hand-written smb.conf and /etc/e
 | `--tm-limit SIZE` | The size Time Machine sees, like `1T` or `500G`; `none` removes the limit |
 | `--rsync` / `--no-rsync` | rsync over SSH for the share: users' rsync keys for it work ([`pkr user key`](#pkr-user-key)) |
 | `--webdav` / `--no-webdav` | WebDAV for the share at `https://NAS:8484/dav/<share>/`; users sign in with a WebDAV password ([`pkr user webdav`](#pkr-user-webdav)) |
-| `--nfs-clients NET=rw,HOST=ro` | NFS clients; `set` replaces the list (default: this machine's network, read-write) |
+| `--nfs-clients NET=rw,HOST=ro` | NFS clients, each `rw` (the default) or `ro`, nothing else; `set` replaces the list (default: this machine's network, read-write) |
 | `--drop-unknown` | `adopt`: convert sections to Packrat's settings and drop options it doesn't know |
 | `--reset-global` | `adopt`: write Packrat's `[global]` instead of the old one |
 
@@ -1414,7 +1415,7 @@ pkr restic restore <repository> <snapshot> PATH… [--to DIR] [--wait]
 | `--cacert FILE` | `repo add`/`set`, REST server: check it against its own certificate, a PEM file (for a self-signed one). `--cacert none` goes back to the system's certificates. |
 | `--append-only` | `repo add`/`set`, REST server: it refuses deletes, so runs keep every snapshot and plans need no `--keep`. `--append-only=false` turns that off. |
 | `--no-login` | `repo add`/`set`, REST server: connect without a login, dropping a saved one. A saved login is only sent to the server it was given for, so moving a repository to another server needs `--keys` (that server's login) or `--no-login`. |
-| `--region R` | `repo add`/`set`: S3 region (optional; Garage uses `garage`) |
+| `--region R` | `repo add`/`set`: S3 region (optional; Garage uses `garage`). `set` keeps the saved one when it's left out, also with new `--keys`; `none` removes it |
 | `--password` | `repo add`/`set`: ask for the repository password (an existing repository's). Without it, `repo add` makes one and prints it once. |
 | `--every`, `--at` | `manual`, `hourly` or `daily` (default, at 03:30) |
 | `--after JOB` | Instead of `--every`: run each time this rclone job finishes OK, and skip the run when it fails, is canceled or was a dry run. The job must copy or sync from a remote into a pool folder; back that folder up with `--sources`. See [Backups](backups.md#back-up-a-cloud-drive-or-another-remote). |
@@ -2310,7 +2311,7 @@ See [Pangolin](network.md#pangolin). `--endpoint` is your Pangolin server's addr
 
 When Newt already runs as a service of your own, `pkr pangolin` shows the site through it (**Runs as** `newt.service (set up outside Packrat: …)`), `key`, `publish`, `edit`, `unpublish` and `restart` work on it, and `connect` to the same site, `update` and `disconnect` are refused. `take-over` asks for nothing: it reads the endpoint, Newt ID and secret from that service. See [A Newt you set up yourself](network.md#a-newt-you-set-up-yourself).
 
-`publish`'s NAME is the public name: `photos` (under `--domain`, or the organization's first domain) or a whole name such as `photos.example.com`. `--to` is where it goes from the NAS (`localhost:2283`), `--https` when the app speaks https, `--host-header` a [reverse proxy](network.md#reverse-proxy) name to ask Caddy for (`--to localhost:443 --https --host-header photos.lan`). `--sign-in` is Pangolin's sign-in first: on by default for new resources. Omitting `--sign-in` during an edit preserves the current setting. Manage resources shared across sites in Pangolin's dashboard. `edit` keeps where a resource goes when `--to` is left out, and its proxy name when `--host-header` is; `--host-header -` takes it away. With `--json --yes`, connect, take-over and update print one JSON object: the job (as it ended, with `--wait`).
+`publish`'s NAME is the public name: `photos` (under `--domain`, or the organization's first domain) or a whole name such as `photos.example.com`. `--to` is where it goes from the NAS (`localhost:2283`), `--https` when the app speaks https, `--host-header` a [reverse proxy](network.md#reverse-proxy) name to ask Caddy for (`--to localhost:443 --https --host-header photos.lan`). `--sign-in` is Pangolin's sign-in first: on by default for new resources. Omitting `--sign-in` during an edit preserves the current setting. Manage resources shared across sites in Pangolin's dashboard. `edit` keeps where a resource goes when `--to` is left out, http or https when `--https` is (`--https=false` goes back to http), and its proxy name when `--host-header` is; `--host-header -` takes it away. With `--json --yes`, connect, take-over and update print one JSON object: the job (as it ended, with `--wait`).
 
 ```console
 $ pkr pangolin

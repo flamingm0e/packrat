@@ -321,9 +321,18 @@ func copiesSend(args []string) string {
 func resumeToken(s string) bool { return len(s) <= 8192 && replToken.MatchString(s) }
 
 // ResumeCopy is the copy (dataset@snapshot) a resume token of zfs receive
-// goes on with, "" when it can't be told. The token holds a packed nvlist;
-// its string "toname" is what zfs send will open.
+// goes on with, "" when it isn't one of Packrat's or can't be told.
 func ResumeCopy(token string) string {
+	if c := ResumeSnapshot(token); replSnapArg(c, false) {
+		return c
+	}
+	return ""
+}
+
+// ResumeSnapshot is the same for a snapshot of any name, another tool's
+// too. The token holds a packed nvlist; its string "toname" is what zfs
+// send will open.
+func ResumeSnapshot(token string) string {
 	if !resumeToken(token) {
 		return ""
 	}
@@ -345,7 +354,7 @@ func ResumeCopy(token string) string {
 		return ""
 	}
 	name, _, ok := bytes.Cut(v, []byte{0})
-	if !ok || !replSnapArg(string(name), false) {
+	if ds, snap, at := strings.Cut(string(name), "@"); !ok || !at || !DatasetName(ds) || !DatasetName(snap) {
 		return ""
 	}
 	return string(name)

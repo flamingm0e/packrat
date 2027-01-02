@@ -205,7 +205,7 @@ func defaultMinFree(slots []slot) string {
 
 // planSnapRAID plans mounting a probed SnapRAID array, pooling its data
 // disks with mergerfs, writing /etc/snapraid.conf and fstab.
-func (m *Manager) planSnapRAID(a snapArray, o Options) (*Plan, error) {
+func (m *Manager) planSnapRAID(ctx context.Context, a snapArray, o Options) (*Plan, error) {
 	name := o.As
 	if name == "" {
 		name = "media"
@@ -298,6 +298,19 @@ func (m *Manager) planSnapRAID(a snapArray, o Options) (*Plan, error) {
 		}
 		if s.fs.Error != "" {
 			pl.Warnings = append(pl.Warnings, fmt.Sprintf("%s (%s): %s", s.label(), s.fs.Partition, s.fs.Error))
+		}
+	}
+	// Nor over anything that's in use already.
+	if why := m.mountTakenBy(ctx, mount, func(f []string) bool { return len(f) > 2 && strings.Contains(f[2], "mergerfs") }); why != "" {
+		return nil, inputErr("can't mount the pool at %s: %s", mount, why)
+	}
+	for _, s := range slots {
+		own := func(f []string) bool {
+			u := strings.TrimPrefix(strings.TrimPrefix(f[0], "UUID="), "/dev/disk/by-uuid/")
+			return f[0] == s.fs.ByID || s.fs.UUID != "" && strings.EqualFold(u, s.fs.UUID) || s.fs.Label != "" && f[0] == "LABEL="+s.fs.Label
+		}
+		if why := m.mountTakenBy(ctx, s.dir, own); why != "" {
+			return nil, inputErr("can't mount %s at %s: %s", s.label(), s.dir, why)
 		}
 	}
 	// No two disks on the same or nested mount points.

@@ -72,6 +72,11 @@ func cmdSyncShow(c *client, out *printer, name string) error {
 	}
 	for _, j := range ov.Rclone {
 		if j.Name == name {
+			if out.json {
+				b, _ := json.MarshalIndent(j, "", "  ")
+				fmt.Println(string(b))
+				return nil
+			}
 			kv := [][2]string{{"Job", j.Name + " (rclone " + j.Mode + ")"}, {"From", j.From}, {"To", j.To}, {"Schedule", j.Schedule}, {"Runs", j.Command}, {"Last run", lastText(j.Last)}}
 			if len(j.FollowedBy) > 0 {
 				kv = append(kv, [2]string{"Then", "restic plan " + strings.Join(j.FollowedBy, ", restic plan ") + " (when this job finishes OK)"})

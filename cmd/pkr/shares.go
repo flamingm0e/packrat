@@ -278,6 +278,11 @@ func cmdShareChange(c *client, out *printer, action string, args []string, f poo
 			q.NFSClients = []shares.ClientRequest{}
 			for _, x := range listOf(*sf.clients) {
 				host, mode, _ := strings.Cut(x, "=")
+				switch mode {
+				case "", "rw", "ro":
+				default:
+					return fmt.Errorf("--nfs-clients: %q: give HOST (read-write), HOST=rw or HOST=ro", x)
+				}
 				q.NFSClients = append(q.NFSClients, shares.ClientRequest{Host: host, RW: mode != "ro"})
 			}
 		}

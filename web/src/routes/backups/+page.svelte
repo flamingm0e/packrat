@@ -469,11 +469,11 @@
 				{:else if rEdit !== undefined}
 					<Restic editing={rEdit} programs={rov.programs ?? []} preset={fill} {readOnly} {when} rclone={sv.rclone} repos={rov.repos ?? []} onrepo={() => load(true)} onpassword={(pw) => { newPassword = pw; pwCopied = false; }} onclose={() => (rEdit = undefined)} onsaved={(name, r) => { rEdit = undefined; if (name) pickRestic(name); load(true); loadCov(); }} />
 				{:else if pcur}
-					<Replication plan={pcur} onstale={() => load()} {readOnly} key={pov.key} held={held.systems.find((x) => x.system === pcur.target.system)} pools={held.pools} {when} status={pstatus} onclose={() => (pEdit = pcur)} onsaved={(name) => { psel = name; load(true); loadHeld(); }} />
+					{#key pcur.name}<Replication plan={pcur} onstale={() => load()} {readOnly} key={pov.key} held={held.systems.find((x) => x.system === pcur.target.system)} pools={held.pools} {when} status={pstatus} onclose={() => (pEdit = pcur)} onsaved={(name) => { psel = name; load(true); loadHeld(); }} />{/key}
 				{:else if rcur}
-					<Restic plan={rcur} copies={rov.copies ?? []} onstale={() => load()} {readOnly} {when} rclone={sv.rclone} repos={rov.repos ?? []} status={rstatus} onclose={() => (rEdit = rcur)} onsaved={(name) => { rsel = name; load(true); }} />
+					{#key rcur.name}<Restic plan={rcur} copies={rov.copies ?? []} onstale={() => load()} {readOnly} {when} rclone={sv.rclone} repos={rov.repos ?? []} status={rstatus} onclose={() => (rEdit = rcur)} onsaved={(name) => { rsel = name; load(true); }} />{/key}
 				{:else if xcur}
-					<ResticRepo repo={xcur} copies={rov.copies ?? []} oncopy={() => (copyEdit = { from: xcur.name })} oneditcopy={(copy) => (copyEdit = { copy })} onstopped={() => { load(true); loadCov(); }} onstale={() => load()} {readOnly} {when} onedit={() => (xEdit = xcur)} onsaved={() => { xsel = ''; load(true); }} />
+					{#key xcur.name}<ResticRepo repo={xcur} copies={rov.copies ?? []} oncopy={() => (copyEdit = { from: xcur.name })} oneditcopy={(copy) => (copyEdit = { copy })} onstopped={() => { load(true); loadCov(); }} onstale={() => load()} {readOnly} {when} onedit={() => (xEdit = xcur)} onsaved={() => { xsel = ''; load(true); }} />{/key}
 				{:else if hcur && hback}
 					<BringBack system={hcur.system} datasets={hcur.datasets.filter((d) => !d.plan)} start={hback} pools={held.pools} {readOnly} {when} onclose={() => (hback = null)} onstarted={(j) => { hback = null; hjob = j; }} />
 				{:else if hcur}

@@ -12,7 +12,7 @@ Packrat keeps its remotes in its own rclone config, `/etc/packrat/secrets/rclone
 
 - **Secrets never go on a command line**, where other users of the NAS could see them.
 - Passwords are stored **obscured**, the way rclone stores them (`rclone obscure`, reading the password on stdin). Other secret values (keys, tokens, client secrets) are stored as rclone expects them.
-- After saving, **secrets are never shown again**: the list shows them as `••••`.
+- After saving, **secrets are never shown again**: the list shows them as `••••`. So is every other value that gives access, such as an access grant or an encryption key. The names in an account (a user, a key ID) stay readable.
 
 ## Add a remote
 

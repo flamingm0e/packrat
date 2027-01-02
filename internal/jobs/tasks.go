@@ -618,6 +618,14 @@ func (r *Runner) snapStart(ctx context.Context, j *Job) error {
 		j.finish(now, Skipped, "error", problem+": skipped to protect the parity")
 		return nil
 	}
+	if j.Kind == "sync" && !j.Force {
+		if why, err := r.unrebuilt(j); err != nil {
+			return err
+		} else if why != "" {
+			j.finish(now, Skipped, "error", why)
+			return nil
+		}
+	}
 	if j.Kind == "sync" && j.Params["parity_ro"] == "1" {
 		if err := r.parityRW(ctx, j); err != nil {
 			return fmt.Errorf("switching parity to read-write: %w", err)
@@ -671,7 +679,7 @@ func (r *Runner) snapStep(ctx context.Context, j *Job, step string) error {
 	_, err := r.Host.Run(ctx, "systemd-run", args...)
 	if err != nil {
 		// Started already (by packratd before a restart): follow it.
-		if loaded, _ := r.unitLoaded(ctx, j.Unit); loaded {
+		if r.followable(ctx, j.Unit) {
 			j.logf(r.now(), j.Unit+" is already running: following it")
 			err = nil
 		}
@@ -689,6 +697,17 @@ func (r *Runner) unitLoaded(ctx context.Context, unit string) (bool, error) {
 	}
 	s := string(out)
 	return strings.Contains(s, "LoadState=loaded") && !strings.Contains(s, "ActiveState=inactive"), nil
+}
+
+// followable reports whether a unit systemd-run refused to start is there
+// because it was started before (a restart of packratd), and not because
+// starting it just failed: that leaves a failed unit behind too.
+func (r *Runner) followable(ctx context.Context, unit string) bool {
+	if loaded, _ := r.unitLoaded(ctx, unit); !loaded {
+		return false
+	}
+	running, status, err := r.unitState(ctx, unit)
+	return err != nil || running || status != -1
 }
 
 // resume picks up a job packratd was starting when it stopped: its work
@@ -798,6 +817,10 @@ func (r *Runner) unitState(ctx context.Context, unit string) (running bool, stat
 		return true, 0, nil
 	case kv["ActiveState"] == "inactive" && kv["SubState"] == "dead" && kv["ExecMainStatus"] == "0":
 		return false, -1, nil // gone: never started, or collected
+	case kv["ActiveState"] == "failed" && (kv["ExecMainStatus"] == "0" || kv["ExecMainStatus"] == ""):
+		// systemd couldn't start it (a missing environment file, no
+		// memory to fork), or stopped it: a 0 here is no success
+		return false, -1, nil
 	}
 	status, _ = strconv.Atoi(kv["ExecMainStatus"])
 	return false, status, nil
@@ -935,11 +958,23 @@ func (r *Runner) snapPoll(ctx context.Context, j *Job) error {
 		}
 		if changed == 0 && j.Params["bridge"] == "" {
 			j.logf(now, "Nothing changed since the last sync")
+			j.Params["insync"] = "1" // parity is current (LastSynced)
+			r.forcedClear(j, now)
 			if j.Params["scrub"] == "1" {
 				return r.nextStep(ctx, j, "scrub")
 			}
 			j.finish(now, Done, "ok", "Nothing to sync")
 			return nil
+		}
+		if !j.Force {
+			why, err := r.unrebuilt(j)
+			if err != nil {
+				why = "couldn't read pools.toml: " + err.Error()
+			}
+			if why != "" {
+				j.finish(now, Skipped, "error", why)
+				return nil
+			}
 		}
 		// The disks again, just before parity changes: one may have been
 		// unmounted or swapped while diff ran.
@@ -958,6 +993,7 @@ func (r *Runner) snapPoll(ctx context.Context, j *Job) error {
 			return nil
 		}
 		j.Params["synced"] = "1"
+		r.forcedClear(j, now)
 		if j.Params["bridge"] != "" {
 			_, at, err := diskSteps(j)
 			if err != nil {
@@ -979,6 +1015,14 @@ func (r *Runner) snapPoll(ctx context.Context, j *Job) error {
 			} else {
 				res = "Nothing to sync · " + res
 			}
+		}
+		if status == -1 {
+			was := ""
+			if j.Params["synced"] == "1" {
+				was = j.Params["changed"] + " changed · "
+			}
+			j.finish(now, Done, "warn", was+"scrub was cut short (did the NAS restart?): no problems were reported. The next one goes on with the oldest blocks")
+			return nil
 		}
 		if status != 0 {
 			j.finish(now, Done, "error", fmt.Sprintf("snapraid scrub found problems (exit %d): see the log", status))

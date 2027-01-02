@@ -237,6 +237,12 @@ func (r *run) resume(tgt string) error {
 	if tok == "" {
 		return nil
 	}
+	// another tool's, or another plan's, isn't ours to go on with or drop
+	if c := sys.ResumeSnapshot(tok); c != "" {
+		if _, snap, _ := strings.Cut(c, "@"); !strings.HasPrefix(snap, "packrat-repl-"+r.p.Name+"-") {
+			return fmt.Errorf("%s is in the middle of receiving %s, which isn't this plan's: nothing was sent. Let that finish, or pick another target dataset", tgt, c)
+		}
+	}
 	t := r.p.Target
 	r.out("A transfer to " + tgt + " was interrupted: resuming it")
 	err := r.pipe([]string{"zfs", "send", "-P", "-v", "-t", tok}, Zfs(t, receiveArgs(tgt)...))

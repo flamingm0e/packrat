@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -113,8 +114,8 @@ func cmdSnapshotShow(c *client, out *printer, name string) error {
 		if p.Last != nil && p.Last.Result != "" {
 			fmt.Println("\n" + p.Last.Result)
 		}
-		if len(p.Recent) > 0 {
-			fmt.Println("\nNewest snapshots of " + p.Datasets[0] + ":")
+		if len(p.Recent) > 0 && len(p.Datasets)+len(p.Subvolumes) > 0 {
+			fmt.Println("\nNewest snapshots of " + append(slices.Clone(p.Datasets), p.Subvolumes...)[0] + ":")
 			for _, s := range p.Recent {
 				fmt.Printf("  %s  %s\n", s.Created.Local().Format("2 Jan 15:04"), s.Name)
 			}

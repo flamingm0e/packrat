@@ -478,6 +478,26 @@ func (n *Notifier) conditions(ctx context.Context, open map[string]*Alert) (cond
 	for _, e := range inv.Unread {
 		unread[e] = true
 	}
+	// The same for its other alerts, and for a pool Packrat doesn't manage,
+	// whose engine isn't known here: what wasn't read isn't resolved.
+	if len(inv.Unread) > 0 {
+		seen, readable := map[string]bool{}, map[string]bool{}
+		for _, p := range inv.Pools {
+			seen[p.ID] = true
+		}
+		for _, r := range recs {
+			readable[r.ID] = !unread[r.Engine]
+		}
+		for k := range open {
+			kind, id, _ := strings.Cut(k, ":")
+			switch kind {
+			case "pool_degraded", "pool_errors", "pool_full", "datasets_locked":
+				if !seen[id] && !readable[id] {
+					keep[k] = true
+				}
+			}
+		}
+	}
 	if n.offlineSince == nil {
 		n.offlineSince = map[string]time.Time{}
 	}

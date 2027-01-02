@@ -139,6 +139,9 @@ func cmdFirewallChange(c *client, out *printer, action, lanOnly string, anyone b
 	if out.json {
 		b, _ := json.MarshalIndent(res, "", "  ")
 		fmt.Println(string(b))
+		if !res.OK {
+			return fmt.Errorf("%s", res.Error)
+		}
 		return nil
 	}
 	for _, l := range res.Log {

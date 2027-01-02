@@ -1,0 +1,3 @@
+[{"Name":"storj","Options":[{"Name":"access_grant","Sensitive":true},{"Name":"satellite_address"}]},
+{"Name":"s3","Options":[{"Name":"provider"},{"Name":"access_key_id","Sensitive":true},{"Name":"secret_access_key","Sensitive":true},{"Name":"sse_customer_key","Sensitive":true}]},
+{"Name":"box","Options":[{"Name":"access_token","Sensitive":true}]}]

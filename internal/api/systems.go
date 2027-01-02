@@ -304,6 +304,10 @@ func readOnlyMethod(r *http.Request) bool {
 
 // forwardSystem sends a request on to a linked system.
 func (s *Server) forwardSystem(w http.ResponseWriter, r *http.Request) {
+	if peerOf(r.Context()) != "" {
+		writeError(w, http.StatusForbidden, "not_for_links", "a linked system can't reach this here")
+		return
+	}
 	name := r.PathValue("name")
 	h, l, err := s.Systems.Forward(name, User(r.Context()))
 	if err != nil {
@@ -378,6 +382,23 @@ func bearer(r *http.Request) (string, bool) {
 	return strings.TrimSpace(t), ok
 }
 
+// ownPeerRoute: the routes made for linked systems. /systems/{name}/api/…
+// forwards to a system linked here, whatever its name ("peer" too): never
+// for another linked system.
+func ownPeerRoute(p string) bool {
+	rest, ok := strings.CutPrefix(p, "/api/v1/systems/peer/")
+	return ok && rest != "api" && !strings.HasPrefix(rest, "api/")
+}
+
+// contentRoute: what's in files, which is more than watching (status,
+// alerts and pages): a stack's .env values, files, files in a backup.
+func contentRoute(r *http.Request) bool {
+	p := r.URL.Path
+	return p == "/api/v1/docker/env" && r.URL.Query().Get("values") != "" ||
+		p == "/api/v1/files/download" || p == "/api/v1/files/view" ||
+		strings.HasPrefix(p, "/api/v1/restic/repos/") && strings.HasSuffix(p, "/dump")
+}
+
 // peerRoute: what a linked system may reach with its token. Not this NAS's
 // links (no chains), its accounts' own settings, logins or setup.
 func peerRoute(r *http.Request) bool {
@@ -385,7 +406,7 @@ func peerRoute(r *http.Request) bool {
 	switch {
 	case !strings.HasPrefix(p, "/api/"):
 		return false
-	case strings.HasPrefix(p, "/api/v1/systems/peer/"):
+	case ownPeerRoute(p):
 		return true
 	case p == "/api/v1/systems" || strings.HasPrefix(p, "/api/v1/systems/"):
 		return false
@@ -416,7 +437,11 @@ func (s *Server) servePeer(w http.ResponseWriter, r *http.Request, tok string, n
 		writeError(w, http.StatusForbidden, "watch_only", s.Systems.Name()+" lets "+p.Name+" watch only: its logs can't be seen from there")
 		return
 	}
-	if p.Access != systems.Watch || readOnlyMethod(r) || strings.HasPrefix(r.URL.Path, "/api/v1/systems/peer/") {
+	if p.Access == systems.Watch && contentRoute(r) {
+		writeError(w, http.StatusForbidden, "watch_only", s.Systems.Name()+" lets "+p.Name+" watch only: what's in its files can't be seen from there")
+		return
+	}
+	if p.Access != systems.Watch || readOnlyMethod(r) || ownPeerRoute(r.URL.Path) {
 		as := r.Header.Get("X-Packrat-As")
 		if !validName(as) {
 			as = "someone"

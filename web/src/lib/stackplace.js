@@ -1,5 +1,5 @@
-// Where a stack can go on a pool: its datasets or subvolumes, and a new one
-// inside any of them (owner, 2026-12-26).
+// Where a stack or a new share can go on a pool: its datasets or subvolumes,
+// and a new one inside any of them (owner, 2026-12-26).
 
 const top = (pool) => pool.mountpoint.replace(/\/$/, '');
 

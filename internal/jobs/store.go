@@ -193,10 +193,11 @@ func (s *Store) LastOK(pool, task string) (time.Time, bool) {
 }
 
 // LastSynced returns when a pool's last successful SnapRAID sync step
-// ended (a job whose later scrub failed still synced).
+// ended (a job whose later scrub failed still synced), or its diff found
+// nothing to sync: parity was current then too.
 func (s *Store) LastSynced(pool string) (time.Time, bool) {
 	var fin int64
-	err := s.db.QueryRow(`SELECT finished FROM jobs WHERE json_extract(data,'$.params.synced')='1' AND json_extract(data,'$.pool')=? ORDER BY finished DESC LIMIT 1`, pool).Scan(&fin)
+	err := s.db.QueryRow(`SELECT finished FROM jobs WHERE (json_extract(data,'$.params.synced')='1' OR json_extract(data,'$.params.insync')='1') AND json_extract(data,'$.pool')=? ORDER BY finished DESC LIMIT 1`, pool).Scan(&fin)
 	if err != nil || fin == 0 {
 		return time.Time{}, false
 	}

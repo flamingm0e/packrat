@@ -54,6 +54,10 @@ var writes = map[string]bool{"PUT": true, "DELETE": true, "MKCOL": true, "MOVE":
 
 // ServeHTTP answers WebDAV at /dav/.
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A share holds files anyone may have put there, and this answers from
+	// the admin UI's own origin: opened in a browser, nothing in them runs.
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; sandbox")
 	user, pw, ok := r.BasicAuth()
 	if !ok {
 		unauthorized(w)
@@ -67,6 +71,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer try.Drop()
+	try.For("dav:" + user)
 	device := m.check(user, pw)
 	if device == "" {
 		try.Fail(now)
@@ -355,6 +360,12 @@ func (m *Manager) serveRoot(w http.ResponseWriter, r *http.Request, user string)
 
 func (m *Manager) get(w http.ResponseWriter, r *http.Request, who files.Who, t target) {
 	e, err := m.stat(r.Context(), who, t, t.rel)
+	if err == nil && e.Link { // what it points to is what's sent
+		var res *files.Resp
+		if res, err = m.Files.Run(r.Context(), who, files.Req{Op: "stat", Root: t.share.Path, Path: t.rel, Follow: true}, nil); err == nil && res.Entry != nil {
+			e = res.Entry
+		}
+	}
 	if err != nil {
 		fail(w, err)
 		return

@@ -54,6 +54,9 @@ type PoolDisk struct {
 	Label string `toml:"label" json:"label"` // data disk d1, parity 1
 	Dir   string `toml:"dir" json:"dir"`
 	UUID  string `toml:"uuid" json:"uuid"`
+	// Rebuilding: a SnapRAID disk whose rebuild from parity hasn't ended
+	// well (yet). No sync runs by itself meanwhile.
+	Rebuilding bool `toml:"rebuilding,omitempty" json:"rebuilding,omitempty"`
 }
 
 // DisabledSchedule is one old schedule entry Packrat turned off.

@@ -458,6 +458,26 @@ func (m *Manager) planUnmountDisk(ctx context.Context, o Options, inv *inventory
 	if busyErr != nil {
 		return nil, busyErr
 	}
+	// a container keeps a disk mounted that's unmounted here, and goes on
+	// writing to it (#474)
+	if m.Docker != nil {
+		ov, err := m.Docker.Read(ctx)
+		if err != nil {
+			return nil, inputErr("Packrat can't check which containers use this disk (%v)", err)
+		}
+		if ov.Installed && !ov.Running && !m.Docker.Stopped(ctx) {
+			return nil, inputErr("Packrat can't check which containers use this disk: Docker doesn't answer, and it isn't stopped. Start it again on the Docker page first")
+		}
+		if ov.Running {
+			names, err := m.Docker.Mounting(ctx, func(p string) bool { return under(p, []string{dir}) })
+			if err != nil {
+				return nil, inputErr("Packrat can't check which containers use this disk (%v)", err)
+			}
+			if len(names) > 0 {
+				return nil, inputErr("%s %s a folder on this disk mounted: stop %s first (docker stop %s)", strings.Join(names, ", "), plural(len(names), "has", "have"), plural(len(names), "it", "them"), strings.Join(names, " "))
+			}
+		}
+	}
 	pl := &Plan{Action: "unmount-disk", Pool: d.Name, Name: dir, Engine: "filesystem", RunsCommands: true, stamp: m.now().UTC().Format("20060102-150405")}
 	sources, byID := fsSources(d, dir)
 	// the review is of this filesystem: another disk mounted at the same

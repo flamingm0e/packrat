@@ -9,7 +9,7 @@ Link your other Packrat systems to the one you sign in to, and open them from it
 - **One sign-in.** You sign in only to this NAS. It reaches the others for you, each with a token the other system gave it when you linked them. So the other systems only have to be reachable from this NAS, over your LAN, [Tailscale, ZeroTier or WireGuard](network.md), not from your browser.
 - **Full control or watch only, for each link.**
   - **Full control:** everything an admin can do there, with the same plans and typed confirmations.
-  - **Watch only:** status, alerts and pages, with nothing changed. The [system's logs](logs.md) and its [containers' logs](docker.md#container-logs) aren't shown, an alert that comes from a log has no log lines, and a stack's failed update doesn't quote what its container wrote.
+  - **Watch only:** status, alerts and pages, with nothing changed. The [system's logs](logs.md) and its [containers' logs](docker.md#container-logs) aren't shown, an alert that comes from a log has no log lines, and a stack's failed update doesn't quote what its container wrote. Nor is what's inside files: a stack's `.env` values, files in Files and files in a backup can be listed, not opened or downloaded.
 
   The linked system keeps its own record of every link and enforces it itself, so a watch-only link can't change anything there, whatever this NAS asks.
 - **A pinned certificate.** When you link, you compare the other system's certificate fingerprint with the one it shows beside its link code. From then on, this NAS talks to it only while it presents that same certificate.

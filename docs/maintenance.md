@@ -24,7 +24,7 @@ Times are in the NAS's time zone, and the web UI shows every time in it. When th
 
 **Stop managing** waits while one of the pool's jobs is running: cancel it or let it finish first. Jobs that were still waiting are dropped, so they never run next to the old schedule.
 
-**A check that's cut short** by a restart, by a disk that drops out or by a rebuild fails and says so, since the array wasn't checked: run it again. ZFS carries on with a scrub after a restart by itself.
+**A check that's cut short** by a restart, by a disk that drops out or by a rebuild fails and says so, since the array wasn't checked: run it again. ZFS carries on with a scrub after a restart by itself. A SnapRAID scrub that's cut short ends with a warning, and the next one goes on with the oldest blocks.
 
 **Read-only mode.** Nothing is scheduled or started. Jobs that are already running are still followed.
 
@@ -84,6 +84,7 @@ On a longer run the line also shows the percentage, speed and time left (for exa
 A SnapRAID sync makes the parity match the disks as they are now. If files vanished because a disk failed or didn't mount, a sync would throw away the parity you need to bring them back. So every sync first runs `snapraid diff`, and **skips the sync** if:
 
 - a data or parity disk is not mounted, or
+- the rebuild of a [replaced disk](pool-disks.md#replace-a-disk) didn't finish (it failed or was canceled): a sync would lose the files that aren't back yet. Syncs run again once a rebuild and its check have ended well, or
 - a different filesystem is mounted on a disk's folder than the one Packrat recorded (checked by filesystem UUID, before the diff and again just before the sync), or
 - more files were removed than the limit (50 by default; change it per pool on the Maintenance page or with `pkr maintenance set <pool> sync --guard N`).
 

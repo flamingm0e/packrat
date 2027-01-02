@@ -509,7 +509,7 @@ func (s *Server) filesDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	who := s.who(r)
 	if q.Get("zip") == "" && len(paths) == 1 {
-		st, err := s.Files.Run(r.Context(), who, files.Req{Op: "stat", Root: root, Path: paths[0]}, nil)
+		st, err := s.Files.Run(r.Context(), who, files.Req{Op: "stat", Root: root, Path: paths[0], Follow: true}, nil)
 		if err != nil {
 			writeFilesError(w, err)
 			return
@@ -977,6 +977,7 @@ func (s *Server) filesCopy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid", "replace is for copies between shares, pools and disks: to or from a remote, files that changed are always replaced")
 		return
 	}
+	var real []jobs.RealPath // the NAS's side of the step being made
 	end := func(place, p string) (string, bool) {
 		if rname, ok := s.remote(r, place); ok {
 			t, err := remotes.Target(rname, p)
@@ -990,6 +991,7 @@ func (s *Server) filesCopy(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return "", false
 		}
+		real = []jobs.RealPath{{Root: pl.Root, Path: rel}}
 		return path.Clean(path.Join(pl.Root, rel)), true
 	}
 	if len(c.Paths) == 0 || len(c.Paths) > 26 {
@@ -1018,7 +1020,17 @@ func (s *Server) filesCopy(w http.ResponseWriter, r *http.Request) {
 		if dir { // a folder keeps its name at the destination
 			to = joinEnd(dst, path.Base(p))
 		}
-		steps = append(steps, jobs.Step{Kind: "unit", Label: "Copy " + path.Base(p), Cmd: append([]string{"rclone", "copy", src, to}, sys.RcloneCopySuffix...)})
+		at := slices.Clone(real)
+		if fromRemote && dir {
+			at[0].Path = path.Join(at[0].Path, path.Base(p))
+		}
+		for _, x := range at {
+			if err := files.NoLinks(x.Root, x.Path); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid", "nothing was copied: "+err.Error())
+				return
+			}
+		}
+		steps = append(steps, jobs.Step{Kind: "unit", Real: at, Label: "Copy " + path.Base(p), Cmd: append([]string{"rclone", "copy", src, to}, sys.RcloneCopySuffix...)})
 	}
 	j, err := s.Jobs.SubmitDiskJob(r.Context(), jobs.DiskJob{Task: "copy-files", Title: fmt.Sprintf("Copy %d %s from %s to %s", len(steps), map[bool]string{true: "item", false: "items"}[len(steps) == 1], c.Place, c.ToPlace),
 		Disks: []string{"remote " + c.Place + " " + c.ToPlace}, Steps: steps}, User(r.Context()))

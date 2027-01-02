@@ -534,7 +534,7 @@ func (r *Runner) resticUnit(ctx context.Context, j *Job, step string, cmd []stri
 	}
 	_, err := r.Host.Run(ctx, "systemd-run", args...)
 	if err != nil {
-		if loaded, _ := r.unitLoaded(ctx, j.Unit); loaded {
+		if r.followable(ctx, j.Unit) {
 			j.logf(r.now(), j.Unit+" is already running: following it")
 			err = nil
 		}
@@ -783,6 +783,8 @@ func (r *Runner) resticPoll(ctx context.Context, j *Job) error {
 		switch {
 		case status == 11 && !borgJob(j):
 			j.finish(now, Failed, "error", "restic check couldn't start (exit 11)"+r.exitWhy(ctx, j, status))
+		case status == -1:
+			j.finish(now, Failed, "error", "The check was cut short (did the NAS restart?): it found nothing wrong up to then, and says nothing about the rest. Run it again")
 		case borgJob(j) && status > 1:
 			// 1 is a damaged repository; anything else, and nothing was found
 			j.finish(now, Failed, "error", fmt.Sprintf("borg check didn't finish (exit %d)%s", status, resticExit(j, status)))

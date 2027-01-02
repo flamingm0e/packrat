@@ -32,8 +32,8 @@
 		}
 	}
 	$effect(() => { load(); });
-	let watcher;
-	$effect(() => () => clearTimeout(watcher));
+	let watcher, gone = false;
+	$effect(() => () => { gone = true; clearTimeout(watcher); });
 	const live = (j) => j.state === 'running' || j.state === 'waiting';
 	async function follow(c) {
 		making = c;
@@ -47,7 +47,7 @@
 			if (b && !b.creating) { making = null; builder = b; load(); return; }
 			if (b) c = b.creating;
 		}
-		watcher = setTimeout(() => follow(c), 3000);
+		if (!gone) watcher = setTimeout(() => follow(c), 3000);
 	}
 	function startOver() {
 		making = null; job = null; result = null; plan = null; planned = null;

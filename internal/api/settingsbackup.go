@@ -101,6 +101,7 @@ func (s *Server) reauth(w http.ResponseWriter, r *http.Request, password, code s
 		return false
 	}
 	defer try.Drop()
+	try.For(name)
 	user, err := s.findUser(name)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "config", err.Error())
